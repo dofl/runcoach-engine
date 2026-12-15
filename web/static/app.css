@@ -1,0 +1,1723 @@
+/* ==========================================================================
+ * RunCoach v5 Design System — Authentic 2026 TrainAsONE Visual Language
+ * Matched directly against TrainAsONE Light & Dark App Showcase:
+ *   - Clean White/Off-White Light Canvas (#F5F6F8) & Matte Charcoal Dark (#121316)
+ *   - Iconic Triad: TAO Orange (#E55317), TAO Teal (#2EA68F), TAO Navy (#2D4A77)
+ *   - Fit Scores Trio, Grey-Backed Step Bar, Colored Square Steps + Pace Sliders
+ *   - Compact TAO Calendar Strip + Instant Inline Day View
+ * ========================================================================== */
+
+:root {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-alt: #f8f9fb;
+  --surface-subtle: #ebedf0;
+  --chart-track: #e0e2e6;
+  --border: #e3e6eb;
+  --border-strong: #cdd2da;
+
+  /* Crisp TAO Light Topbar */
+  --nav-bg: #ffffff;
+  --nav-border: #e3e6eb;
+  --nav-text: #4b5563;
+  --nav-text-active: #ffffff;
+
+  --text: #1a1d21;
+  --text-2: #374151;
+  --text-3: #596370;
+  --text-muted: #76808d;
+
+  /* Authentic TrainAsONE Brand Triad */
+  --brand: #e55317;
+  --brand-hover: #cc4610;
+  --brand-bright: #f06024;
+  --brand-soft: #fff3ee;
+  --brand-border: #f8c4ae;
+  --brand-text: #b83d0b;
+
+  --navy: #2d4a77;
+  --navy-hover: #22395d;
+  --navy-soft: #edf2f9;
+  --navy-border: #c4d3e8;
+
+  --tao-teal: #2ea68f;
+  --tao-fab: #39b56a;
+
+  /* Functional Sport Zone Semantics */
+  --green: #43a047;
+  --green-soft: #eef8ef;
+  --green-border: #b8dfb9;
+  --green-text: #1e6b22;
+
+  --amber: #d97706;
+  --amber-soft: #fffbeb;
+  --amber-border: #fde68a;
+  --amber-text: #92400e;
+
+  --red: #e53935;
+  --red-soft: #fef2f2;
+  --red-border: #fecaca;
+  --red-text: #a61c1a;
+
+  --violet: #7c3aed;
+  --violet-soft: #f5f3ff;
+  --violet-border: #ddd6fe;
+  --violet-text: #5b21b6;
+
+  --sky: #1e88e5;
+  --sky-soft: #eff6ff;
+
+  --teal: #2ea68f;
+  --teal-soft: #edf9f6;
+  --teal-border: #a7e3d6;
+  --teal-text: #1a6d5d;
+
+  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.05);
+  --shadow-card: 0 1px 3px rgba(17, 24, 39, 0.06), 0 1px 2px rgba(17, 24, 39, 0.03);
+  --shadow-lg: 0 18px 44px rgba(17, 24, 39, 0.22);
+
+  --radius: 12px;
+  --radius-md: 9px;
+  --radius-sm: 6px;
+  --max-w: 1220px;
+}
+
+/* Authentic 2026 TrainAsONE Matte Charcoal Dark Mode (matched to web_3.jpg) */
+:root[data-theme="dark"] {
+  --bg: #121316;
+  --surface: #1c1e22;
+  --surface-alt: #24272c;
+  --surface-subtle: #2d3138;
+  --chart-track: #2b2e33;
+  --border: #2e323a;
+  --border-strong: #414652;
+
+  --nav-bg: #181a1e;
+  --nav-border: #2c3038;
+  --nav-text: #a0a8b4;
+  --nav-text-active: #ffffff;
+
+  --text: #f3f4f6;
+  --text-2: #d8dce3;
+  --text-3: #a7b0bd;
+  --text-muted: #848e9c;
+
+  --brand: #e85b20;
+  --brand-hover: #f26c34;
+  --brand-bright: #f26c34;
+  --brand-soft: rgba(232, 91, 32, 0.16);
+  --brand-border: rgba(232, 91, 32, 0.5);
+  --brand-text: #ff9c73;
+
+  --navy: #3b5f96;
+  --navy-hover: #4972b0;
+  --navy-soft: rgba(59, 95, 150, 0.2);
+  --navy-border: rgba(96, 138, 201, 0.4);
+
+  --tao-teal: #2ea68f;
+  --tao-fab: #38b56b;
+
+  --green: #4caf50;
+  --green-soft: rgba(76, 175, 80, 0.16);
+  --green-border: rgba(76, 175, 80, 0.38);
+  --green-text: #8ce08f;
+
+  --amber: #f59e0b;
+  --amber-soft: rgba(245, 158, 11, 0.16);
+  --amber-border: rgba(251, 191, 36, 0.38);
+  --amber-text: #fcd34d;
+
+  --red: #ef4444;
+  --red-soft: rgba(239, 68, 68, 0.16);
+  --red-border: rgba(248, 113, 113, 0.38);
+  --red-text: #fca5a5;
+
+  --violet: #a78bfa;
+  --violet-soft: rgba(167, 139, 250, 0.16);
+  --violet-border: rgba(196, 181, 253, 0.38);
+  --violet-text: #ddd6fe;
+
+  --sky: #42a5f5;
+  --sky-soft: rgba(66, 165, 245, 0.16);
+
+  --teal: #2ea68f;
+  --teal-soft: rgba(46, 166, 143, 0.18);
+  --teal-border: rgba(46, 166, 143, 0.42);
+  --teal-text: #72e0cb;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.65);
+}
+
+/* ---------- Base Reset & Typography ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Roboto", "Inter", "Liberation Sans", "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14.5px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+.tnum { font-variant-numeric: tabular-nums; }
+a { color: var(--brand); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, input, select { font-family: inherit; }
+h1, h2, h3, h4 { color: var(--text); letter-spacing: -0.015em; }
+p { margin: 0; }
+
+/* ---------- Authentic TAO Clean Topbar with Orange Pill Active Tabs ---------- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--nav-bg);
+  border-bottom: 1px solid var(--nav-border);
+}
+.topbar-inner {
+  max-width: var(--max-w);
+  margin: 0 auto;
+  height: 58px;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text);
+  font-weight: 800;
+  font-size: 17px;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+.brand:hover { text-decoration: none; color: var(--text); }
+
+.top-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.top-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 15px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--nav-text);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.14s, background 0.14s;
+  white-space: nowrap;
+}
+.top-nav-btn:hover {
+  color: var(--text);
+  background: var(--surface-subtle);
+}
+.top-nav-btn.active {
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.mobile-only-btn { display: none !important; }
+
+.ath-switch {
+  display: inline-flex;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  padding: 2px;
+  border-radius: 999px;
+}
+.ath-sw-link {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-3);
+  text-decoration: none;
+}
+.ath-sw-link:hover { color: var(--text); text-decoration: none; }
+.ath-sw-link.active {
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.nav-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nav-icon-btn:hover { background: var(--surface-subtle); color: var(--text); }
+.nav-icon-btn.sq { width: 32px; padding: 0; }
+
+/* ---------- Sub-Header Utility Ribbon ---------- */
+.subbar {
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+}
+.subbar-inner {
+  max-width: var(--max-w);
+  margin: 0 auto;
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.subbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.page-h1 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.context-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.context-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Main Workspace ---------- */
+.page-wrap {
+  max-width: var(--max-w);
+  margin: 0 auto;
+  padding: 18px 20px 80px;
+}
+
+/* ---------- Authentic TrainAsONE Mobile Bottom Bar ---------- */
+.mobile-nav { display: none; }
+
+@media (max-width: 920px) {
+  .top-nav { display: none; }
+  .mobile-only-btn { display: inline-flex !important; }
+  .topbar-inner { padding: 0 12px; height: 54px; gap: 6px; }
+  .subbar-inner { padding: 10px 12px; gap: 8px; }
+  .theme-lbl-txt { display: none; }
+  .page-wrap { padding: 14px 12px 92px; }
+  .page-h1 { font-size: 18px; }
+
+  .mobile-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    align-items: center;
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 45;
+    background: var(--nav-bg);
+    border-top: 1px solid var(--nav-border);
+    padding: 6px 6px calc(8px + env(safe-area-inset-bottom));
+    box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.08);
+  }
+  .m-nav-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    border: none;
+    background: transparent;
+    color: var(--nav-text);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px;
+    cursor: pointer;
+  }
+  .m-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 28px;
+    border-radius: 999px;
+    transition: background 0.14s, color 0.14s;
+  }
+  .m-nav-btn.active { color: var(--brand); }
+  .m-nav-btn.active .m-pill { background: var(--brand); color: #ffffff; }
+
+  .m-center-form { display: flex; justify-content: center; margin: 0; }
+  .m-center-fab {
+    width: 46px;
+    height: 46px;
+    margin-top: -16px;
+    border-radius: 50%;
+    border: 3px solid var(--nav-bg);
+    background: var(--tao-fab);
+    color: #ffffff;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(57, 181, 106, 0.35);
+  }
+}
+
+/* ---------- TAO Pill Buttons ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.btn:hover { text-decoration: none; }
+.btn-primary { background: var(--brand); color: #ffffff; }
+.btn-primary:hover { background: var(--brand-hover); }
+.btn-navy { background: var(--navy); color: #ffffff; }
+.btn-navy:hover { background: var(--navy-hover); }
+.btn-pill-outline,
+.btn-secondary {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.btn-pill-outline:hover,
+.btn-secondary:hover { background: var(--surface-alt); border-color: var(--navy); }
+.btn-subtle {
+  background: var(--surface-subtle);
+  border-color: transparent;
+  color: var(--text-2);
+}
+.btn-subtle:hover { background: var(--border); color: var(--text); }
+.btn-danger-soft {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+  color: var(--red-text);
+}
+.btn-sm { height: 31px; padding: 0 13px; font-size: 12.5px; }
+.btn-icon { width: 32px; height: 32px; padding: 0; }
+.btn-block { width: 100%; height: 40px; font-size: 14px; }
+
+/* ---------- Badges / Pills ---------- */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.pill-neutral { background: var(--surface-subtle); color: var(--text-2); border-color: var(--border); }
+.pill-brand   { background: var(--brand-soft); color: var(--brand-text); border-color: var(--brand-border); }
+.pill-navy    { background: var(--navy-soft); color: var(--navy); border-color: var(--navy-border); }
+.pill-green   { background: var(--green-soft); color: var(--green-text); border-color: var(--green-border); }
+.pill-amber   { background: var(--amber-soft); color: var(--amber-text); border-color: var(--amber-border); }
+.pill-red     { background: var(--red-soft); color: var(--red-text); border-color: var(--red-border); }
+.pill-violet  { background: var(--violet-soft); color: var(--violet-text); border-color: var(--violet-border); }
+.pill-teal    { background: var(--teal-soft); color: var(--teal-text); border-color: var(--teal-border); }
+
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+/* ---------- Flash Banner ---------- */
+.flash {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--green-soft);
+  border: 1px solid var(--green-border);
+  border-left: 4px solid var(--green);
+  color: var(--green-text);
+  padding: 11px 14px;
+  border-radius: var(--radius-md);
+  margin-bottom: 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+/* ---------- Card Primitives ---------- */
+.card, .tao-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-card);
+  margin-bottom: 16px;
+}
+.tao-side-col .tao-card { margin-bottom: 0; }
+
+.card-head, .tao-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.card-head > div:first-child { min-width: 0; flex: 1 1 220px; }
+.card-title, .tao-card-title { margin: 0; font-size: 16px; font-weight: 800; line-height: 1.25; }
+.card-sub { margin-top: 2px; font-size: 13px; color: var(--text-3); line-height: 1.45; }
+
+.section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 20px 0 10px;
+}
+.section-title { margin: 0; font-size: 16.5px; font-weight: 800; }
+.section-hint { font-size: 13px; color: var(--text-3); }
+
+/* ---------- Views ---------- */
+.view { display: none; }
+.view.active { display: block; animation: fadeIn 0.12s ease-out; }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---------- 2-Column TAO Dashboard Grid ---------- */
+.tao-dash-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr);
+  gap: 16px;
+  align-items: start;
+  margin-bottom: 18px;
+}
+@media (max-width: 960px) { .tao-dash-grid { grid-template-columns: 1fr; } }
+.tao-side-col { display: flex; flex-direction: column; gap: 16px; }
+
+/* ---------- ICONIC TAO FIT SCORES TRIO (web_4.jpg & appstore_6.jpg) ---------- */
+.tao-fit-trio {
+  display: grid;
+  grid-template-columns: 1fr 1.22fr 1fr;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.tao-fit-box {
+  border-radius: 10px;
+  padding: 13px 8px 11px;
+  text-align: center;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.tao-fit-box.is-teal {
+  background: var(--tao-teal);
+  min-height: 92px;
+}
+.tao-fit-box.is-goal {
+  background: var(--brand);
+  min-height: 108px;
+  box-shadow: 0 6px 16px rgba(229, 83, 23, 0.25);
+}
+.tao-fit-num { font-size: 24px; font-weight: 800; line-height: 1.05; letter-spacing: -0.02em; }
+.tao-fit-box.is-goal .tao-fit-num { font-size: 32px; }
+.tao-fit-arrow { font-size: 14px; font-weight: 800; margin: 2px 0; opacity: 0.92; }
+.tao-fit-lbl { font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.95; }
+
+.tao-pred-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+.tao-pred-mini {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 6px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.tao-pred-mini span { font-size: 11px; font-weight: 700; color: var(--text-3); text-transform: uppercase; }
+.tao-pred-mini strong { font-size: 15.5px; font-weight: 800; color: var(--text); }
+.tao-pred-mini em { font-style: normal; font-size: 11.5px; color: var(--text-muted); font-weight: 600; }
+
+/* ---------- TAO Semi-Circular Segmented Arc Gauge ---------- */
+.tao-arc-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-bottom: 12px;
+}
+.tao-arc-svg { width: 176px; height: 98px; display: block; }
+.tao-arc-val { font-size: 22px; font-weight: 800; margin-top: -16px; color: var(--text); }
+.tao-arc-lbl { font-size: 12.5px; font-weight: 700; color: var(--text-2); margin-top: 2px; }
+.tao-arc-sub { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+.tao-mini-gauges { padding-top: 10px; border-top: 1px solid var(--border); }
+
+/* ---------- Authentic TAO Workout Card ("Today's Run") ---------- */
+.tao-run-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 11px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+.tao-run-kicker-left { display: inline-flex; align-items: center; gap: 7px; }
+
+.tao-run-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.tao-run-title-wrap { display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex: 1; }
+.tao-run-title { margin: 0; font-size: 20px; font-weight: 800; line-height: 1.2; }
+.tao-run-sub { font-size: 12.5px; color: var(--text-3); margin-top: 3px; }
+.tao-run-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.tao-run-metrics strong { color: var(--text); font-weight: 800; }
+.tao-pipe { color: var(--border-strong); }
+
+.tao-glyph {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 800;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.tao-glyph-easy { background: var(--green-soft); color: var(--green); }
+.tao-glyph-mod  { background: var(--brand-soft); color: var(--brand); }
+.tao-glyph-hard { background: var(--red-soft); color: var(--red); }
+.tao-glyph-assess { background: var(--navy-soft); color: var(--navy); }
+
+/* ---------- Authentic TAO Grey-Backed Step Chart (web_4.jpg) ---------- */
+.tao-chart-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0 14px;
+}
+.tao-steps-cnt {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.tao-pbar {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 0;
+  height: 46px;
+  min-height: 46px;
+  background: var(--chart-track);
+  border-radius: 4px;
+  overflow: hidden;
+  padding: 0;
+}
+.tao-seg {
+  min-width: 3px;
+  flex-shrink: 0;
+}
+.tao-pbar-sm {
+  display: flex;
+  align-items: flex-end;
+  gap: 0;
+  height: 15px;
+  min-height: 15px;
+  background: var(--chart-track);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+/* ---------- Authentic TAO Step Breakdown Rows with Pace Range Sliders (web_4.jpg) ---------- */
+.tao-steps {
+  display: flex;
+  flex-direction: column;
+}
+.tao-step-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--border);
+}
+.tao-step-row:last-child { border-bottom: none; }
+
+.tao-step-sq {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.tao-step-mid {
+  min-width: 0;
+  flex: 1;
+}
+.tao-step-dur {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.2;
+}
+.tao-step-lbl {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  line-height: 1.25;
+}
+.tao-step-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.tao-step-target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.tao-pace-main {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+  min-width: 68px;
+  text-align: right;
+  white-space: nowrap;
+}
+.tao-slider-wrap {
+  width: 116px;
+  flex-shrink: 0;
+}
+.tao-slider-track {
+  position: relative;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  margin: 6px 0 4px;
+}
+.tao-slider-band {
+  position: absolute;
+  top: 0;
+  height: 4px;
+  border-radius: 999px;
+  opacity: 0.55;
+}
+.tao-slider-dot {
+  position: absolute;
+  top: -3.5px;
+  width: 4px;
+  height: 11px;
+  border-radius: 2px;
+  transform: translateX(-50%);
+}
+.tao-slider-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* TAO Repeat Group Bracket (×5 on left like web_4.jpg) */
+.tao-repeat-group {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  padding: 4px 0;
+}
+.tao-repeat-group:last-child { border-bottom: none; }
+.tao-repeat-rail {
+  width: 28px;
+  flex-shrink: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+.tao-repeat-rail::before {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 14px;
+  bottom: 14px;
+  width: 9px;
+  border-left: 2px solid var(--border-strong);
+  border-top: 2px solid var(--border-strong);
+  border-bottom: 2px solid var(--border-strong);
+  border-radius: 4px 0 0 4px;
+}
+.tao-repeat-tag {
+  position: relative;
+  z-index: 1;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 1px 2px;
+}
+.tao-repeat-rows { flex: 1; min-width: 0; }
+.tao-repeat-rows .tao-step-row:last-child { border-bottom: none; }
+
+@media (max-width: 560px) {
+  .tao-chart-strip { flex-direction: column; align-items: stretch; gap: 6px; }
+  .tao-pbar { flex: none; width: 100%; height: 44px; min-height: 44px; }
+  .tao-step-row { flex-wrap: wrap; gap: 8px; }
+  .tao-step-target { width: 100%; justify-content: space-between; padding-left: 39px; }
+  .tao-pace-main { text-align: left; }
+  .tao-slider-wrap { width: 132px; }
+}
+
+/* Coach Box, Meta Facts & Action Buttons */
+.coach-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--brand);
+  border-radius: 8px;
+  padding: 11px 13px;
+  margin-top: 12px;
+}
+.coach-box-title {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--brand);
+  margin-bottom: 3px;
+}
+.coach-box p { font-size: 13px; color: var(--text-2); line-height: 1.48; }
+
+.tao-run-footer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.meta-facts { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.meta-fact {
+  display: flex; justify-content: space-between; gap: 10px;
+  padding: 7px 10px; background: var(--surface-alt); border: 1px solid var(--border);
+  border-radius: 7px; font-size: 13px;
+}
+.meta-fact-k { color: var(--text-3); font-weight: 600; flex-shrink: 0; }
+.meta-fact-v { color: var(--text); font-weight: 600; text-align: right; }
+
+.action-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 720px) { .action-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.action-grid form { margin: 0; }
+.action-grid .btn { width: 100%; }
+
+/* ---------- Authentic TAO Calendar Widget in Planning Tab (web_4.jpg middle phone) ---------- */
+.tao-cal-card { padding: 16px 18px 20px; }
+.tcal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.tcal-subtools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 11px;
+}
+.tcal-month-title { margin: 0; font-size: 16.5px; font-weight: 800; flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tcal-right-tools { display: flex; align-items: center; gap: 7px; }
+.tcal-nav-btn {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.tcal-nav-btn:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+.tcal-nav-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.tcal-mode-btn {
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.tcal-mode-btn:hover { border-color: var(--brand); color: var(--brand); }
+
+.tcal-dow-row {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.tcal-dow {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-3);
+}
+
+.tcal-today-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand-text);
+  font-size: 11.5px;
+  font-weight: 800;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tcal-today-btn:hover { background: var(--brand); color: #ffffff; border-color: var(--brand); }
+
+.tcal-weeks-wrap { display: flex; flex-direction: column; gap: 6px; transition: opacity 0.12s; }
+.tcal-weeks-wrap.is-loading { opacity: 0.52; pointer-events: none; }
+.tcal-week-row {
+  display: none;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.tcal-week-row.active { display: grid; }
+#tao-calendar-widget[data-mode="all"] .tcal-week-row { display: grid; }
+
+.tcal-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  min-height: 62px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.tcal-tile:hover { border-color: var(--border-strong); background: var(--surface-alt); }
+.tcal-tile.is-past { background: var(--surface-alt); }
+.tcal-tile.is-past:not(.has-activity):not(.selected) .tcal-num-bar { color: var(--text-muted); }
+.tcal-tile.is-past.has-activity { background: var(--surface); }
+.tcal-tile.is-today {
+  border-color: #374151;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--surface),
+    var(--surface) 5px,
+    rgba(75, 85, 99, 0.085) 5px,
+    rgba(75, 85, 99, 0.085) 10px
+  );
+}
+:root[data-theme="dark"] .tcal-tile.is-today {
+  border-color: #9ca3af;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--surface),
+    var(--surface) 5px,
+    rgba(255, 255, 255, 0.065) 5px,
+    rgba(255, 255, 255, 0.065) 10px
+  );
+}
+.tcal-tile.selected {
+  border-color: var(--brand);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--brand);
+}
+.tcal-tile.is-today.selected {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 1.5px var(--brand);
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--surface),
+    var(--surface) 5px,
+    rgba(229, 83, 23, 0.09) 5px,
+    rgba(229, 83, 23, 0.09) 10px
+  );
+}
+:root[data-theme="dark"] .tcal-tile.is-today.selected {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--surface),
+    var(--surface) 5px,
+    rgba(232, 91, 32, 0.14) 5px,
+    rgba(232, 91, 32, 0.14) 10px
+  );
+}
+.tcal-num-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 21px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-2);
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+}
+.tcal-tile.is-today .tcal-num-bar {
+  background: #374151;
+  color: #ffffff;
+  border-bottom-color: #374151;
+  font-weight: 800;
+}
+:root[data-theme="dark"] .tcal-tile.is-today .tcal-num-bar {
+  background: #525866;
+  color: #ffffff;
+  border-bottom-color: #525866;
+}
+.tcal-tile.selected:not(.is-today) .tcal-num-bar {
+  background: #fbd9cb;
+  color: var(--brand-text);
+  border-bottom-color: var(--brand-border);
+  font-weight: 800;
+}
+:root[data-theme="dark"] .tcal-tile.selected:not(.is-today) .tcal-num-bar {
+  background: rgba(232, 91, 32, 0.34);
+  color: #ffb08e;
+  border-bottom-color: rgba(232, 91, 32, 0.5);
+}
+.tcal-mid {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 2px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-2);
+  min-width: 0;
+}
+.tcal-runner {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text);
+  flex-shrink: 0;
+}
+.tcal-runner svg { width: 12px; height: 12px; }
+.tcal-multi {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  font-size: 8.5px;
+  font-weight: 800;
+  color: var(--brand-text);
+  background: var(--brand-soft);
+  border-radius: 3px;
+  padding: 0 2.5px;
+  line-height: 1.35;
+}
+@media (max-width: 480px) {
+  .tcal-mid { font-size: 10.5px; gap: 1.5px; padding: 4px 1px; }
+  .tcal-runner svg { width: 10px; height: 10px; }
+  .tcal-month-title { font-size: 15px; }
+}
+.tcal-g { font-size: 11px; font-weight: 800; }
+.tcal-g.is-easy { color: #388e3c; }
+.tcal-g.is-mod  { color: var(--brand); }
+.tcal-g.is-hard { color: var(--red); }
+.tcal-g.is-assess { color: #7c89f2; }
+.tcal-g.is-match { color: var(--teal); }
+.tcal-dur.is-off { color: var(--red-text); font-size: 10.5px; }
+.tcal-avail-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.tcal-avail-dot.is-ok { background: var(--green); }
+.tcal-avail-dot.is-no { background: var(--red); }
+.tcal-tile.is-today .tcal-avail-dot.is-ok { background: #6ee787; }
+.tcal-tile.is-today .tcal-avail-dot.is-no { background: #fca5a5; }
+.tcal-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.tcal-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.tcal-leg-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; }
+.tcal-leg-dot.is-ok { background: var(--green); }
+.tcal-leg-dot.is-no { background: var(--red); }
+.tcal-leg-today {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1.5px solid #374151;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--surface),
+    var(--surface) 2px,
+    rgba(75, 85, 99, 0.25) 2px,
+    rgba(75, 85, 99, 0.25) 4px
+  );
+}
+:root[data-theme="dark"] .tcal-leg-today { border-color: #9ca3af; }
+.tcal-leg-run { display: inline-flex; align-items: center; color: var(--text-2); }
+.tcal-leg-run svg { width: 12px; height: 12px; }
+.tao-stage-subdate { font-size: 13px; font-weight: 600; color: var(--text-3); }
+
+/* Instant Selected Day Stage below TAO Calendar Strip */
+.tao-day-stage {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.tao-day-panel { display: none; }
+.tao-day-panel.active { display: block; animation: fadeIn 0.12s ease-out; }
+
+.tao-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.tao-stage-date { display: flex; align-items: center; gap: 8px; font-size: 15.5px; }
+
+.tao-stage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.tao-stage-grid.is-single-col { grid-template-columns: 1fr; }
+@media (max-width: 880px) { .tao-stage-grid { grid-template-columns: 1fr; } }
+
+.tao-stage-main {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 15px 16px;
+}
+.tao-stage-main.tao-stage-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.tao-stage-edit {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 15px 16px;
+}
+.tao-edit-title { font-size: 14px; font-weight: 800; margin-bottom: 12px; color: var(--text); }
+.tao-edit-2col { display: grid; grid-template-columns: 110px 1fr; gap: 10px; }
+
+.tao-seg3, .tao-seg4 {
+  display: grid;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 3px;
+}
+.tao-seg3 { grid-template-columns: repeat(3, 1fr); }
+.tao-seg4 { grid-template-columns: repeat(4, 1fr); }
+.tao-seg3 label, .tao-seg4 label { position: relative; margin: 0; }
+.tao-seg3 input, .tao-seg4 input { position: absolute; opacity: 0; pointer-events: none; }
+.tao-seg3 span, .tao-seg4 span {
+  display: block; text-align: center; padding: 6px 4px; border-radius: 6px;
+  font-size: 11.5px; font-weight: 700; color: var(--text-3); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tao-seg3 input:checked + span,
+.tao-seg4 input:checked + span { background: var(--navy); color: #ffffff; }
+.tao-seg3 input:checked + span.is-g { background: var(--green); color: #ffffff; }
+.tao-seg3 input:checked + span.is-r { background: var(--red); color: #ffffff; }
+
+/* TAO Rest Day Card (appstore_8.jpg) & Voetbal Match Stage */
+.tao-rest-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 20px 16px;
+}
+.tao-rest-svg { width: 170px; height: 74px; margin-bottom: 8px; }
+.tao-rest-card h3 { margin: 0 0 6px; font-size: 17px; font-weight: 800; }
+.tao-rest-card p { font-size: 13.5px; color: var(--text-3); max-width: 420px; line-height: 1.5; }
+
+.tao-match-stage { padding: 8px 4px; }
+.tao-match-stage h3 { margin: 8px 0 6px; font-size: 18px; font-weight: 800; color: var(--teal-text); }
+.tao-match-stage p { font-size: 13.5px; color: var(--text-2); line-height: 1.5; margin-bottom: 14px; }
+.tao-match-stats {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+}
+.tao-match-stats > div {
+  background: var(--surface); border: 1px solid var(--teal-border); border-radius: 8px; padding: 9px 10px;
+}
+.tao-match-stats span { display: block; font-size: 11px; font-weight: 700; color: var(--teal-text); text-transform: uppercase; }
+.tao-match-stats strong { font-size: 17px; font-weight: 800; color: var(--text); }
+
+@media (max-width: 560px) {
+  .tcal-tile { min-height: 54px; padding: 0; }
+  .tcal-mid { font-size: 10.5px; gap: 1.5px; }
+  .tcal-g { font-size: 9.5px; }
+  .tcal-month-title { font-size: 15px; }
+  .tao-stage-head { flex-wrap: wrap; }
+}
+
+/* ---------- 3-Week Overview Calendar ---------- */
+.week-block {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+  margin-bottom: 12px;
+  overflow: hidden;
+}
+.week-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 9px 15px; background: var(--surface-alt); border-bottom: 1px solid var(--border);
+}
+.week-head-left { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.week-title { font-size: 14px; font-weight: 800; }
+.week-range { font-size: 12.5px; color: var(--text-3); }
+.week-sums { display: flex; align-items: center; gap: 12px; font-size: 12.5px; font-weight: 700; color: var(--text-2); }
+
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+@media (max-width: 960px) { .cal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .cal-grid { grid-template-columns: 1fr; } }
+
+.cal-day {
+  padding: 9px 10px;
+  min-height: 108px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: var(--surface);
+  transition: background 0.12s;
+}
+.cal-day:nth-child(7n) { border-right: none; }
+.cal-day.is-rest, .cal-day.is-past { background: var(--surface-alt); }
+.cal-day.is-past { opacity: 0.68; }
+.cal-day.is-today { box-shadow: inset 0 0 0 2px var(--brand); background: var(--brand-soft); }
+.cal-day.is-clickable, .cal-day.is-run { cursor: pointer; }
+.cal-day.is-clickable:hover, .cal-day.is-run:hover { background: var(--brand-soft); }
+.cal-day.is-match { background: var(--teal-soft); }
+
+.cal-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 5px; }
+.cal-dow { font-size: 11.5px; font-weight: 700; color: var(--text-3); }
+.cal-num { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
+.cal-today-tag {
+  background: var(--brand); color: #ffffff;
+  font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px;
+}
+.cal-mid { flex: 1; }
+.cal-w-title { font-size: 12.5px; font-weight: 700; color: var(--text); line-height: 1.25; display: flex; align-items: baseline; gap: 5px; }
+.cal-w-sub { font-size: 11.5px; font-weight: 600; color: var(--text-3); margin-top: 2px; }
+.cal-rest-lbl { font-size: 12px; color: var(--text-muted); margin: auto 0; }
+.cal-done-box {
+  background: var(--green-soft); border: 1px solid var(--green-border); color: var(--green-text);
+  border-radius: 6px; padding: 5px 7px; font-size: 11.5px; font-weight: 700;
+}
+.cal-match-badge { font-size: 11.5px; font-weight: 800; color: var(--teal-text); }
+
+/* ---------- Slide-Over Day Sheet ---------- */
+.sheet-backdrop {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(17, 24, 39, 0.48); backdrop-filter: blur(2px);
+  opacity: 0; pointer-events: none; transition: opacity 0.16s;
+}
+.sheet-backdrop.open { opacity: 1; pointer-events: auto; }
+
+.sheet {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100vw); z-index: 70;
+  background: var(--surface); border-left: 1px solid var(--border); box-shadow: var(--shadow-lg);
+  transform: translateX(100%); transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  display: flex; flex-direction: column;
+}
+.sheet.open { transform: translateX(0); }
+.sheet-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 15px 20px; border-bottom: 1px solid var(--border); background: var(--surface-alt);
+}
+.sheet-body {
+  padding: 18px 20px; overflow-y: auto; flex: 1;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.sheet-divider {
+  padding-top: 14px; border-top: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.sheet-sec-title { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-3); }
+.sheet .action-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* Stat tiles used in day_sheet & analytics */
+.spot-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-bottom: 12px; }
+.stat-tile { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; }
+.stat-tile-lbl { font-size: 11px; font-weight: 700; color: var(--text-3); text-transform: uppercase; }
+.stat-tile-val { font-size: 17px; font-weight: 800; margin-top: 2px; color: var(--text); }
+.stat-tile-sub { font-size: 12px; color: var(--text-muted); font-weight: 600; }
+
+/* ---------- Analytics, Weekly Duration, Gauges, Charts & Telemetry ---------- */
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 880px) { .grid-2 { grid-template-columns: 1fr; } }
+
+.bio-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+@media (max-width: 780px) { .bio-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ---------- Authentic TrainAsONE Post-Workout Adherence Card & 3 Gauges ---------- */
+.tao-adh-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tao-adh-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tao-adh-title-row { display: flex; align-items: center; gap: 10px; }
+.tao-adh-ic {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--surface);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.tao-adh-date { font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+.tao-adh-name { font-size: 16px; font-weight: 800; color: var(--text); line-height: 1.2; }
+
+.tao-adh-meta-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.tao-rpe-sq {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.tao-adh-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 11px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  text-align: center;
+}
+.tao-adh-sk {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.tao-adh-stats strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+  margin-top: 2px;
+}
+@media (max-width: 480px) {
+  .tao-adh-stats { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+}
+
+.tao-adh-gauges {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  align-items: center;
+  justify-items: center;
+  gap: 10px;
+  padding: 8px 4px;
+}
+.tao-adh-main { display: flex; justify-content: center; width: 100%; }
+.tao-adh-side { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; }
+.tao-adh-gauge.is-lg .tao-adh-svg { width: 204px; max-width: 100%; height: auto; display: block; }
+.tao-adh-gauge.is-sm .tao-adh-svg { width: 114px; max-width: 100%; height: auto; display: block; }
+@media (max-width: 460px) {
+  .tao-adh-gauge.is-lg .tao-adh-svg { width: 170px; }
+  .tao-adh-gauge.is-sm .tao-adh-svg { width: 98px; }
+}
+
+.tao-adh-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.tao-adh-compare > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tao-adh-compare span { color: var(--text-3); font-weight: 700; }
+.tao-adh-compare strong { color: var(--text); font-weight: 700; }
+
+.tao-wk-stat { text-align: right; font-size: 13.5px; }
+.tao-wk-k { display: block; font-size: 10.5px; font-weight: 800; letter-spacing: 0.05em; color: var(--text-muted); }
+
+.gauge-row { margin-bottom: 11px; }
+.gauge-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+.gauge-lbl { font-size: 12.5px; font-weight: 700; color: var(--text); }
+.gauge-val { font-size: 14.5px; font-weight: 800; color: var(--text); }
+.gauge-track {
+  position: relative; height: 10px; border-radius: 999px;
+  background: var(--surface-subtle); border: 1px solid var(--border); overflow: hidden;
+}
+.gauge-sweet {
+  position: absolute; top: 0; bottom: 0; left: 44%; width: 28%;
+  background: rgba(67, 160, 71, 0.25);
+  border-left: 1px dashed var(--green); border-right: 1px dashed var(--green);
+}
+.gauge-fill { height: 100%; border-radius: 999px; position: relative; z-index: 1; }
+.gauge-scale { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: var(--text-3); margin-top: 4px; }
+
+.chart-wrap { position: relative; }
+.chart-svg { width: 100%; height: auto; display: block; }
+.chart-tip {
+  position: absolute; pointer-events: none; z-index: 15;
+  background: #1c1e22; color: #f8fafc; border-radius: 8px;
+  padding: 8px 11px; font-size: 12.5px; line-height: 1.45;
+  box-shadow: var(--shadow-lg); opacity: 0; transition: opacity 0.1s; white-space: nowrap;
+}
+.chart-tip.visible { opacity: 1; }
+.legend { display: flex; gap: 14px; font-size: 12.5px; font-weight: 600; color: var(--text-2); flex-wrap: wrap; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+
+.race-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.race-card { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 9px; padding: 11px 9px; text-align: center; }
+.race-dist { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-3); }
+.race-time { font-size: 19px; font-weight: 800; color: var(--text); margin-top: 2px; }
+.race-pace { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-top: 1px; }
+
+.zone-list { display: flex; flex-direction: column; gap: 7px; }
+.zone-row {
+  display: grid; grid-template-columns: 105px 1fr auto; gap: 10px; align-items: center;
+  padding: 9px 12px; background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; font-size: 13.5px;
+}
+@media (max-width: 480px) {
+  .zone-row { grid-template-columns: 78px 1fr auto; gap: 6px; padding: 8px 9px; font-size: 12.5px; }
+  .zone-hr { font-size: 11.5px; }
+}
+.zone-name { display: flex; align-items: center; gap: 7px; font-weight: 700; color: var(--text); }
+.zone-pace { font-weight: 700; color: var(--text); }
+.zone-hr { font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+
+.score-row { display: grid; grid-template-columns: 150px 1fr 40px; gap: 10px; align-items: center; margin: 9px 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.score-track { height: 8px; border-radius: 999px; background: var(--surface-subtle); overflow: hidden; }
+.score-fill { height: 100%; border-radius: 999px; }
+
+.twin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+@media (max-width: 500px) { .twin-grid { grid-template-columns: 1fr; } }
+.twin-card { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; padding: 11px 13px; }
+.twin-k { font-size: 11.5px; font-weight: 700; color: var(--text-3); }
+.twin-v { font-size: 17px; font-weight: 800; color: var(--text); margin-top: 2px; }
+.twin-h { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+
+/* ---------- Fixed Weekly Matrix & External Sport ---------- */
+.break-list { display: flex; flex-direction: column; gap: 7px; margin: 10px 0 12px; }
+.break-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 9px 12px; background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; font-size: 13px;
+}
+.break-add-grid { display: grid; grid-template-columns: 1.3fr 1fr 1fr auto; gap: 8px; align-items: end; }
+@media (max-width: 720px) { .break-add-grid { grid-template-columns: 1fr; } }
+.sport-summary-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 13px; background: var(--teal-soft); border: 1px solid var(--teal-border);
+  color: var(--teal-text); border-radius: 8px; font-size: 13px; font-weight: 600; margin-top: 12px;
+}
+
+.day-matrix { display: flex; flex-direction: column; gap: 7px; }
+.day-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  padding: 10px 14px; background: var(--surface-alt); border: 1px solid var(--border); border-radius: 9px;
+}
+.day-name-col { min-width: 145px; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+.seg {
+  display: inline-grid; grid-template-columns: repeat(3, 102px); gap: 3px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; padding: 3px;
+}
+@media (max-width: 640px) { .seg { display: grid; width: 100%; grid-template-columns: repeat(3, 1fr); } }
+.seg label { position: relative; margin: 0; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: block; text-align: center; padding: 6px 8px; border-radius: 6px; font-size: 12.5px; font-weight: 700; color: var(--text-3); cursor: pointer; }
+.seg input:checked + span.s-pref { background: var(--brand); color: #ffffff; }
+.seg input:checked + span.s-open { background: var(--green); color: #ffffff; }
+.seg input:checked + span.s-off  { background: var(--red); color: #ffffff; }
+
+.min-field { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--text-3); white-space: nowrap; flex-shrink: 0; }
+.min-field input { width: 74px; height: 34px; text-align: center; padding: 0 6px; }
+
+/* ---------- Forms ---------- */
+.fld { display: block; font-size: 12.5px; font-weight: 700; color: var(--text-2); margin: 12px 0 5px; }
+.fld:first-child { margin-top: 0; }
+input[type=text], input[type=number], input[type=date], input[type=password], select {
+  width: 100%; height: 37px; padding: 0 11px; border-radius: 8px;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text); font-size: 13.5px; outline: none;
+}
+input:focus, select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+
+.pill-radios { display: flex; gap: 7px; flex-wrap: wrap; }
+.pill-radios label { position: relative; margin: 0; }
+.pill-radios input { position: absolute; opacity: 0; pointer-events: none; }
+.pill-radios span {
+  display: inline-flex; min-width: 44px; height: 34px; padding: 0 12px;
+  align-items: center; justify-content: center; border-radius: 999px;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  font-size: 13px; font-weight: 700; color: var(--text-2); cursor: pointer;
+}
+.pill-radios input:checked + span { background: var(--brand); border-color: var(--brand); color: #ffffff; }
+
+.check-row { display: flex; align-items: center; gap: 9px; margin-top: 10px; font-size: 13.5px; color: var(--text-2); cursor: pointer; }
+.check-row input { width: 16px; height: 16px; accent-color: var(--brand); }
+
+/* ---------- Tables, Dropzone, Copy & Toast ---------- */
+.tbl-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { padding: 11px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+th { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-3); background: var(--surface-alt); }
+tr:last-child td { border-bottom: none; }
+tbody tr:hover { background: var(--surface-alt); }
+
+.dropzone {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  border: 1.5px dashed var(--border-strong); border-radius: 9px; padding: 14px; background: var(--surface-alt);
+}
+.dropzone input[type=file] { font-size: 13px; color: var(--text-2); flex: 1; min-width: 190px; }
+
+.copy-box { display: flex; gap: 8px; align-items: center; }
+.copy-box code {
+  flex: 1; background: var(--surface-alt); border: 1px solid var(--border-strong);
+  padding: 9px 11px; border-radius: 8px; font-size: 12.5px; color: var(--text-2);
+  word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.toast {
+  position: fixed; bottom: 24px; right: 24px; z-index: 95;
+  background: #1c1e22; color: #ffffff;
+  padding: 10px 16px; border-radius: 999px; font-size: 13px; font-weight: 600;
+  box-shadow: var(--shadow-lg); opacity: 0; transform: translateY(6px); pointer-events: none;
+  transition: opacity 0.16s, transform 0.16s;
+}
+.toast.show { opacity: 1; transform: none; }
+
+/* ---------- Login Page ---------- */
+.login-shell { min-height: 100vh; display: grid; grid-template-columns: 1.15fr 1fr; }
+.login-aside {
+  background: #181a1e; color: #f8fafc; padding: 48px;
+  display: flex; flex-direction: column; justify-content: space-between;
+}
+@media (max-width: 860px) {
+  .login-shell { grid-template-columns: 1fr; }
+  .login-aside { display: none; }
+}
+.login-aside h2 { color: #ffffff; font-size: 32px; font-weight: 800; line-height: 1.15; margin: 0 0 14px; }
+.login-aside p { color: #cbd5e1; font-size: 15.5px; line-height: 1.6; max-width: 440px; }
+.login-feats { display: flex; flex-direction: column; gap: 13px; margin-top: 28px; color: #e2e8f0; font-size: 14px; }
+.login-feat { display: flex; align-items: center; gap: 11px; }
+.login-feat-ic {
+  width: 32px; height: 32px; border-radius: 8px;
+  background: rgba(229, 83, 23, 0.22); color: #f26c34;
+  display: grid; place-items: center; flex-shrink: 0;
+}
+.login-main { display: grid; place-items: center; padding: 28px; background: var(--bg); }
+.login-card {
+  width: 100%; max-width: 390px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 14px; padding: 30px; box-shadow: var(--shadow-card);
+}
+.login-card h1 { font-size: 22px; font-weight: 800; margin: 0 0 6px; }
+.login-card .sub { font-size: 13.5px; color: var(--text-3); margin: 0 0 20px; }
+.login-err {
+  background: var(--red-soft); border: 1px solid var(--red-border); color: var(--red-text);
+  padding: 10px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; margin-bottom: 14px;
+}
+.quick-users { display: flex; gap: 8px; margin-top: 14px; }
+
+/* ---------- Joint Run ("Samenloopdag") Controls & Badges ---------- */
+.tao-joint-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-alt);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+.tao-joint-toggle:hover { border-color: #7c3aed; }
+.tao-joint-toggle.is-active {
+  border-color: #7c3aed;
+  background: rgba(124, 58, 237, 0.08);
+}
+.tao-joint-toggle input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  accent-color: #7c3aed;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.tao-joint-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tao-joint-body strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+.tao-joint-body span {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: var(--text-3);
+}
+.tcal-joint-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 3px;
+  padding: 0 4px;
+  height: 14px;
+  border-radius: 4px;
+  background: rgba(124, 58, 237, 0.14);
+  color: #7c3aed;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+}
+.pill-purple {
+  background: rgba(124, 58, 237, 0.13);
+  color: #6d28d9;
+  border: 1px solid rgba(124, 58, 237, 0.28);
+}
+html[data-theme="dark"] .pill-purple {
+  background: rgba(167, 139, 250, 0.18);
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.35);
+}
+html[data-theme="dark"] .tcal-joint-tag {
+  background: rgba(167, 139, 250, 0.22);
+  color: #c4b5fd;
+}
