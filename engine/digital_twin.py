@@ -267,6 +267,17 @@ def _fit_durability_and_efficiency_trend(
         stream_dur = max(0.45, min(0.98, 1.0 - max(0.0, avg_decoupling - 2.0) * 0.055))
         durability = 0.55 * stream_dur + 0.45 * durability
 
+    # Blend speed-controlled intra-run GCT fatigue drift (neuromuscular durability, Maunder & Jones 2021-2023)
+    gct_drifts = [
+        float(a.raw_json["gct_drift_pct"])
+        for a in valid
+        if isinstance(a.raw_json, dict) and a.raw_json.get("gct_drift_pct") is not None
+    ]
+    if gct_drifts:
+        avg_gct_drift = mean(gct_drifts)
+        bio_dur = max(0.50, min(0.98, 1.0 - max(0.0, avg_gct_drift - 2.0) * 0.045))
+        durability = 0.80 * durability + 0.20 * bio_dur
+
     # 2. 90-day efficiency slope (% change per month)
     cutoff_90 = as_of - timedelta(days=90)
     r90 = [a for a in valid if a.run_date >= cutoff_90 and a.efficiency_factor]

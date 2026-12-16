@@ -104,15 +104,36 @@ def analyze_run_streams(
     planned_workout: PlannedWorkout | None = None,
     distances: list[float] | None = None,
     watch_intervals: list[dict[str, Any]] | None = None,
+    altitudes: list[float] | None = None,
+    stance_times: list[float] | None = None,
+    vertical_oscillations: list[float] | None = None,
+    step_lengths: list[float] | None = None,
 ) -> dict[str, Any]:
     """Compute true intra-run Aerobic Decoupling (Pa:Hr %), peak 6-min speed (m/s),
-    cadence-lock detection/filtering, and clean steady-state speed/HR blocks
-    (excluding warm-up, cooldown, interval rests & optical wrist HR cadence lock).
+    cadence-lock detection/filtering, clean steady-state speed/HR blocks, Minetti GAP,
+    and speed-controlled biomechanical fatigue drift (GCT / Vertical Ratio).
     """
-    out: dict[str, float] = {}
+    out: dict[str, Any] = {}
     n = min(len(times), len(velocities))
     if n < 60:
         return out
+
+    # Use zero-lag 9s centered velocity derived from raw 1 Hz watch distance when available
+    # (eliminates Intervals.icu velocity_smooth 10-15s lag while suppressing 1s GPS jitter)
+    from engine.stream_metrics import (
+        _centered_velocity_stream,
+        _derive_raw_velocities,
+        compute_biomech_and_grade,
+        compute_stream_physiology,
+        compute_submax_hrr60,
+        evaluate_workout_step_execution,
+    )
+    raw_v, has_dist = _derive_raw_velocities(times[:n], velocities[:n], distances)
+    eff_v: list[float] = (
+        _centered_velocity_stream(times[:n], raw_v, distances, half_window_sec=4.5)
+        if has_dist
+        else velocities[:n]
+    )
 
     # 0. Optical wrist HR Cadence-Lock Detection & Filtering (30s co-tracking + step-jump signature)
     # Distinguishes true sensor lock (HR pinned to CAD with low std(HR-CAD) or sudden unphysiologic jump)
@@ -200,12 +221,12 @@ def analyze_run_streams(
     vel_sum = 0.0
     count = 0
     for right in range(n):
-        v = float(velocities[right] or 0.0)
+        v = float(eff_v[right] or 0.0)
         if 0.5 <= v <= 7.5:
             vel_sum += v
             count += 1
         while left < right and (times[right] - times[left]) > 360.0:
-            vl = float(velocities[left] or 0.0)
+            vl = float(eff_v[left] or 0.0)
             if 0.5 <= vl <= 7.5:
                 vel_sum -= vl
                 count -= 1
@@ -228,7 +249,7 @@ def analyze_run_streams(
             t = times[i]
             if t < t_start:
                 continue
-            v = float(velocities[i] or 0.0)
+            v = float(eff_v[i] or 0.0)
             hr = float(filtered_hrs[i] or 0.0)
             if 1.2 <= v <= 7.0 and 90.0 <= hr <= 220.0:
                 if t <= t_mid:
@@ -250,12 +271,12 @@ def analyze_run_streams(
         steady = None
         if total_dur >= 1440.0:
             steady = _find_best_steady_block(
-                times, velocities, filtered_hrs, win_sec=720.0, max_v_cv=0.11, max_hr_cv=0.055,
+                times, eff_v, filtered_hrs, win_sec=720.0, max_v_cv=0.11, max_hr_cv=0.055,
                 skip_start_sec=240.0, skip_end_sec=90.0,
             )
         if steady is None:
             steady = _find_best_steady_block(
-                times, velocities, filtered_hrs, win_sec=480.0, max_v_cv=0.10, max_hr_cv=0.050,
+                times, eff_v, filtered_hrs, win_sec=480.0, max_v_cv=0.10, max_hr_cv=0.050,
                 skip_start_sec=180.0 if total_dur < 1440.0 else 240.0, skip_end_sec=60.0,
             )
         if steady is not None:
@@ -266,7 +287,7 @@ def analyze_run_streams(
         else:
             # Interval/threshold workout fallback: extract cleanest 5-min constant work block
             steady5 = _find_best_steady_block(
-                times, velocities, filtered_hrs, win_sec=300.0, max_v_cv=0.09, max_hr_cv=0.045,
+                times, eff_v, filtered_hrs, win_sec=300.0, max_v_cv=0.09, max_hr_cv=0.045,
                 skip_start_sec=240.0, skip_end_sec=60.0,
             )
             if steady5 is not None:
@@ -275,14 +296,32 @@ def analyze_run_streams(
                 out["steady5_cv_v"] = round(steady5[2], 3)
                 out["steady5_dur_sec"] = round(steady5[3], 0)
 
-    # 4. Second-by-second TRIMP, 30s Normalized Speed (NGP) & 5-zone HR Time-in-Zone
+    # 4. Second-by-second TRIMP, 30s Normalized GAP Speed & 5-zone HR Time-in-Zone
     if athlete is not None:
-        from engine.stream_metrics import compute_stream_physiology
-        out.update(compute_stream_physiology(times, velocities, filtered_hrs, athlete, distances=distances))
+        out.update(
+            compute_stream_physiology(
+                times, velocities, filtered_hrs, athlete, distances=distances, altitudes=altitudes
+            )
+        )
+
+    # 4b. Minetti grade/eccentric downhill metrics & speed-controlled GCT/VR fatigue drift
+    out.update(
+        compute_biomech_and_grade(
+            times,
+            velocities,
+            distances=distances,
+            altitudes=altitudes,
+            stance_times=stance_times,
+            vertical_oscillations=vertical_oscillations,
+            step_lengths=step_lengths,
+        )
+    )
+
+    # 4c. Passive Lamberts HRR60 logging after structured intervals (>=60s work + >=60s recovery)
+    out.update(compute_submax_hrr60(times, filtered_hrs, watch_intervals=watch_intervals))
 
     # 5. Step-by-step PlannedWorkout execution alignment (sub-paces, time-in-target & per-block HR)
     if planned_workout is not None and planned_workout.steps:
-        from engine.stream_metrics import evaluate_workout_step_execution
         out.update(
             evaluate_workout_step_execution(
                 planned_workout,

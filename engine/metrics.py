@@ -67,20 +67,29 @@ def compute_activity_loads(act: Activity, athlete: Athlete) -> Activity:
         grade_factor = gap_dist / max(1.0, act.distance_m)
         norm_spd = raw.get("norm_speed_mps")
         if norm_spd is not None and 1.4 <= float(norm_spd) <= 7.0:
-            gap_speed = float(norm_spd) * grade_factor
+            # Avoid double-counting elevation when norm_speed_mps already includes per-second Minetti GAP
+            gap_speed = float(norm_spd) if raw.get("gap_applied") else (float(norm_spd) * grade_factor)
         else:
             gap_speed = gap_dist / act.moving_time_sec
         intensity_factor = max(0.45, min(1.25, gap_speed / max(1.5, threshold_speed)))
         rtss = (act.moving_time_sec / 3600.0) * (intensity_factor ** 2) * 100.0
 
         # 3. External Mechanical / Musculoskeletal Impact Load
-        # Ground reaction forces scale super-linearly with speed (~v^1.35) and hill/eccentric stress
+        # Ground reaction forces scale super-linearly with speed (~v^1.35), hill/eccentric braking,
+        # and verified speed-controlled biomechanical fatigue drift (GCT > +3.5%, Paquette et al. 2020)
         dist_km = act.distance_m / 1000.0
         raw_speed = act.distance_m / act.moving_time_sec
         speed_ratio = max(0.70, min(1.55, raw_speed / max(1.5, easy_speed)))
         elev_per_km = max(0.0, act.elevation_gain_m) / max(1.0, dist_km)
         hill_impact = 1.0 + min(0.35, elev_per_km * 0.006)
-        mech_load = dist_km * (speed_ratio ** 1.35) * hill_impact * 5.2
+        ecc_down = raw.get("eccentric_downhill_mult")
+        if ecc_down is not None and float(ecc_down) > 1.0:
+            hill_impact = max(hill_impact, min(1.35, float(ecc_down)))
+        gct_drift = raw.get("gct_drift_pct")
+        fatigue_mech_mult = 1.0
+        if gct_drift is not None and float(gct_drift) > 3.5:
+            fatigue_mech_mult = 1.0 + min(0.15, (float(gct_drift) - 3.5) * 0.025)
+        mech_load = dist_km * (speed_ratio ** 1.35) * hill_impact * fatigue_mech_mult * 5.2
 
     # Normalize TRIMP to roughly TSS scale (1h at ~85% HRR ≈ 100 load units):
     # At 85% HRR, Banister female TRIMP is 181.4 vs male 166.9, so female ref must be higher (~185 vs 175)

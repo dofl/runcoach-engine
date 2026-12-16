@@ -157,19 +157,189 @@ def _align_segments_to_watch_laps(
     return matched
 
 
+def minetti_cost_ratio(grade: float) -> float:
+    """Minetti et al. (2002) running energy-cost ratio C(i) / C(0) vs flat ground."""
+    i = max(-0.35, min(0.35, float(grade)))
+    c = 155.4 * (i ** 5) - 30.4 * (i ** 4) - 43.3 * (i ** 3) + 46.3 * (i ** 2) + 19.5 * i + 3.6
+    return max(0.75, min(1.85, c / 3.6))
+
+
+def compute_biomech_and_grade(
+    times: list[float],
+    velocities: list[float],
+    distances: list[float] | None = None,
+    altitudes: list[float] | None = None,
+    stance_times: list[float] | None = None,
+    vertical_oscillations: list[float] | None = None,
+    step_lengths: list[float] | None = None,
+) -> dict[str, Any]:
+    """Compute Minetti (2002) grade/eccentric downhill metrics and speed-controlled GCT/VR drift.
+
+    Device-specific safeguards (validated on Apple Watch Series 9 ~0.18 Hz sparse dynamics &
+    Garmin Forerunner 165 1 Hz dynamics):
+    - Grade uses a 30m distance window + +-2.0% deadband so flat-road barometer noise = 1.000x.
+    - Eccentric downhill multiplier activates only with >=200m of steep downhill (grade <= -3.5%).
+    - GCT/Vertical-Ratio drift requires runs >=30m (excluding 5m warmup), strict +-7% speed
+      matching around median speed, and >=40 valid samples per half (Apple Watch sparse-safe).
+    """
+    out: dict[str, Any] = {}
+    raw_v, has_dist = _derive_raw_velocities(times, velocities, distances)
+    n = min(len(times), len(raw_v))
+    if n < 60:
+        return out
+    cent_v = _centered_velocity_stream(times[:n], raw_v[:n], distances if has_dist else None, half_window_sec=4.5)
+
+    # 1. Minetti GAP & Eccentric Downhill impact (30m rolling distance window, +-2% deadband)
+    if has_dist and distances is not None and altitudes is not None and len(altitudes) >= n:
+        total_d = max(1.0, float(distances[n - 1] or 0.0) - float(distances[0] or 0.0))
+        steep_down_m = 0.0
+        gap_ratios: list[float] = []
+        lo = 0
+        for i in range(1, n):
+            di = float(distances[i] or 0.0)
+            while lo < i and (di - float(distances[lo] or 0.0)) > 30.0:
+                lo += 1
+            dd = di - float(distances[lo] or 0.0)
+            step_d = max(0.0, di - float(distances[i - 1] or 0.0))
+            if dd >= 25.0 and altitudes[i] is not None and altitudes[lo] is not None:
+                gr = (float(altitudes[i]) - float(altitudes[lo])) / dd
+                if -0.35 <= gr <= 0.35:
+                    if abs(gr) >= 0.02:
+                        gap_ratios.append(minetti_cost_ratio(gr))
+                        if gr <= -0.035:
+                            steep_down_m += step_d
+                    else:
+                        gap_ratios.append(1.0)
+        if len(gap_ratios) >= 60:
+            out["minetti_gap_mult"] = round(sum(gap_ratios) / len(gap_ratios), 4)
+        if steep_down_m >= 200.0:
+            out["eccentric_downhill_mult"] = round(1.0 + min(0.25, (steep_down_m / total_d) * 0.85), 3)
+        else:
+            out["eccentric_downhill_mult"] = 1.0
+
+    # 2. Speed-controlled intra-run GCT & Vertical-Ratio drift (Paquette 2020; Maunder & Jones 2021-2023)
+    total_t = float(times[n - 1]) - float(times[0])
+    if total_t >= 1800.0 and stance_times is not None and len(stance_times) >= n:
+        t_cut = float(times[0]) + 300.0
+        t_mid = t_cut + (float(times[n - 1]) - t_cut) / 2.0
+        active_vs = [cent_v[i] for i in range(n) if float(times[i]) >= t_cut and 1.5 <= cent_v[i] <= 6.0]
+        if len(active_vs) >= 120:
+            med_v = sorted(active_vs)[len(active_vs) // 2]
+            g1: list[float] = []
+            g2: list[float] = []
+            vo1: list[float] = []
+            vo2: list[float] = []
+            sl1: list[float] = []
+            sl2: list[float] = []
+            for i in range(n):
+                ti = float(times[i])
+                if ti < t_cut:
+                    continue
+                if abs(cent_v[i] - med_v) / med_v > 0.07:
+                    continue
+                is_h1 = ti <= t_mid
+                st_val = stance_times[i]
+                if st_val is not None and 150.0 <= float(st_val) <= 420.0:
+                    (g1 if is_h1 else g2).append(float(st_val))
+                if vertical_oscillations is not None and i < len(vertical_oscillations):
+                    vo_val = vertical_oscillations[i]
+                    if vo_val is not None and float(vo_val) > 0.0:
+                        v_mm = float(vo_val) * 10.0 if float(vo_val) < 25.0 else float(vo_val)
+                        if 30.0 <= v_mm <= 180.0:
+                            (vo1 if is_h1 else vo2).append(v_mm)
+                if step_lengths is not None and i < len(step_lengths):
+                    sl_val = step_lengths[i]
+                    if sl_val is not None and float(sl_val) > 0.0:
+                        s_mm = float(sl_val) * 1000.0 if float(sl_val) < 5.0 else float(sl_val)
+                        if 400.0 <= s_mm <= 2200.0:
+                            (sl1 if is_h1 else sl2).append(s_mm)
+            if len(g1) >= 40 and len(g2) >= 40:
+                mg1 = sum(g1) / len(g1)
+                mg2 = sum(g2) / len(g2)
+                out["gct_drift_pct"] = round(((mg2 - mg1) / mg1) * 100.0, 2)
+            if len(vo1) >= 40 and len(vo2) >= 40 and len(sl1) >= 40 and len(sl2) >= 40:
+                vr1 = (sum(vo1) / len(vo1)) / (sum(sl1) / len(sl1)) * 100.0
+                vr2 = (sum(vo2) / len(vo2)) / (sum(sl2) / len(sl2)) * 100.0
+                out["vr_drift_pct"] = round(((vr2 - vr1) / vr1) * 100.0, 2)
+    return out
+
+
+def compute_submax_hrr60(
+    times: list[float],
+    filtered_hrs: list[float],
+    watch_intervals: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Passively log Lamberts & Daanen standardized HRR60 after structured work intervals (>=145 bpm)."""
+    if not watch_intervals or len(times) < 120 or len(filtered_hrs) < 120:
+        return {}
+    n = min(len(times), len(filtered_hrs))
+    drops: list[float] = []
+    for idx in range(len(watch_intervals) - 1):
+        work = watch_intervals[idx]
+        rec = watch_intervals[idx + 1]
+        if not isinstance(work, dict) or not isinstance(rec, dict):
+            continue
+        w_dur = float(work.get("elapsed_time") or 0.0)
+        r_dur = float(rec.get("elapsed_time") or 0.0)
+        if w_dur < 60.0 or r_dur < 60.0:
+            continue
+        en_i = work.get("end_index")
+        if en_i is None:
+            continue
+        t_end = float(times[max(0, min(n - 1, int(en_i) - 1))])
+        end_hrs = [
+            float(filtered_hrs[i])
+            for i in range(n)
+            if (t_end - 15.0) <= float(times[i]) <= t_end and 90.0 <= float(filtered_hrs[i] or 0.0) <= 220.0
+        ]
+        rec_hrs = [
+            float(filtered_hrs[i])
+            for i in range(n)
+            if (t_end + 45.0) <= float(times[i]) <= (t_end + 60.0) and 90.0 <= float(filtered_hrs[i] or 0.0) <= 220.0
+        ]
+        if len(end_hrs) >= 8 and len(rec_hrs) >= 8:
+            hr_end = sum(end_hrs) / len(end_hrs)
+            hr_60 = sum(rec_hrs) / len(rec_hrs)
+            if hr_end >= 145.0 and 0.0 <= (hr_end - hr_60) <= 85.0:
+                drops.append(hr_end - hr_60)
+    if not drops:
+        return {}
+    return {"hrr60_bpm": round(sum(drops) / len(drops), 1)}
+
+
 def compute_stream_physiology(
     times: list[float],
     velocities: list[float],
     filtered_hrs: list[float],
     athlete: Athlete,
     distances: list[float] | None = None,
+    altitudes: list[float] | None = None,
 ) -> dict[str, Any]:
-    """Compute second-by-second TRIMP, 30s Normalized Speed, and 5-zone HR time-in-zone."""
+    """Compute second-by-second TRIMP, 30s Normalized GAP Speed, and 5-zone HR time-in-zone."""
     out: dict[str, Any] = {}
-    raw_v, _ = _derive_raw_velocities(times, velocities, distances)
+    raw_v, has_dist = _derive_raw_velocities(times, velocities, distances)
     n = min(len(times), len(raw_v))
     if n < 60:
         return out
+
+    # Apply per-second Minetti (2002) GAP when 30m-windowed altitude stream is available (+-2% deadband)
+    eff_v = list(raw_v[:n])
+    gap_applied = False
+    if has_dist and distances is not None and altitudes is not None and len(altitudes) >= n:
+        lo = 0
+        valid_grades = 0
+        for i in range(1, n):
+            di = float(distances[i] or 0.0)
+            while lo < i and (di - float(distances[lo] or 0.0)) > 30.0:
+                lo += 1
+            dd = di - float(distances[lo] or 0.0)
+            if dd >= 25.0 and altitudes[i] is not None and altitudes[lo] is not None:
+                gr = (float(altitudes[i]) - float(altitudes[lo])) / dd
+                if -0.35 <= gr <= 0.35:
+                    valid_grades += 1
+                    if abs(gr) >= 0.02:
+                        eff_v[i] = raw_v[i] * minetti_cost_ratio(gr)
+        gap_applied = valid_grades >= 60
 
     # --- 1. 30-second rolling 4th-power Normalized Speed (Coggan / Skiba NGP) ---
     # Smooths 1-second GPS jitter while weighting surges super-linearly (v^4)
@@ -179,13 +349,13 @@ def compute_stream_physiology(
     v_sum = 0.0
     v_cnt = 0
     for right in range(n):
-        vr = float(raw_v[right] or 0.0)
+        vr = float(eff_v[right] or 0.0)
         if 1.0 <= vr <= 7.5:
             active_v.append(vr)
             v_sum += vr
             v_cnt += 1
         while left < right and (times[right] - times[left]) > 30.0:
-            vl = float(raw_v[left] or 0.0)
+            vl = float(eff_v[left] or 0.0)
             if 1.0 <= vl <= 7.5:
                 v_sum -= vl
                 v_cnt -= 1
@@ -203,6 +373,8 @@ def compute_stream_physiology(
         norm_spd = min(norm_spd, mean_active * 1.18)
         if 1.4 <= norm_spd <= 7.0:
             out["norm_speed_mps"] = round(norm_spd, 3)
+            if gap_applied:
+                out["gap_applied"] = True
 
     # --- 2. Second-by-second Banister TRIMP & 5-Zone HR Time-in-Zone ---
     m = min(n, len(filtered_hrs))
