@@ -159,7 +159,7 @@ def build_workout(
         mins = max(10, min(32, mins))
         title = f"Economy Run ({mins} min)"
         intensity_bucket = "easy"
-        est_if = 0.70
+        est_if = 0.69
         wu = (3 if mins <= 18 else 5) * 60
         cd = (2 if mins <= 18 else 4) * 60
         main = max(5 * 60, mins * 60 - wu - cd)
@@ -403,7 +403,7 @@ def build_workout(
         intensity_bucket = "moderate"
         est_if = 0.76
         wu = (5 if mins < 28 else 8) * 60
-        cd = (4 if mins < 28 else 5) * 60
+        cd = (3 if mins <= 22 else (4 if mins < 28 else 5)) * 60
         work = max(8 * 60, mins * 60 - wu - cd)
         easy_part = int(round(work * 0.55))
         steady_part = work - easy_part
@@ -467,6 +467,17 @@ def build_workout(
             reps, rep_min, rec_sec = 3, 4, 60
         sub_t_fast = int(round((paces.steady_fast_sec + paces.threshold_slow_sec) / 2.0))
         sub_t_slow = paces.steady_fast_sec + 8
+        # Digital Twin Critical Speed anchoring (94-97% CS) when reliably fitted (>=10 runs)
+        tp = athlete.twin_profile if isinstance(athlete.twin_profile, dict) else {}
+        cs_mps = float(tp.get("critical_speed_mps") or 0.0)
+        if cs_mps >= 2.0 and int(tp.get("fitted_from_runs") or 0) >= 10:
+            hf = weather.heat_pace_factor if weather else 1.0
+            cs_sub_fast = int(round((1000.0 / (cs_mps * 0.97)) * hf))
+            cs_sub_slow = int(round((1000.0 / (cs_mps * 0.94)) * hf))
+            # Guard within ±6% of Daniels VDOT band for safety
+            if 0.94 * sub_t_fast <= cs_sub_fast <= 1.06 * sub_t_fast:
+                sub_t_fast = cs_sub_fast
+                sub_t_slow = max(sub_t_fast + 8, min(int(round(sub_t_slow * 1.06)), cs_sub_slow))
         title = f"Sub-Threshold Cruise {reps}×{rep_min} min"
         intensity_bucket = "moderate"
         est_if = 0.77
@@ -538,6 +549,17 @@ def build_workout(
         title = f"Drempelintervallen {reps}×{rep_min} min"
         intensity_bucket = "hard"
         est_if = 0.79
+        thr_fast = paces.threshold_fast_sec
+        thr_slow = paces.threshold_slow_sec
+        tp = athlete.twin_profile if isinstance(athlete.twin_profile, dict) else {}
+        cs_mps = float(tp.get("critical_speed_mps") or 0.0)
+        if cs_mps >= 2.0 and int(tp.get("fitted_from_runs") or 0) >= 10:
+            hf = weather.heat_pace_factor if weather else 1.0
+            cs_thr_fast = int(round((1000.0 / (cs_mps * 1.01)) * hf))
+            cs_thr_slow = int(round((1000.0 / (cs_mps * 0.98)) * hf))
+            if 0.94 * thr_fast <= cs_thr_fast <= 1.06 * thr_fast:
+                thr_fast = cs_thr_fast
+                thr_slow = max(thr_fast + 6, min(int(round(thr_slow * 1.06)), cs_thr_slow))
         steps = [
             WorkoutStep(
                 label="Warming-up (Z1-Z2)",
@@ -563,8 +585,8 @@ def build_workout(
                         target_type=quality_target_type,
                         hr_low=z4_lo,
                         hr_high=z4_hi,
-                        pace_fast_sec=paces.threshold_fast_sec,
-                        pace_slow_sec=paces.threshold_slow_sec,
+                        pace_fast_sec=thr_fast,
+                        pace_slow_sec=thr_slow,
                         notes="Stevig maar constant (comfortably hard, niet sprinten).",
                     ),
                     WorkoutStep(
@@ -663,7 +685,7 @@ def build_workout(
         # TrainAsOne signature 6-Minute Perceived Effort Assessment
         title = "6-Minuten Assessment (Kalibratie)"
         intensity_bucket = "assessment"
-        est_if = 0.85
+        est_if = 0.79
         steps = [
             WorkoutStep(
                 label="Rustige warming-up",
@@ -701,7 +723,7 @@ def build_workout(
         est_main_sec = int(round(3.2 * paces.steady_slow_sec))
         title = "Economy Assessment (3.2 km steady)"
         intensity_bucket = "assessment"
-        est_if = 0.78
+        est_if = 0.76
         steps = [
             WorkoutStep(
                 label="Warming-up",
@@ -740,7 +762,7 @@ def build_workout(
         goal_label = athlete.preferences.goal.race_name or athlete.preferences.goal.goal_type.upper()
         title = f"Wedstrijddag: {goal_label}"
         intensity_bucket = "hard"
-        est_if = 0.96
+        est_if = 0.94
         steps = [
             WorkoutStep(
                 label="Warming-up + 3 korte strides",
@@ -804,11 +826,16 @@ def build_workout(
                         s.duration_sec -= cut
                         excess -= cut
             # If still above cap (e.g. fixed repeat block), reduce repeats or fall back to Economy Run
+            trimmed_repeat: int | None = None
             for s in steps:
                 while excess > 0 and s.substeps and s.repeat > 1:
                     one_rep = sum(sub.duration_sec for sub in s.substeps)
                     s.repeat -= 1
                     excess -= one_rep
+                    trimmed_repeat = s.repeat
+                    if "×" in s.label:
+                        import re as _re
+                        s.label = _re.sub(r"^\d+×", f"{s.repeat}×", s.label)
             if sum(s.total_duration_sec() for s in steps) > cap_sec:
                 return build_workout(
                     athlete,
@@ -820,7 +847,10 @@ def build_workout(
                     weather,
                     max_minutes=max_minutes,
                 )
-            # Refresh duration in title if present
+            # Refresh repeat count and/or duration in title if present
+            if trimmed_repeat is not None and "×" in title:
+                import re as _re
+                title = _re.sub(r"\b\d+×", f"{trimmed_repeat}×", title, count=1)
             new_m = int(round(sum(s.total_duration_sec() for s in steps) / 60.0))
             if "(" in title and "min)" in title:
                 title = title[: title.rfind("(")] + f"({new_m} min)"

@@ -32,8 +32,8 @@ from engine.external_sport import (
     build_match_schedule_map,
     estimate_match_loads,
     get_active_break_name,
+    get_match_intensity_scale,
 )
-from engine.workouts import build_workout
 from models import (
     WEEKDAY_CODES,
     WEEKDAY_NL,
@@ -70,9 +70,9 @@ TYPE_SPECS: dict[str, tuple[float, float, bool, bool, int, int]] = {
     "RECOVERY_RUN": (0.64, 0.94, False, True, 15, 32),
     "ECONOMY_RUN": (0.69, 0.98, False, True, 15, 32),
     "EASY_RUN": (0.72, 1.01, False, True, 28, 65),
-    "STRIDES_EASY": (0.74, 1.03, False, True, 28, 58),
+    "STRIDES_EASY": (0.74, 1.03, False, True, 18, 58),      # Scales cleanly down to 18-20m on time-capped days (Barnes & Kilding 2015)
     "LONG_RUN": (0.74, 1.02, False, True, 33, 130),
-    "PROGRESSION_RUN": (0.76, 1.06, True, False, 28, 62),
+    "PROGRESSION_RUN": (0.76, 1.06, True, False, 20, 62),   # Scales cleanly to 20m (11m aerobic build + 6m Z3 steady + 3m CD) on capped days
     "SUB_THRESHOLD_CRUISE": (0.77, 1.08, True, False, 28, 62),
     "THRESHOLD_INTERVALS": (0.79, 1.10, True, False, 32, 64),
     "VO2MAX_INTERVALS": (0.81, 1.12, True, False, 30, 58),
@@ -181,6 +181,8 @@ class TrajectoryOptimizer:
         wellness_summary: Any = None,
         recent_run_history: list[tuple[date, float]] | None = None,
         prior_6d_loads: list[tuple[float, float]] | None = None,
+        joint_run_dates: set[date] | None = None,
+        joint_is_faster: bool = False,
     ):
         self.athlete = athlete
         self.prefs = athlete.preferences
@@ -200,6 +202,8 @@ class TrajectoryOptimizer:
         self.wellness_summary = wellness_summary
         self.recent_run_history = recent_run_history
         self.prior_6d_loads = prior_6d_loads
+        self.joint_run_dates = joint_run_dates or set()
+        self.joint_is_faster = joint_is_faster
 
         paces = pace_zones_from_vdot(athlete.vdot)
         self.easy_speed_m_min = 1000.0 / (paces.easy_slow_sec / 60.0)
@@ -343,7 +347,9 @@ class TrajectoryOptimizer:
             ):
                 self.week_target_lr_mins.append(0)
                 continue
-            max_30d_step = int(math.floor(min(sim_lr_anchor * 1.11, sim_lr_anchor + 8.0)))
+            nielsen_mult = 1.07 if self.prefs.injury_sensitivity == "conservative" else 1.10
+            nielsen_abs = 5.5 if self.prefs.injury_sensitivity == "conservative" else 7.5
+            max_30d_step = int(math.floor(min(sim_lr_anchor * nielsen_mult, sim_lr_anchor + nielsen_abs)))
             if wi == 0 and exp_rem == 1 and snap.days_since_last_run >= 21:
                 max_30d_step = min(max_30d_step, 31)
             elif wi == 0 and exp_rem >= 2 and snap.days_since_last_run >= 21:
@@ -385,14 +391,16 @@ class TrajectoryOptimizer:
     def _safe_session_cap_for_day(
         self, d: date, prior_sim_runs: list[tuple[date, int]]
     ) -> int:
-        """Nielsen et al. (2025, BJSM) rolling 30-day single-session spike ceiling (+10-11% max)."""
+        """Nielsen et al. (2025, BJSM) rolling 30-day single-session spike ceiling (<= +10.0% balanced, <= +7% conservative)."""
         hist_m = self.hist_30d_max_on_day.get(d, 0.0)
         sim_m = max(
             (float(m) for (rd, m) in prior_sim_runs if 1 <= (d - rd).days <= 30),
             default=0.0,
         )
         anchor = max(28.0, hist_m, sim_m)
-        safe_cap = int(math.floor(min(anchor * 1.115, anchor + 8.5)))
+        nielsen_mult = 1.07 if self.prefs.injury_sensitivity == "conservative" else 1.10
+        nielsen_abs = 5.5 if self.prefs.injury_sensitivity == "conservative" else 7.5
+        safe_cap = int(math.floor(min(anchor * nielsen_mult, anchor + nielsen_abs)))
         wi = self.day_to_week[d]
         if wi == 0 and not prior_sim_runs:
             if self.snap.days_since_last_run >= 21:
@@ -489,10 +497,10 @@ class TrajectoryOptimizer:
 
         if self.returning_from_break:
             if run_index_from_start == 0 or hot:
-                return _apply_filters(["EASY_RUN"] + short_cap_econ)
+                return _apply_filters(["EASY_RUN", "ECONOMY_RUN"])
             if run_index_from_start == 1:
                 # Run #2 after a 10+ day break (cool weather): easy aerobic + optional low-fatigue strides
-                return _apply_filters(["EASY_RUN", "STRIDES_EASY"] + short_cap_econ)
+                return _apply_filters(["EASY_RUN", "STRIDES_EASY", "ECONOMY_RUN"])
 
         if pre_match >= 60:
             return _apply_filters(["EASY_RUN", "RECOVERY_RUN"] + short_cap_econ)
@@ -532,7 +540,8 @@ class TrajectoryOptimizer:
         if phase == "deload":
             if is_long_slot and pre_match < 40:
                 return _apply_filters(["LONG_RUN", "EASY_RUN"])
-            return _apply_filters(["EASY_RUN", "STRIDES_EASY"] + short_cap_econ)
+            # Mujika & Padilla (2000): short 20-25m Strides/Economy sessions preserve rhythm while shedding fatigue
+            return _apply_filters(["EASY_RUN", "STRIDES_EASY", "ECONOMY_RUN"])
 
         if is_long_slot and pre_match < 40 and req not in ("FILTER:EASY_ONLY", "FILTER:NO_LONG", "FILTER:INTERVALS"):
             return _apply_filters(["LONG_RUN", "EASY_RUN"] + short_cap_econ)
@@ -542,11 +551,23 @@ class TrajectoryOptimizer:
 
         # Normal base / build / peak non-long run palette
         pool = ["EASY_RUN", "STRIDES_EASY"]
-        if self.prefs.allow_economy_micro_runs and (cap is not None and cap <= 28):
+        yellow_caution = self.snap.risk_band == "yellow" or (
+            self.wellness_summary is not None
+            and getattr(self.wellness_summary, "has_data", False)
+            and getattr(self.wellness_summary, "status_band", "") == "yellow"
+        )
+        if self.prefs.allow_economy_micro_runs and (
+            (cap is not None and cap <= 28)
+            or yellow_caution
+            or self.prefs.runs_per_week >= 4
+        ):
             pool.append("ECONOMY_RUN")
-        if eff_cap >= 30 and self.snap.risk_band in ("green", "yellow") and pre_match < 40:
-            pool.append("PROGRESSION_RUN")
-        if eff_cap >= 30 and self.snap.risk_band in ("green", "yellow") and pre_match < 40:
+        # Time-capped 20-29m days (e.g. Wed max 20m): allow Progression Run (safe gradual build into Z3 steady)
+        # alongside Strides Easy & Economy Run when athlete is healthy/green; keep Z4/VO2max >= 28-34m (warm-up safety).
+        if eff_cap >= 20 and self.snap.risk_band in ("green", "yellow") and pre_match < 40:
+            if eff_cap >= 28 or (self.snap.risk_band == "green" and bio_hi_ok):
+                pool.append("PROGRESSION_RUN")
+        if eff_cap >= 28 and self.snap.risk_band in ("green", "yellow") and pre_match < 40:
             pool.append("SUB_THRESHOLD_CRUISE")
         if (
             bio_hi_ok
@@ -594,9 +615,22 @@ class TrajectoryOptimizer:
             return 26
         _, _, _, _, t_min, t_max = TYPE_SPECS[wtype]
         cap = self.day_cap_min.get(d)
-        eff_cap = cap if cap is not None else t_max
         wi_d = self.day_to_week.get(d, 0)
         phase_d, _ = self.week_phases[wi_d]
+        # On healthy uncapped open days at <=3x/wk, keep STRIDES_EASY & PROGRESSION_RUN >= 28m (no unrequested micro-runs).
+        # Allow shorter 20-25m sessions on open days during deload/taper/recovery, yellow+ caution, post-break, or >=4x/wk.
+        short_open_ok = (
+            phase_d in ("deload", "taper", "recovery")
+            or self.snap.risk_band in ("yellow", "orange", "red")
+            or self.returning_from_break
+            or self.prefs.runs_per_week >= 4
+        )
+        if cap is None:
+            if wtype == "PROGRESSION_RUN":
+                t_min = max(t_min, 28)
+            elif wtype == "STRIDES_EASY":
+                t_min = max(t_min, 20 if short_open_ok else 28)
+        eff_cap = cap if cap is not None else t_max
         # Apply physiological duration ceilings around football matches
         pre_match = self.match_map.get(d + timedelta(days=1), 0)
         post_24h = self.match_map.get(d - timedelta(days=1), 0)
@@ -666,7 +700,11 @@ class TrajectoryOptimizer:
         last_hard_date = self.as_of - timedelta(days=max(1, self.snap.days_since_last_hard))
         last_long_run_date: date | None = None
         if self.recent_run_history:
-            prev_longs = [rd for (rd, dur_m) in self.recent_run_history if rd < self.as_of and dur_m >= 45.0]
+            # Athlete-relative threshold avoids missing shorter beginner long runs (34-44m)
+            # while preventing a faster runner's 46m easy/sub-threshold run from triggering false spacing violations.
+            base_longest = self.snap.recent_longest_min_30d or 45.0
+            lr_hist_thresh = max(34.0, min(52.0, base_longest * 0.88))
+            prev_longs = [rd for (rd, dur_m) in self.recent_run_history if rd < self.as_of and dur_m >= lr_hist_thresh]
             if prev_longs:
                 last_long_run_date = max(prev_longs)
 
@@ -770,6 +808,14 @@ class TrajectoryOptimizer:
                     if last_long_run_date is not None and (d - last_long_run_date).days < 5:
                         hard_violations += 1
                         safety_pen += 28.0
+                    # Cardiac-drift gating: when stream Pa:Hr decoupling > 6%, consolidate aerobic durability before extending LONG_RUN
+                    if (
+                        self.twin.avg_decoupling_pct is not None
+                        and self.twin.avg_decoupling_pct > 6.0
+                        and self.snap.recent_longest_min_30d >= 35.0
+                        and mins > self.snap.recent_longest_min_30d + 2.0
+                    ):
+                        safety_pen += (mins - self.snap.recent_longest_min_30d) * 1.2
                     last_long_run_date = d
 
                 # Football match proximity safety rules (MD-1, MD+1, MD+2)
@@ -1111,8 +1157,6 @@ class TrajectoryOptimizer:
                 )
                 if self.match_map.get(d - timedelta(days=1), 0) >= 60:
                     pref_score -= 42.0 if has_free_non_adj else 14.0
-                    if has_free_non_adj:
-                        safety_pen_unused = 0.0  # pref_score + _pick_week_days already prevent MD+1 escape
                 if self.match_map.get(d + timedelta(days=1), 0) >= 60:
                     pref_score -= 36.0 if has_free_non_adj else 10.0
 

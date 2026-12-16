@@ -72,7 +72,7 @@ def render_settings_view(
               <label class="fld">Client ID</label>
               <input type="text" name="strava_client_id" value="{esc(service.settings.strava_client_id)}" placeholder="Strava Client ID">
               <label class="fld">Client Secret</label>
-              <input type="password" name="strava_client_secret" value="{esc(service.settings.strava_client_secret)}" placeholder="Strava Client Secret">
+              <input type="password" name="strava_client_secret" value="" placeholder="{'•••••••• (ongewijzigd laten)' if service.settings.strava_client_secret else 'Strava Client Secret'}" autocomplete="new-password">
               <div style="display:flex;gap:8px;margin-top:14px">
                 <button class="btn btn-secondary btn-sm" type="submit">Strava API opslaan</button>
                 {f'<a class="btn btn-primary btn-sm" href="/auth/strava/{aid}">Koppel Strava</a>' if service.strava.configured else ''}
@@ -103,7 +103,7 @@ def render_settings_view(
             </div>
             <div>
               <label class="fld">Intervals.icu API Key</label>
-              <input type="password" name="intervals_api_key" value="{esc(athlete.intervals_api_key)}" placeholder="API Key">
+              <input type="password" name="intervals_api_key" value="" placeholder="{'•••••••• (ongewijzigd laten)' if athlete.intervals_api_key else 'API Key'}" autocomplete="new-password">
             </div>
           </div>
 
@@ -127,7 +127,7 @@ def render_settings_view(
           </div>
           <div class="copy-box">
             <code id="ics-url">{esc(ics_url)}</code>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="copyById('ics-url', 'iOS Agenda-link gekopieerd')">{icon('copy')} Kopieer</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-copy-target="ics-url" data-copy-msg="iOS Agenda-link gekopieerd">{icon('copy')} Kopieer</button>
           </div>
           <div style="margin-top:12px">
             <a class="btn btn-subtle btn-sm" href="{esc(webcal_url)}">{icon('calendar')} Open direct in iOS Agenda</a>
@@ -150,6 +150,12 @@ def render_settings_view(
             </div>
             <button class="btn btn-secondary" type="submit" style="margin-top:14px">Wachtwoord wijzigen</button>
           </form>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border, #e2e8f0)">
+            <button type="button" class="btn btn-subtle btn-sm" data-toggle-theme>{icon('moon')} <span data-theme-label>Donker</span> thema</button>
+            <form method="post" action="/logout" style="margin:0">
+              <button class="btn btn-subtle btn-sm" type="submit">{icon('logout')} Uitloggen ({esc(session_user['username'])})</button>
+            </form>
+          </div>
         </div>
       </div>
     </div>

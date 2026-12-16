@@ -301,21 +301,29 @@ def fit_digital_twin(
     durability, eff_slope, avg_dec = _fit_durability_and_efficiency_trend(runs, as_of)
     slope, intercept, r2, n_hr = fit_hr_pace_profile(athlete, runs, as_of)
 
-    # Bayesian RPE tolerance update from recent runs with perceived_effort
-    tol = max(0.80, min(1.20, prior_tolerance))
+    # Stateless EWMA RPE tolerance calibration anchored to neutral prior 1.0
+    # (prevents unbounded compounding across repeated 5-min background syncs).
+    tol = 1.0
     rpe_runs = [
         a for a in runs
         if (as_of - a.run_date).days <= 28 and a.perceived_effort is not None
     ]
     if rpe_runs:
         # Compare user RPE (1-10) against expected RPE from training_load / duration
-        diffs: list[float] = []
+        # with exponential recency weighting (half-life ~14 days) and shrinkage for small N.
+        w_sum = 0.0
+        diff_w_sum = 0.0
         for a in rpe_runs:
             exp_rpe = min(9.5, max(2.5, (a.training_load / max(10.0, a.moving_time_sec / 60.0)) * 5.0))
-            diffs.append(float(a.perceived_effort) - exp_rpe)
-        mean_diff = mean(diffs)
+            age_d = max(0, (as_of - a.run_date).days)
+            w_rpe = math.exp(-age_d / 14.0)
+            w_sum += w_rpe
+            diff_w_sum += (float(a.perceived_effort) - exp_rpe) * w_rpe
+        mean_diff = diff_w_sum / max(1e-6, w_sum)
+        # Shrinkage toward 1.0 when few RPE samples exist (full confidence at >=4 runs)
+        conf = min(1.0, len(rpe_runs) / 4.0)
         # If runs feel consistently harder than model predicts -> lower tolerance slightly
-        tol = max(0.82, min(1.18, tol - mean_diff * 0.025))
+        tol = max(0.84, min(1.16, 1.0 - mean_diff * 0.035 * conf))
 
     notes: list[str] = [
         f"Critical Speed gefit op {format_pace(1000.0 / cs_mps)} (D'={d_prime:.0f}m) → {arch_label}.",

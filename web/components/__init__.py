@@ -8,7 +8,7 @@ from models import WEEKDAY_CODES, WEEKDAY_NL, Activity, PlannedWorkout, format_d
 from web.analytics import flatten_workout_segments
 from web.icons import icon
 
-ASSET_VERSION = "v6.1"
+ASSET_VERSION = "v6.6"
 
 MONTH_NL = [
     "", "jan", "feb", "mrt", "apr", "mei", "jun",
@@ -350,6 +350,8 @@ def render_adherence_card(
         <div><span>Uitgevoerd</span><strong>{format_duration(activity.moving_time_sec)} · {activity.distance_m/1000:.2f} km · {act_pace}</strong></div>
       </div>
 
+      {render_stream_breakdown(activity, adherence)}
+
       <div class="coach-box" style="margin-top:10px">
         <div class="coach-box-title">Uitvoeringsanalyse</div>
         <p>{esc(adherence.feedback_nl)}</p>
@@ -412,7 +414,102 @@ def render_activity_card(activity: Activity, title_override: str = "") -> str:
         <div><span class="tao-adh-sk">Tempo</span><strong>{act_pace}</strong></div>
         <div><span class="tao-adh-sk">Hartslag</span><strong>{hr_txt}</strong></div>
       </div>
+      {render_stream_breakdown(activity)}
     </div>"""
+
+
+def render_stream_breakdown(activity: Activity, adherence=None) -> str:
+    """Render compact step-by-step sub-pace execution & 5-zone HR Time-in-Zone bar from stream metrics."""
+    raw = activity.raw_json if isinstance(activity.raw_json, dict) else {}
+    steps = (
+        adherence.step_execution
+        if (adherence is not None and getattr(adherence, "step_execution", None))
+        else (raw.get("step_execution") if isinstance(raw.get("step_execution"), list) else [])
+    )
+    step_adh = (
+        adherence.step_adherence_pct
+        if (adherence is not None and getattr(adherence, "step_adherence_pct", None) is not None)
+        else raw.get("step_adherence_pct")
+    )
+    hz = (
+        adherence.hr_zone_pct
+        if (adherence is not None and getattr(adherence, "hr_zone_pct", None))
+        else (raw.get("hr_zone_pct") if isinstance(raw.get("hr_zone_pct"), dict) else {})
+    )
+    if not steps and not hz:
+        return ""
+
+    parts: list[str] = []
+
+    if steps:
+        rows_html: list[str] = []
+        for s in steps:
+            lbl = esc(str(s.get("label") or "Stap"))
+            act_p = format_pace(s.get("actual_pace_sec")) if s.get("actual_pace_sec") else "—"
+            pf = s.get("target_pace_fast")
+            ps = s.get("target_pace_slow")
+            tgt_p = f"{format_pace(pf)}–{format_pace(ps)}" if (pf and ps) else "vrij"
+            hr_s = f"{int(round(float(s['avg_hr'])))} bpm" if s.get("avg_hr") else "—"
+            in_pct = s.get("in_target_pct")
+            delta_s = s.get("pace_delta_sec")
+            st = str(s.get("status") or "open")
+            if st == "on_target":
+                badge = f"<span class='pill pill-green tnum' title='{in_pct:.0f}% van de tijd binnen doeltempo'>✓ Op tempo</span>" if in_pct is not None else "<span class='pill pill-green'>✓ Op tempo</span>"
+            elif st == "too_fast":
+                d_lbl = f"{abs(int(delta_s))}s/km te snel" if (delta_s is not None and int(delta_s) < 0) else "Iets te snel"
+                badge = f"<span class='pill pill-amber tnum' title='{in_pct:.0f}% binnen doeltempo'>{d_lbl}</span>" if in_pct is not None else f"<span class='pill pill-amber'>{d_lbl}</span>"
+            elif st == "too_slow":
+                d_lbl = f"{abs(int(delta_s))}s/km te rustig" if (delta_s is not None and int(delta_s) > 0) else "Iets te rustig"
+                badge = f"<span class='pill pill-amber tnum' title='{in_pct:.0f}% binnen doeltempo'>{d_lbl}</span>" if in_pct is not None else f"<span class='pill pill-amber'>{d_lbl}</span>"
+            elif st == "short":
+                badge = "<span class='pill pill-red tnum'>Korter gelopen</span>"
+            else:
+                badge = "<span class='pill pill-neutral tnum'>Vrij</span>"
+            rows_html.append(
+                f"<div class='sb-step-row'>"
+                f"<div class='sb-step-main'><span class='sb-step-lbl'>{lbl}</span>"
+                f"<span class='sb-step-sub tnum'>Doel {esc(tgt_p)}</span></div>"
+                f"<div class='sb-step-vals tnum'><strong>{esc(act_p)}</strong><span>{esc(hr_s)}</span>{badge}</div>"
+                f"</div>"
+            )
+        hdr_pill = (
+            f"<span class='pill {'pill-green' if float(step_adh) >= 75 else 'pill-amber'} tnum'>{float(step_adh):.0f}% op doel</span>"
+            if step_adh is not None
+            else ""
+        )
+        parts.append(
+            f"<div class='sb-box'>"
+            f"<div class='sb-head'><span>Stap-voor-stap uitvoering</span>{hdr_pill}</div>"
+            f"<div class='sb-steps'>{''.join(rows_html)}</div>"
+            f"</div>"
+        )
+
+    if hz:
+        z_meta = [
+            ("z1", "Z1", "#60a5fa"),
+            ("z2", "Z2", "#22c55e"),
+            ("z3", "Z3", "#f59e0b"),
+            ("z4", "Z4", "#f97316"),
+            ("z5", "Z5", "#ef4444"),
+        ]
+        segs = []
+        leg = []
+        for zk, zlbl, zcol in z_meta:
+            pct = float(hz.get(zk) or 0.0)
+            if pct >= 1.5:
+                segs.append(f"<div style='width:{pct:.1f}%;background:{zcol}' title='{zlbl}: {pct:.0f}%'></div>")
+            if pct >= 1.0:
+                leg.append(f"<span><i style='background:{zcol}'></i>{zlbl} {pct:.0f}%</span>")
+        if segs:
+            parts.append(
+                f"<div class='sb-box'>"
+                f"<div class='sb-head'><span>Hartslag Tijd-in-Zone</span><span class='tnum' style='font-size:11.5px;color:var(--text-3)'>Schone stream</span></div>"
+                f"<div class='sb-zbar'>{''.join(segs)}</div>"
+                f"<div class='sb-zleg tnum'>{''.join(leg)}</div>"
+                f"</div>"
+            )
+
+    return "".join(parts)
 
 
 def render_workout_actions(athlete_id: str, d_iso: str) -> str:

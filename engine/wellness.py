@@ -172,7 +172,7 @@ def analyze_wellness(
         hrv_vals_60 = [v for _, v, _ in hrv_60_items]
         hrv_7_vals = [w.hrv_ms for w in win_7 if w.hrv_ms and w.hrv_ms > 5]
         hrv_3_vals = [w.hrv_ms for w in win_3 if w.hrv_ms and w.hrv_ms > 5]
-        summary.hrv_latest = hrv_3_vals[-1] if hrv_3_vals else hrv_vals_60[-1]
+        summary.hrv_latest = hrv_3_vals[-1] if hrv_3_vals else (hrv_7_vals[-1] if hrv_7_vals else None)
         summary.hrv_7d_avg = statistics.mean(hrv_7_vals) if hrv_7_vals else summary.hrv_latest
 
         if len(hrv_vals_60) >= 10:
@@ -219,21 +219,28 @@ def analyze_wellness(
     rhr_two_days_elevated = False
     if rhr_60_vals:
         rhr_7_vals = [w.resting_hr for w in win_7 if w.resting_hr and 30 <= w.resting_hr <= 110]
-        rhr_2_vals = [w.resting_hr for w in win_2 if w.resting_hr and 30 <= w.resting_hr <= 110]
-        rhr_3_vals = [w.resting_hr for w in win_3 if w.resting_hr and 30 <= w.resting_hr <= 110]
-        summary.rhr_latest = rhr_2_vals[-1] if rhr_2_vals else (rhr_3_vals[-1] if rhr_3_vals else rhr_60_vals[-1])
+        rhr_2_items = [(w.wellness_date, w.resting_hr) for w in win_2 if w.resting_hr and 30 <= w.resting_hr <= 110]
+        rhr_3_items = [(w.wellness_date, w.resting_hr) for w in win_3 if w.resting_hr and 30 <= w.resting_hr <= 110]
+        rhr_2_vals = [v for _, v in rhr_2_items]
+        rhr_3_vals = [v for _, v in rhr_3_items]
+        summary.rhr_latest = rhr_2_vals[-1] if rhr_2_vals else (rhr_3_vals[-1] if rhr_3_vals else (rhr_7_vals[-1] if rhr_7_vals else None))
         summary.rhr_7d_avg = statistics.mean(rhr_7_vals) if rhr_7_vals else summary.rhr_latest
         if len(rhr_60_vals) >= 10:
             summary.rhr_baseline_60d = statistics.median(rhr_60_vals)
             summary.rhr_sd_60d = max(1.5, statistics.stdev(rhr_60_vals))
-            if rhr_2_vals or rhr_3_vals:
+            if (rhr_2_vals or rhr_3_vals) and summary.rhr_latest is not None:
                 summary.rhr_delta = summary.rhr_latest - summary.rhr_baseline_60d
-                rhr_2d = rhr_3_vals[-2:]
-                if len(rhr_2d) >= 2:
+                # Require 2 consecutive calendar days (gap == 1d) ending within 1 day of as_of for sustained RHR elevation
+                if (
+                    len(rhr_3_items) >= 2
+                    and (rhr_3_items[-1][0] - rhr_3_items[-2][0]).days == 1
+                    and (as_of - rhr_3_items[-1][0]).days <= 1
+                ):
+                    rhr_2d = [rhr_3_items[-2][1], rhr_3_items[-1][1]]
                     summary.rhr_2d_delta = statistics.mean(rhr_2d) - summary.rhr_baseline_60d
                     rhr_two_days_elevated = (min(rhr_2d) - summary.rhr_baseline_60d) >= 2.5
                 else:
-                    # Single reading without prior-day corroboration -> treat as acute unless extreme
+                    # Single or non-consecutive reading -> treat as acute unless extreme
                     summary.rhr_2d_delta = summary.rhr_delta * 0.6
         if len(rhr_60_vals) >= 14:
             cal_rhr = int(round(_percentile(rhr_60_vals, 0.15)))
@@ -250,7 +257,7 @@ def analyze_wellness(
             (w.sleep_secs / 3600.0 for w in reversed(valid) if w.wellness_date == as_of and w.sleep_secs and w.sleep_secs >= 1800),
             None,
         )
-        summary.sleep_latest_h = sleep_today_h if sleep_today_h is not None else (slp_2_h[-1] if slp_2_h else slp_60_h[-1])
+        summary.sleep_latest_h = sleep_today_h if sleep_today_h is not None else (slp_2_h[-1] if slp_2_h else (slp_7_h[-1] if slp_7_h else None))
         summary.sleep_3d_avg_h = statistics.mean(slp_3_h) if slp_3_h else summary.sleep_latest_h
         summary.sleep_7d_avg_h = statistics.mean(slp_7_h) if slp_7_h else summary.sleep_latest_h
         if len(slp_60_h) >= 7:
@@ -261,7 +268,7 @@ def analyze_wellness(
     resp_z = 0.0
     if resp_60:
         resp_2 = [w.respiration_rpm for w in win_2 if w.respiration_rpm and 6.0 <= w.respiration_rpm <= 30.0]
-        summary.resp_latest = resp_2[-1] if resp_2 else resp_60[-1]
+        summary.resp_latest = resp_2[-1] if resp_2 else None
         if len(resp_60) >= 10:
             summary.resp_baseline_60d = statistics.median(resp_60)
             if resp_2:

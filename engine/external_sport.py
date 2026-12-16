@@ -1,11 +1,11 @@
 """Evidence-based Dual-Load & Recovery Model for Untracked External Sports (e.g. Amateur Football).
 
 Physiological basis (peer-reviewed amateur/recreational 11v11 soccer studies):
-- Internal CV Load: 90 min lower-level amateur match on a full-size pitch averages ~76–80% HRmax
-  (~8 km total distance, intermittent sprints/jogging) -> ~78 CV load units (TSS-equivalent).
+- Internal CV Load: 90 min lower-level amateur match on a full-size pitch averages ~74–78% HRmax
+  (~7–8 km total distance, intermittent sprints/jogging) -> ~58 CV load units (TSS-equivalent).
 - External Mechanical / Eccentric Load: 400+ accelerations/decelerations, sharp cutting, kicking,
   and high-speed braking impose ~1.35–1.45x the eccentric muscle/tendon stress per km of steady
-  linear easy running -> ~92 Mech load units for 90 min low-amateur (Mech > CV asymmetry!).
+  linear easy running -> ~68 Mech load units for 90 min low-amateur (Mech > CV asymmetry!).
 - Nonlinear Duration Scaling: The final 25–30 min of a 90-min match drive disproportionate glycogen
   depletion & eccentric hamstring microtrauma. Playing 45 min (one half) therefore yields ~52% of
   90-min CV load (~41) and ~47% of 90-min mechanical/eccentric load (~44).
@@ -34,9 +34,9 @@ LEVEL_LOAD_90M: dict[str, tuple[float, float]] = {
 }
 
 LEVEL_LABELS_NL: dict[str, str] = {
-    "low_amateur": "Voetbal (Amateur)",
+    "low_amateur": "Voetbal (Recreatief Amateur)",
     "mid_amateur": "Voetbal (Amateur)",
-    "competitive": "Voetbal (Amateur)",
+    "competitive": "Voetbal (Competitief)",
 }
 
 EXTERNAL_SPORT_LABEL = "Voetbal (Amateur)"
@@ -70,18 +70,48 @@ def get_match_minutes_for_date(prefs: Preferences, d: date) -> int:
     return 0
 
 
+def get_match_intensity_scale(prefs: Preferences, d: date) -> float:
+    """Return optional per-date intensity scale (0.65..1.35, default 1.0) from post-match check-in."""
+    ext = prefs.external_sport
+    if not ext.enabled:
+        return 1.0
+    val = ext.intensity_overrides.get(d.isoformat())
+    if val is None:
+        return 1.0
+    return max(0.65, min(1.35, float(val)))
+
+
+def get_break_periodization_phase(prefs: Preferences, week_mid_date: date) -> str:
+    """Return 'boost' during mid-break (>=8d before return), 'transition' in final break week, else ''."""
+    ext = prefs.external_sport
+    if not ext.enabled:
+        return ""
+    for b in ext.breaks:
+        if b.start_date <= week_mid_date <= b.end_date:
+            break_len = (b.end_date - b.start_date).days + 1
+            if break_len < 14:
+                return ""
+            days_left = (b.end_date - week_mid_date).days
+            if days_left <= 6:
+                return "transition"
+            return "boost"
+    return ""
+
+
 def estimate_match_loads(
     minutes: int,
     intensity_level: str = "low_amateur",
+    intensity_scale: float = 1.0,
 ) -> tuple[float, float]:
     """Return (cv_load, mech_load) for an external football match of `minutes` duration."""
     if minutes <= 0:
         return (0.0, 0.0)
     cv_90, mech_90 = LEVEL_LOAD_90M.get(intensity_level, LEVEL_LOAD_90M["low_amateur"])
     ratio = max(0.15, min(1.5, minutes / 90.0))
+    scale = max(0.65, min(1.35, float(intensity_scale)))
     # Nonlinear scaling: second half increases eccentric/muscular damage faster than linear time
-    cv_load = cv_90 * (ratio ** 0.94)
-    mech_load = mech_90 * (ratio ** 1.08)
+    cv_load = cv_90 * (ratio ** 0.94) * scale
+    mech_load = mech_90 * (ratio ** 1.08) * scale
     return (round(cv_load, 1), round(mech_load, 1))
 
 

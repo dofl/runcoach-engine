@@ -87,7 +87,7 @@ def pace_zones_from_vdot(vdot: float, heat_factor: float = 1.0) -> PaceZones:
     """Derive training pace zones (sec/km) from VDOT with optional heat slowdown factor.
 
     Standard Daniels physiological fractions:
-    - Easy: 59% - 74% VDOT (we use conservative 62% - 71% like TAO)
+    - Easy: 66% - 72% VDOT (~25-30s/km wide for comfortable Apple Watch / Garmin pacing)
     - Steady / Marathon: 75% - 82% VDOT
     - Threshold (T): 85% - 89% VDOT
     - Interval / VO2max (I): 95% - 99% VDOT
@@ -126,6 +126,63 @@ _NON_STEADY_KEYWORDS = (
 )
 
 
+def _heat_speed_correction(raw: dict) -> float:
+    """Inverse heat correction factor (>=1.0) for warm runs (>16°C) using weather temp in raw_json.
+
+    Above 16°C ambient temperature, cardiac drift & thermal strain slow running pace by ~0.35%/°C.
+    Applying the inverse factor during VDOT & efficiency calibration prevents false fitness drops in summer.
+    """
+    temp = raw.get("average_weather_temp")
+    if temp is None:
+        return 1.0
+    try:
+        t_c = float(temp)
+    except (TypeError, ValueError):
+        return 1.0
+    if t_c <= 16.0 or t_c > 45.0:
+        return 1.0
+    return min(1.08, 1.0 + (t_c - 16.0) * 0.0035)
+
+
+def is_cadence_locked_hr(act: Activity, athlete: Athlete | None = None) -> bool:
+    """Detect optical wrist heart-rate cadence lock (sensor locking onto step frequency ~158-190 spm).
+
+    Uses two layers so genuine Threshold / Assessment / Interval / Race runs with high HR are NOT falsely flagged:
+    1. Stream-level detection (`cadence_locked` / `cadence_lock_pct >= 35%` from 30s co-tracking + step-jump analysis).
+    2. Whole-run fallback (when no cadence stream exists): requires ALL of:
+       - Not a named high-intensity workout (Threshold, Interval, Assessment, VO2, Tempo, Race, Progression)
+       - Aerobic/easy whole-run pace (slower than steady_slow_sec when athlete VDOT is known)
+       - `avg_hr >= 158`, `150 <= full_cadence <= 205`, and `|avg_hr - full_cadence| <= 5.5`
+       - `max_hr` not peaking far above cadence (`max_hr <= full_cadence + 9.0`), because genuine hard
+         efforts climb past cadence (e.g. max HR 184 at 171 spm) whereas optical lock stays pinned to cadence.
+    """
+    raw = act.raw_json if isinstance(act.raw_json, dict) else {}
+    pace_s = act.avg_pace_sec_per_km
+    is_fast_effort = False
+    if athlete is not None and pace_s is not None:
+        paces = pace_zones_from_vdot(athlete.vdot)
+        if pace_s <= paces.steady_slow_sec:
+            is_fast_effort = True
+
+    # Layer 1: Stream-level co-tracking & step-jump evidence (highest reliability)
+    if raw.get("cadence_locked") or float(raw.get("cadence_lock_pct") or 0.0) >= 35.0:
+        return not is_fast_effort
+
+    # Layer 2: Conservative whole-run fallback (no cadence stream available)
+    name_l = (act.name or "").lower()
+    if any(kw in name_l for kw in _NON_STEADY_KEYWORDS) or "race" in name_l or "wedstrijd" in name_l:
+        return False
+
+    if act.avg_hr and act.avg_cadence and act.avg_hr >= 158.0:
+        cad_full = act.avg_cadence * 2.0 if act.avg_cadence < 120.0 else act.avg_cadence
+        if 150.0 <= cad_full <= 205.0 and abs(act.avg_hr - cad_full) <= 5.5:
+            if act.max_hr is not None and act.max_hr > cad_full + 9.0:
+                return False
+            if not is_fast_effort:
+                return True
+    return False
+
+
 def estimate_vdot_from_submax_run(act: Activity, athlete: Athlete) -> float | None:
     """Estimate VDOT from a submaximal steady effort using Heart Rate Reserve (HRR) ratio.
 
@@ -155,7 +212,8 @@ def estimate_vdot_from_submax_run(act: Activity, athlete: Athlete) -> float | No
                 else 0.0
             )
             elev_factor = 1.0 + min(0.12, elev_ratio)
-            v_m_per_min = mps * 60.0 * elev_factor
+            heat_corr = _heat_speed_correction(raw)
+            v_m_per_min = mps * 60.0 * elev_factor * heat_corr
             vo2_run = _vo2_from_velocity_m_per_min(v_m_per_min)
             vo2_rest = 3.5
             est_vdot = vo2_rest + (vo2_run - vo2_rest) / pct_hrr
@@ -163,6 +221,8 @@ def estimate_vdot_from_submax_run(act: Activity, athlete: Athlete) -> float | No
                 return est_vdot
 
     # 2. Whole-run fallback (when no intra-run streams are available)
+    if is_cadence_locked_hr(act, athlete):
+        return None
     if act.moving_time_sec < 1200 or act.distance_m < 2500 or not act.avg_hr:
         return None
     name_l = (act.name or "").lower()
@@ -175,9 +235,10 @@ def estimate_vdot_from_submax_run(act: Activity, athlete: Athlete) -> float | No
     # Whole-run fallback capped at 85% HRR (above 85% HRR non-stream runs are typically threshold/intervals)
     if pct_hrr < 0.58 or pct_hrr > 0.85:
         return None
-    # Grade-adjusted distance (10m gain ≈ +80m flat energy cost)
+    # Grade-adjusted distance (10m gain ≈ +80m flat energy cost) + inverse heat correction
     adj_dist = act.distance_m + 8.0 * max(0.0, act.elevation_gain_m)
-    v_m_per_min = adj_dist / (act.moving_time_sec / 60.0)
+    heat_corr = _heat_speed_correction(raw)
+    v_m_per_min = (adj_dist / (act.moving_time_sec / 60.0)) * heat_corr
     vo2_run = _vo2_from_velocity_m_per_min(v_m_per_min)
     # %HRR tracks %VO2R closely (Swain et al.)
     vo2_rest = 3.5
@@ -205,6 +266,7 @@ def fit_hr_pace_profile(
             or a.moving_time_sec < 600
             or a.distance_m < 1500
             or not a.avg_hr
+            or is_cadence_locked_hr(a, athlete)
             or not (athlete.hr_rest + 25 <= a.avg_hr <= athlete.hr_max)
         ):
             continue
@@ -294,11 +356,11 @@ def calibrate_athlete_from_activities(
     if not runs:
         return athlete, notes
 
-    # 1. Check for plausible higher observed HR max (ignore spikes > 215)
+    # 1. Check for plausible higher observed HR max (ignore spikes > 215 and cadence-locked runs)
     valid_max_hrs = [
         int(round(a.max_hr))
         for a in runs
-        if a.max_hr and 155 <= a.max_hr <= 215
+        if a.max_hr and 155 <= a.max_hr <= 215 and not is_cadence_locked_hr(a, athlete)
     ]
     if valid_max_hrs:
         observed_max = max(valid_max_hrs)
@@ -307,13 +369,16 @@ def calibrate_athlete_from_activities(
             notes.append(f"HR max bijgesteld naar {observed_max} bpm op basis van recente run.")
 
     # 2. Detect assessments (by name or physiological signature) and compute VDOT samples
-    hard_vdots: list[float] = []
+    hard_vdots: list[tuple[float, int]] = []  # (vdot, age_days)
     submax_samples: list[tuple[float, float, bool]] = []  # (vdot, weight, is_stream)
     eff_values: list[float] = []
     hr_runs_45d: list[Activity] = []
 
     for a in runs:
         name_l = a.name.lower()
+        age_days = max(0, (as_of - a.run_date).days)
+        raw = a.raw_json if isinstance(a.raw_json, dict) else {}
+        heat_corr = _heat_speed_correction(raw)
         is_6min_name = "6 min" in name_l or "6-min" in name_l or "assessment" in name_l
         # Physiological signature of a TAO 6-min assessment (incl. WU/CD: 10-35 min with peak >= 93% HRmax)
         is_phys_speed_test = bool(
@@ -328,14 +393,15 @@ def calibrate_athlete_from_activities(
             and a.moving_time_sec >= 1500
         )
 
-        peak6_mps = float((a.raw_json or {}).get("peak_6min_mps") or 0.0)
+        peak6_mps = float(raw.get("peak_6min_mps") or 0.0)
         if peak6_mps >= 2.2 and (is_6min_name or is_phys_speed_test):
-            hard_vdots.append(vdot_from_performance(peak6_mps * 360.0, 360))
+            hard_vdots.append((vdot_from_performance(peak6_mps * 360.0 * heat_corr, 360), age_days))
             if not athlete.last_6min_assessment or a.run_date.isoformat() > athlete.last_6min_assessment:
                 athlete.last_6min_assessment = a.run_date.isoformat()
         elif is_6min_name and 300 <= a.moving_time_sec <= 480:
-            v = vdot_from_performance(a.distance_m, a.moving_time_sec)
-            hard_vdots.append(v)
+            adj_d = (a.distance_m + 8.0 * max(0.0, a.elevation_gain_m)) * heat_corr
+            v = vdot_from_performance(adj_d, a.moving_time_sec)
+            hard_vdots.append((v, age_days))
             if not athlete.last_6min_assessment or a.run_date.isoformat() > athlete.last_6min_assessment:
                 athlete.last_6min_assessment = a.run_date.isoformat()
         elif is_phys_speed_test or is_hard_calibration_run:
@@ -346,16 +412,27 @@ def calibrate_athlete_from_activities(
             if not athlete.last_economy_assessment or a.run_date.isoformat() > athlete.last_economy_assessment:
                 athlete.last_economy_assessment = a.run_date.isoformat()
 
-        # Near-maximal continuous effort detection (avg HR >= 90% HRmax for >= 15 min)
-        if a.avg_hr and a.avg_hr >= athlete.hr_max * 0.90 and a.moving_time_sec >= 900:
-            hard_vdots.append(vdot_from_performance(a.distance_m, a.moving_time_sec))
+        # Near-maximal continuous effort detection (avg HR >= 90% HRmax for >= 15 min) with grade + heat adjustment
+        if (
+            a.avg_hr
+            and a.avg_hr >= athlete.hr_max * 0.90
+            and a.moving_time_sec >= 900
+            and not is_cadence_locked_hr(a, athlete)
+        ):
+            adj_d = (a.distance_m + 8.0 * max(0.0, a.elevation_gain_m)) * heat_corr
+            hard_vdots.append((vdot_from_performance(adj_d, a.moving_time_sec), age_days))
 
         sub_v = estimate_vdot_from_submax_run(a, athlete)
         if sub_v is not None:
-            raw = a.raw_json if isinstance(a.raw_json, dict) else {}
-            is_stream = bool(raw.get("steady_mps") or raw.get("steady5_mps"))
-            age_days = max(0, (as_of - a.run_date).days)
-            w_sample = math.exp(-age_days / 45.0) * (2.5 if is_stream else 1.0)
+            has_long_stream = bool(raw.get("steady_mps"))
+            has_short_stream = bool(raw.get("steady5_mps"))
+            is_stream = has_long_stream or has_short_stream
+            stream_mult = 1.75 if has_long_stream else (1.20 if has_short_stream else 1.0)
+            # Longer steady runs (>= 40m) carry higher physiological confidence than short 20-28m runs
+            dur_conf = min(1.0, max(0.55, a.moving_time_sec / 2400.0))
+            if any(kw in name_l for kw in ("progression", "progressie", "interval", "threshold")):
+                dur_conf *= 0.75
+            w_sample = math.exp(-age_days / 45.0) * stream_mult * dur_conf
             submax_samples.append((sub_v, w_sample, is_stream))
 
         if a.avg_hr and a.avg_hr > athlete.hr_rest + 25 and a.moving_time_sec >= 600:
@@ -369,6 +446,7 @@ def calibrate_athlete_from_activities(
             eff_cutoff <= a.run_date <= as_of
             and a.sport_type.lower() in ("run", "trailrun", "virtualrun", "treadmill")
             and a.avg_hr
+            and not is_cadence_locked_hr(a, athlete)
             and a.avg_hr > athlete.hr_rest + 25
             and a.moving_time_sec >= 1200
             and a.distance_m >= 2000
@@ -383,38 +461,67 @@ def calibrate_athlete_from_activities(
         if not athlete.last_economy_assessment or latest_hr_date > athlete.last_economy_assessment:
             athlete.last_economy_assessment = latest_hr_date
 
-    # Smooth VDOT update (initial calibration jumps directly to real history; subsequent updates smooth gently)
-    is_initial_cal = athlete.vdot_updated_at is None
+    # Idempotent (stateless) Robust Huber-Weighted VDOT Estimator
+    # Computing directly from the 120-day evidence pool guarantees 100% idempotency across
+    # repeated background syncs / manual recalculations (zero compounding drift!).
     target_vdot: float | None = None
-    hard_target = max(hard_vdots) if hard_vdots else None
-    sub_target = None
+    sub_target: float | None = None
     has_stream_sub = any(is_s for _, _, is_s in submax_samples)
     if len(submax_samples) >= 2 or has_stream_sub:
-        # Weighted 65th percentile prioritizing recent & stream-based steady-state blocks
-        ordered = sorted(submax_samples, key=lambda item: item[0])
-        total_w = sum(w for _, w, _ in ordered)
+        weights = [w for _, w, _ in submax_samples]
+        values = [v for v, _, _ in submax_samples]
+        # Single-run dominance cap: when >=3 runs exist, no single run may exceed 35% of total weight
+        if len(weights) >= 3:
+            for _ in range(3):
+                tot = sum(weights)
+                if tot <= 0:
+                    break
+                cap_w = 0.35 * tot
+                weights = [min(w, cap_w) for w in weights]
+        # 1. Weighted median as robust center
+        paired = sorted(zip(values, weights), key=lambda item: item[0])
+        total_w = sum(w for _, w in paired)
         cum_w = 0.0
-        sub_target = ordered[-1][0]
-        for v_s, w_s, _ in ordered:
+        med_v = paired[-1][0]
+        for v_s, w_s in paired:
             cum_w += w_s
-            if cum_w >= 0.65 * total_w:
-                sub_target = v_s
+            if cum_w >= 0.50 * total_w:
+                med_v = v_s
                 break
+        # 2. One-step Huber-damped weighted mean around median (delta = 1.5 VDOT points)
+        # Allows a strong new run to pull VDOT upward gently without letting a single outlier hijack zones.
+        delta_h = 1.5
+        h_num = 0.0
+        h_den = 0.0
+        for v_s, w_s in paired:
+            resid = abs(v_s - med_v)
+            h_scale = 1.0 if resid <= delta_h else (delta_h / resid)
+            hw = w_s * h_scale
+            h_num += v_s * hw
+            h_den += hw
+        sub_target = (h_num / h_den) if h_den > 0 else med_v
+
+    hard_target = None
+    if hard_vdots:
+        # Apply gentle recency decay for hard efforts older than 45d and outlier protection
+        decayed_hard: list[float] = []
+        for hv, age_d in hard_vdots:
+            # Outlier guard: reject single uncorroborated GPS spike > 7 VDOT above submax estimate
+            if sub_target is not None and len(hard_vdots) == 1 and hv > sub_target + 7.0:
+                continue
+            decay = max(0.94, 1.0 - max(0, age_d - 45) * 0.0008)
+            decayed_hard.append(hv * decay)
+        if decayed_hard:
+            hard_target = max(decayed_hard)
 
     if hard_target is not None and (sub_target is None or hard_target >= sub_target):
         target_vdot = hard_target
-        alpha = 0.85 if is_initial_cal else 0.45
     elif sub_target is not None:
         target_vdot = sub_target
-        alpha = 0.85 if is_initial_cal else 0.25
-    else:
-        alpha = 0.0
 
     if target_vdot is not None:
-        max_step = 8.0 if is_initial_cal else 2.0
-        delta = max(-max_step, min(max_step, (target_vdot - athlete.vdot) * alpha))
-        if abs(delta) >= 0.15:
-            new_vdot = round(max(25.0, min(75.0, athlete.vdot + delta)), 2)
+        new_vdot = round(max(25.0, min(75.0, target_vdot)), 2)
+        if abs(new_vdot - athlete.vdot) >= 0.15:
             notes.append(f"VDOT gekalibreerd van {athlete.vdot:.1f} naar {new_vdot:.1f}.")
             athlete.vdot = new_vdot
             athlete.vdot_updated_at = as_of.isoformat()

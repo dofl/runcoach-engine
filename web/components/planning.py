@@ -496,6 +496,118 @@ def render_calendar_window_payload(
     }
 
 
+def _is_athlete_available_for_joint(
+    ath: Athlete,
+    d: date,
+    ov: DayOverride | None,
+) -> tuple[bool, bool]:
+    """Return (is_available, is_preferred) for date d without exposing private biometrics."""
+    wd = WEEKDAY_CODES[d.weekday()]
+    match_min = get_match_minutes_for_date(ath.preferences, d)
+    if (ov and ov.blocked) or match_min > 0:
+        return False, False
+    if ov and ov.preferred:
+        return True, True
+    if wd in set(ath.preferences.unavailable_weekdays):
+        return False, False
+    return True, (wd in set(ath.preferences.preferred_days))
+
+
+def _render_joint_planner_card(
+    athlete: Athlete,
+    partner: Athlete | None,
+    today: date,
+    existing_overrides: dict[date, DayOverride],
+    partner_overrides: dict[date, DayOverride] | None,
+    joint_dates: set[date],
+) -> str:
+    """Render compact 14-day Samenloop-planner comparing only availability (zero biometrics)."""
+    if partner is None:
+        return ""
+    aid = esc(athlete.athlete_id)
+    p_name = esc(partner.name)
+    p_ovs = partner_overrides or {}
+
+    rows: list[str] = []
+    ideal_cnt = 0
+    planned_cnt = 0
+    for offset in range(14):
+        d = today + timedelta(days=offset)
+        a_ok, a_pref = _is_athlete_available_for_joint(athlete, d, existing_overrides.get(d))
+        p_ok, p_pref = _is_athlete_available_for_joint(partner, d, p_ovs.get(d))
+        is_planned = d in joint_dates
+        if not (is_planned or (a_ok and p_ok)):
+            continue
+
+        is_ideal = a_pref and p_pref
+        if is_ideal:
+            ideal_cnt += 1
+        if is_planned:
+            planned_cnt += 1
+
+        d_iso = d.isoformat()
+        wd_code = WEEKDAY_CODES[d.weekday()]
+        wd_lbl = WEEKDAY_NL[wd_code].capitalize()
+        rel = "Vandaag · " if offset == 0 else ("Morgen · " if offset == 1 else "")
+        date_lbl = f"{rel}{wd_lbl} {d.day} {MONTH_NL[d.month]}"
+
+        tag_html = (
+            "<span class='pill pill-green'>Ideaal</span>"
+            if is_ideal
+            else "<span class='pill pill-neutral'>Beiden open</span>"
+        )
+        if is_planned:
+            action_html = "<span class='pill pill-purple'>Gepland ✓</span>"
+        else:
+            action_html = (
+                f"<form method='post' action='/actions/day_quick_edit' style='margin:0'>"
+                f"<input type='hidden' name='athlete_id' value='{aid}'>"
+                f"<input type='hidden' name='target_date' value='{d_iso}'>"
+                f"<input type='hidden' name='return_tab' value='schedule'>"
+                f"<input type='hidden' name='day_op' value='save_day_settings'>"
+                f"<input type='hidden' name='run_setting' value='preferred'>"
+                f"<input type='hidden' name='joint_run' value='1'>"
+                f"<button type='submit' class='btn btn-pill-outline btn-sm'>Plan samenloop</button>"
+                f"</form>"
+            )
+
+        rows.append(
+            f"<div class='jp-row{' is-ideal' if is_ideal else ''}{' is-planned' if is_planned else ''}'>"
+            f"<div class='jp-day'><strong>{esc(date_lbl)}</strong> {tag_html}</div>"
+            f"<div class='jp-act'>{action_html}</div>"
+            f"</div>"
+        )
+
+    if rows:
+        body_html = f"<div class='jp-list'>{''.join(rows)}</div>"
+    else:
+        body_html = (
+            f"<p class='card-sub' style='margin:10px 0 0'>"
+            f"Geen gezamenlijke vrije dagen gevonden in de komende 14 dagen met {p_name}. "
+            f"Pas eventueel een losse dag aan in de kalender hierboven.</p>"
+        )
+
+    summary_badge = (
+        f"{planned_cnt} gepland · {len(rows)} opties"
+        if planned_cnt
+        else f"{len(rows)} opties" + (f" ({ideal_cnt} ideaal)" if ideal_cnt else "")
+    )
+    return f"""
+    <details class="tao-card joint-planner-card" open>
+      <summary class="jp-summary">
+        <div class="jp-sum-left">
+          <h2 class="card-title">🤝 Samenloop-planner (komende 14 dagen)</h2>
+          <span class="card-sub">Dagen waarop jij en {p_name} beiden beschikbaar zijn — zonder privé-biometrie te delen.</span>
+        </div>
+        <div class="jp-sum-right">
+          <span class="pill {'pill-purple' if planned_cnt else 'pill-neutral'} tnum">{esc(summary_badge)}</span>
+          <span class="jp-chev" aria-hidden="true">▾</span>
+        </div>
+      </summary>
+      {body_html}
+    </details>"""
+
+
 def render_planning_view(
     athlete: Athlete,
     today: date,
@@ -506,11 +618,39 @@ def render_planning_view(
     earliest_date: date | None = None,
     joint_partner_name: str | None = None,
     joint_dates: set[date] | None = None,
+    partner: Athlete | None = None,
+    partner_overrides: dict[date, DayOverride] | None = None,
 ) -> str:
     pref_set = set(athlete.preferences.preferred_days)
     unavail_set = set(athlete.preferences.unavailable_weekdays)
     ext = athlete.preferences.external_sport
     aid = esc(athlete.athlete_id)
+    joint_dates_set = joint_dates or set()
+
+    # Resolve partner athlete & overrides for 14-day Samenloop-planner if not passed explicitly
+    if partner is None and joint_partner_name:
+        try:
+            from config import get_settings
+            from db import Database
+
+            _db = Database(get_settings().db_path)
+            _active = _db.list_athletes(active_only=True)
+            partner = next((a for a in _active if a.athlete_id != athlete.athlete_id), None)
+            if partner is not None and partner_overrides is None:
+                partner_overrides = _db.list_day_overrides(
+                    partner.athlete_id, today, today + timedelta(days=13)
+                )
+        except Exception:
+            partner = None
+
+    joint_planner_html = _render_joint_planner_card(
+        athlete=athlete,
+        partner=partner,
+        today=today,
+        existing_overrides=existing_overrides,
+        partner_overrides=partner_overrides,
+        joint_dates=joint_dates_set,
+    )
 
     # Initial 2-week TrainAsONE calendar starting on current week with Today highlighted & selected
     cal_payload = render_calendar_window_payload(
@@ -747,6 +887,8 @@ def render_planning_view(
         {cal_payload['panels_html']}
       </div>
     </div>
+
+    {joint_planner_html}
 
     <form method="post" action="/actions/preferences">
       <input type="hidden" name="athlete_id" value="{aid}">

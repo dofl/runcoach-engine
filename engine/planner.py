@@ -16,9 +16,12 @@ from datetime import date, timedelta
 from engine.calibration import calibrate_athlete_from_activities
 from engine.digital_twin import DigitalTwinProfile, fit_digital_twin
 from engine.external_sport import (
+    EXTERNAL_TRACKED_SPORTS,
     estimate_match_loads,
     estimate_weekly_match_ctl_contribution,
     get_active_break_name,
+    get_break_periodization_phase,
+    get_match_intensity_scale,
     get_match_minutes_for_date,
 )
 from engine.metrics import compute_activity_loads, compute_fitness_snapshot
@@ -382,15 +385,16 @@ def generate_adaptive_plan(
     weather_by_date: dict[date, WeatherDay] | None = None,
     latest_readiness: ReadinessCheckin | None = None,
     wellness_days: list[WellnessDay] | None = None,
+    joint_run_dates: set[date] | None = None,
+    joint_is_faster: bool = False,
 ) -> tuple[list[PlannedWorkout], FitnessSnapshot, list[str]]:
     """Generate a mathematically optimized multi-week plan using Digital Twin + Wellness + TrajectoryOptimizer."""
     overrides = overrides or {}
     weather_by_date = weather_by_date or {}
+    cal_notes: list[str] = []
 
-    # 1. Auto-calibrate VDOT, HR bounds & physiological assessments
-    athlete, cal_notes = calibrate_athlete_from_activities(athlete, activities, as_of)
-
-    # 1b. Analyze 60-day autonomic wellness biometrics (HRV, RHR, Sleep, Respiration) & auto-calibrate hr_rest
+    # 1a. Analyze 60-day autonomic wellness biometrics (HRV, RHR, Sleep, Respiration) & auto-calibrate hr_rest FIRST
+    # so VDOT submax calibration immediately uses the accurate calibrated hr_rest!
     wellness = analyze_wellness(wellness_days or [], as_of)
     if wellness.has_data and wellness.calibrated_hr_rest and abs(wellness.calibrated_hr_rest - athlete.hr_rest) >= 2:
         old_rhr = athlete.hr_rest
@@ -398,6 +402,10 @@ def generate_adaptive_plan(
         cal_notes.append(
             f"Rusthartslag automatisch gekalibreerd van {old_rhr} → {athlete.hr_rest} bpm (60d p15 Apple Watch/Garmin)."
         )
+
+    # 1b. Auto-calibrate VDOT, HR bounds & physiological assessments
+    athlete, vdot_notes = calibrate_athlete_from_activities(athlete, activities, as_of)
+    cal_notes.extend(vdot_notes)
 
     # 2. Compute current Dual-Load physiological snapshot (with autonomic wellness)
     snap = compute_fitness_snapshot(athlete, activities, as_of, latest_readiness, wellness_summary=wellness)
@@ -457,7 +465,7 @@ def generate_adaptive_plan(
             tgt_runs = max(prefs.min_runs_per_week, tgt_runs - 1)
         # In a partial current week (e.g. starting Fri), never cram back-to-back runs into remaining open days for <=4x/wk runners
         if wi == 0:
-            done_w0 = sum(1 for d in wdays if d < as_of and d in completed_dates)
+            done_w0 = sum(1 for d in wdays if d <= as_of and d in completed_dates)
             unavail_set = set(prefs.unavailable_weekdays)
             open_rem_w0 = [
                 d
@@ -517,6 +525,13 @@ def generate_adaptive_plan(
             cap_break_jump = actual_recent_run_wk * (1.13 + 0.08 * wi) + 6.0 * (wi + 1)
             w_min = round(min(w_min, cap_break_jump), 1)
 
+        # Winterstop / Zomerstop micro-periodization: gentle endurance boost mid-break, fresh transition week before return
+        brk_phase = get_break_periodization_phase(prefs, wdays[3])
+        if brk_phase == "boost" and phase in ("base", "build", "peak") and snap.risk_band == "green":
+            w_min = round(w_min * 1.05, 1)
+        elif brk_phase == "transition" and phase in ("base", "build", "peak"):
+            w_min = round(w_min * 0.92, 1)
+
         if wi == 0 and wellness.has_data and wellness.volume_multiplier < 1.0:
             w_min = round(w_min * wellness.volume_multiplier, 1)
         done_min_w = sum(
@@ -538,16 +553,26 @@ def generate_adaptive_plan(
     # Exact prior 6-day (cv_load, mech_load) history [as_of-6 .. as_of-1] so optimizer rolling-7d ACWR has zero uniform-seed sawtooth!
     prior_6d_cv: dict[date, float] = {as_of - timedelta(days=k): 0.0 for k in range(6, 0, -1)}
     prior_6d_mech: dict[date, float] = {as_of - timedelta(days=k): 0.0 for k in range(6, 0, -1)}
+    tracked_ext_prior: set[date] = set()
     for a in activities:
         if a.run_date in prior_6d_cv:
-            ea = compute_activity_loads(a, athlete)
+            ea = (
+                a
+                if (a.training_load > 0 and (a.mech_load > 0 or a.sport_type.lower() not in ("run", "trailrun", "virtualrun", "treadmill")))
+                else compute_activity_loads(a, athlete)
+            )
             prior_6d_cv[a.run_date] += ea.training_load
             prior_6d_mech[a.run_date] += ea.mech_load
+            if a.sport_type.lower() in EXTERNAL_TRACKED_SPORTS:
+                tracked_ext_prior.add(a.run_date)
     ext_lvl = prefs.external_sport.intensity_level
     for d_prev in list(prior_6d_cv.keys()):
+        if d_prev in tracked_ext_prior:
+            continue
         m_prev = get_match_minutes_for_date(prefs, d_prev)
         if m_prev > 0:
-            mc, mm = estimate_match_loads(m_prev, ext_lvl)
+            m_scale = get_match_intensity_scale(prefs, d_prev)
+            mc, mm = estimate_match_loads(m_prev, ext_lvl, intensity_scale=m_scale)
             prior_6d_cv[d_prev] += mc
             prior_6d_mech[d_prev] += mm
     prior_6d_loads = [
@@ -574,6 +599,8 @@ def generate_adaptive_plan(
         wellness_summary=wellness,
         recent_run_history=recent_run_history,
         prior_6d_loads=prior_6d_loads,
+        joint_run_dates=joint_run_dates,
+        joint_is_faster=joint_is_faster,
     )
     best_sched, report = optimizer.optimize(beam_seeds=180, annealing_steps=1600)
     athlete.last_optimization = report.to_dict()

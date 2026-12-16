@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
+from engine.adherence import compute_workout_adherence
 from engine.external_sport import (
     estimate_match_loads,
     get_active_break_name,
     get_match_minutes_for_date,
 )
 from models import (
+    RUN_SPORTS,
     WEEKDAY_CODES,
     WEEKDAY_NL,
     WEEKDAY_SHORT_NL,
@@ -19,6 +21,7 @@ from models import (
     FitnessSnapshot,
     PlannedWorkout,
     format_duration,
+    format_pace,
 )
 from web.analytics import compute_tao_fit_scores
 from web.components import (
@@ -31,6 +34,7 @@ from web.components import (
     render_adherence_card,
     render_profile_bar,
     render_steps_list,
+    render_stream_breakdown,
     render_tao_arc_gauge,
     render_workout_actions,
 )
@@ -80,11 +84,200 @@ def render_overview_view(
 ) -> tuple[str, str]:
     """Returns (section_html, hidden_sheet_templates_html)."""
     _, risk_pill, risk_label = RISK_META.get(snap.risk_band, ("var(--text-2)", "pill-neutral", snap.risk_band))
-    next_w = future_workouts[0] if future_workouts else None
+    today_runs = [
+        a for a in activities
+        if a.run_date == today and a.sport_type.lower() in RUN_SPORTS and a.moving_time_sec >= 120
+    ]
+    today_run = max(today_runs, key=lambda a: a.moving_time_sec) if today_runs else None
+    today_planned = next((w for w in workouts if w.scheduled_date == today and w.status != "skipped"), None)
+    next_w = next(
+        (
+            w for w in future_workouts
+            if w.status == "planned" and (today_run is None or w.scheduled_date > today)
+        ),
+        None,
+    )
     fit = compute_tao_fit_scores(athlete, snap)
+    aid = esc(athlete.athlete_id)
 
-    # ---- 1. Left Column: Authentic TrainAsONE "Today's Run / Volgende Run" Card ----
-    if next_w:
+    # ---- 0a. 1-Tap Post-Run RPE & Soreness Prompt (recent running activity <= 48h without RPE) ----
+    rpe_prompt_html = ""
+    now_dt = datetime.now()
+    rpe_candidate: Activity | None = None
+    for act in sorted(activities, key=lambda x: x.start_time, reverse=True):
+        if act.sport_type.lower() not in RUN_SPORTS:
+            continue
+        if act.perceived_effort is not None:
+            continue
+        age_days = (today - act.run_date).days
+        if age_days < 0 or age_days > 2:
+            continue
+        if today == date.today():
+            act_dt = act.start_time.replace(tzinfo=None)
+            if (now_dt - act_dt).total_seconds() > 48 * 3600:
+                continue
+        rpe_candidate = act
+        break
+
+    if rpe_candidate is not None:
+        rpe_dist = rpe_candidate.distance_m / 1000.0
+        rpe_name = rpe_candidate.name or "Hardlooptraining"
+        rpe_prompt_html = f"""<div id="rpe-prompt-card" class="tao-card quick-prompt-card is-rpe" data-athlete-id="{aid}" data-activity-id="{esc(rpe_candidate.activity_id)}">
+          <div class="qp-head">
+            <div>
+              <div class="qp-kicker">Post-run check-in</div>
+              <h3 class="qp-title">Hoe voelde je run? · {esc(rpe_name)} <span class="tnum">({rpe_dist:.1f} km)</span></h3>
+            </div>
+            <button type="button" class="nav-icon-btn sq qp-dismiss" data-dismiss-card="rpe-prompt-card" aria-label="Sluiten" title="Verberg">{icon('x')}</button>
+          </div>
+          <div class="qp-tags" role="group" aria-label="Optioneel gevoel of pijntje">
+            <span class="qp-tags-lbl">Gevoel:</span>
+            <button type="button" class="qp-tag" data-rpe-tag="fris" aria-pressed="false">Fris</button>
+            <button type="button" class="qp-tag" data-rpe-tag="zware benen" aria-pressed="false">Zware benen</button>
+            <button type="button" class="qp-tag" data-rpe-tag="kuit" aria-pressed="false">Kuit</button>
+            <button type="button" class="qp-tag" data-rpe-tag="knie" aria-pressed="false">Knie</button>
+          </div>
+          <div class="qp-actions">
+            <button type="button" class="qp-btn" data-rpe-val="3">😊 Makkelijk (3)</button>
+            <button type="button" class="qp-btn" data-rpe-val="5">💪 Precies goed (5)</button>
+            <button type="button" class="qp-btn" data-rpe-val="7">🔥 Stevig (7)</button>
+            <button type="button" class="qp-btn" data-rpe-val="9">🥵 Zwaar (9)</button>
+          </div>
+        </div>"""
+
+    # ---- 0b. Voetbal Post-Match Check-in (yesterday or today was planned match without intensity override) ----
+    match_checkin_html = ""
+    ext_cfg = athlete.preferences.external_sport
+    if ext_cfg.enabled:
+        for cand_d in (today, today - timedelta(days=1)):
+            cand_iso = cand_d.isoformat()
+            if (
+                get_match_minutes_for_date(athlete.preferences, cand_d) > 0
+                and cand_iso not in ext_cfg.intensity_overrides
+                and get_active_break_name(athlete.preferences, cand_d) is None
+            ):
+                wd_nl = WEEKDAY_NL[WEEKDAY_CODES[cand_d.weekday()]]
+                day_lbl = (
+                    f"vandaag ({wd_nl} {cand_d.day} {MONTH_NL[cand_d.month]})"
+                    if cand_d == today
+                    else f"gisteren ({wd_nl} {cand_d.day} {MONTH_NL[cand_d.month]})"
+                )
+                match_checkin_html = f"""<div id="match-checkin-card" class="tao-card quick-prompt-card is-match" data-athlete-id="{aid}" data-match-date="{cand_iso}">
+                  <div class="qp-head">
+                    <div>
+                      <div class="qp-kicker">Voetbal Check-in · Herstelbewaking</div>
+                      <h3 class="qp-title">⚽ Hoe was de wedstrijd op {esc(day_lbl)}?</h3>
+                    </div>
+                    <button type="button" class="nav-icon-btn sq qp-dismiss" data-dismiss-card="match-checkin-card" aria-label="Sluiten" title="Verberg">{icon('x')}</button>
+                  </div>
+                  <div class="qp-actions">
+                    <button type="button" class="qp-btn" data-match-min="45" data-match-scale="0.9">45m (0.9×)</button>
+                    <button type="button" class="qp-btn" data-match-min="90" data-match-scale="1.0">90m normaal (1.0×)</button>
+                    <button type="button" class="qp-btn" data-match-min="90" data-match-scale="1.2">90m zwaar (1.2×)</button>
+                    <button type="button" class="qp-btn is-muted" data-match-min="0" data-match-scale="1.0">Niet gespeeld (0m)</button>
+                  </div>
+                </div>"""
+                break
+
+    # ---- 1. Left Column: Completed Run Summary (if run finished today) OR Next Planned Run ----
+    if today_run is not None:
+        r_km = today_run.distance_m / 1000.0
+        r_dur = format_duration(today_run.moving_time_sec)
+        r_pace = format_pace(today_run.avg_pace_sec_per_km)
+        r_hr = f"{int(round(today_run.avg_hr))} bpm" if today_run.avg_hr else "—"
+        r_hr_sub = f"max {int(round(today_run.max_hr))} bpm" if today_run.max_hr else "gem. hartslag"
+        r_load_val = f"{today_run.training_load:.0f}"
+        r_load_sub = f"Imp {today_run.mech_load:.0f}" + (f" · RPE {today_run.perceived_effort}/10" if today_run.perceived_effort else "")
+        generic_names = {"run", "hardlopen", "hardloopsessie", "morning run", "afternoon run", "evening run", "lunch run"}
+        run_title = (
+            today_planned.title
+            if (today_planned and (today_run.name or "").strip().lower() in generic_names)
+            else (today_run.name or (today_planned.title if today_planned else "Hardlooptraining"))
+        )
+        run_sub_bits = [today_run.start_time.strftime("%H:%M")]
+        if today_run.elevation_gain_m >= 5:
+            run_sub_bits.append(f"+{today_run.elevation_gain_m:.0f}m stijging")
+        if today_run.avg_cadence:
+            run_sub_bits.append(f"{int(round(today_run.avg_cadence))} spm")
+
+        adh_html = ""
+        pill_cls = "pill-green"
+        pill_txt = "Voltooid ✓"
+        if today_planned is not None:
+            today_adh = compute_workout_adherence(today_planned, today_run, athlete=athlete)
+            adh_pill_map = {
+                "green": "pill-green",
+                "lightgreen": "pill-green",
+                "yellow": "pill-amber",
+                "orange": "pill-amber",
+                "red": "pill-red",
+            }
+            pill_cls = adh_pill_map.get(today_adh.band, "pill-green")
+            star = "★ " if today_adh.has_star else ""
+            pill_txt = f"{star}{today_adh.adherence_pct:.0f}% · {today_adh.label_nl}"
+            adh_html = f"""
+          <div class="tao-pred-strip tnum" style="margin-top:12px">
+            <div class="tao-pred-mini"><span>Duur vs plan</span><strong>{today_adh.duration_pct:.0f}%</strong><em>plan {today_planned.total_duration_sec // 60}m</em></div>
+            <div class="tao-pred-mini"><span>Afstand vs plan</span><strong>{today_adh.distance_pct:.0f}%</strong><em>plan {today_planned.estimated_distance_m / 1000.0:.1f} km</em></div>
+            <div class="tao-pred-mini"><span>Tempo vs plan</span><strong>{today_adh.pace_pct:.0f}%</strong><em>{esc(today_adh.label_nl)}</em></div>
+          </div>
+          {render_stream_breakdown(today_run, today_adh)}
+          <div class="coach-box" style="margin-top:14px">
+            <div class="coach-box-title">Coach-samenvatting</div>
+            <p>{esc(today_adh.feedback_nl)}</p>
+          </div>"""
+        else:
+            adh_html = f"""
+          {render_stream_breakdown(today_run)}
+          <div class="coach-box" style="margin-top:14px">
+            <div class="coach-box-title">Coach-samenvatting</div>
+            <p>Lekker gelopen! Je run van {r_km:.2f} km ({r_pace}) is verwerkt in je conditie, vermoeidheid en komende trainingsschema.</p>
+          </div>"""
+
+        next_up_html = ""
+        if next_w is not None:
+            n_rel_next = _relative_date_nl(next_w.scheduled_date, today)
+            n_km_next = next_w.estimated_distance_m / 1000.0
+            n_dur_next = f"{next_w.total_duration_sec // 60}m"
+            next_up_html = f"""
+          <div class="tao-run-footer" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div style="font-size:13.5px;color:var(--text-2)">
+              <strong>Volgende run · {esc(n_rel_next)}:</strong> {esc(next_w.title)}
+              <span class="tnum" style="color:var(--text-3)">({n_dur_next} · {n_km_next:.1f} km)</span>
+            </div>
+            <button type="button" class="btn btn-subtle btn-sm" data-open-sheet="tpl-day-{next_w.scheduled_date.isoformat()}" data-sheet-title="{esc(next_w.title)}">Bekijk training</button>
+          </div>"""
+
+        left_card_html = f"""<div class="tao-card tao-run-card">
+          <div class="tao-run-kicker">
+            <span class="tao-run-kicker-left">{icon('check')} <span>Voltooide run · Vandaag</span></span>
+            <span class="pill {pill_cls} tnum">{esc(pill_txt)}</span>
+          </div>
+
+          <div class="tao-run-head">
+            <div class="tao-run-title-wrap">
+              {_workout_glyph(today_planned.intensity_bucket if today_planned else 'easy')}
+              <div>
+                <h2 class="tao-run-title">{esc(run_title)}</h2>
+                <div class="tao-run-sub">{' · '.join(run_sub_bits)}</div>
+              </div>
+            </div>
+            <div class="tao-run-metrics tnum">
+              <strong>{esc(r_dur)}</strong>
+              <span class="tao-pipe">|</span>
+              <span>{r_km:.2f} km</span>
+            </div>
+          </div>
+
+          <div class="tao-pred-strip tnum" style="margin-top:12px">
+            <div class="tao-pred-mini"><span>Gem. tempo</span><strong>{esc(r_pace)}</strong><em>gemiddeld</em></div>
+            <div class="tao-pred-mini"><span>Hartslag</span><strong>{esc(r_hr)}</strong><em>{esc(r_hr_sub)}</em></div>
+            <div class="tao-pred-mini"><span>Belasting</span><strong>{r_load_val} CV</strong><em>{esc(r_load_sub)}</em></div>
+          </div>
+          {adh_html}
+          {next_up_html}
+        </div>"""
+    elif next_w:
         _, nb_pill, nb_lbl = BUCKET_META.get(next_w.intensity_bucket, ("#43A047", "pill-green", "Training"))
         n_rel = _relative_date_nl(next_w.scheduled_date, today)
         n_km = next_w.estimated_distance_m / 1000.0
@@ -379,7 +572,7 @@ def render_overview_view(
                 ov_dot = " · Aangepast" if has_custom_ov else ""
                 cells.append(
                     f"<div class='{' '.join(cls)}' role='button' tabindex='0' "
-                    f"onclick=\"openWorkoutSheet('{day_tpl_id}', '{esc(sheet_head_title)}')\">"
+                    f"data-open-sheet='{day_tpl_id}' data-sheet-title='{esc(sheet_head_title)}'>"
                     f"{date_top}"
                     f"<div class='cal-mid'>"
                     f"<div class='cal-w-title'><i class='dot' style='background:{b_col}'></i> {esc(w.title)}</div>"
@@ -394,7 +587,7 @@ def render_overview_view(
                 if not is_past:
                     cls.append("is-clickable")
                 click_attr = (
-                    f" role='button' tabindex='0' onclick=\"openWorkoutSheet('{day_tpl_id}', '{esc(sheet_head_title)}')\""
+                    f" role='button' tabindex='0' data-open-sheet='{day_tpl_id}' data-sheet-title='{esc(sheet_head_title)}'"
                     if not is_past else ""
                 )
                 cells.append(
@@ -411,7 +604,7 @@ def render_overview_view(
                 if not is_past:
                     cls.append("is-clickable")
                 click_attr = (
-                    f" role='button' tabindex='0' onclick=\"openWorkoutSheet('{day_tpl_id}', '{esc(sheet_head_title)}')\""
+                    f" role='button' tabindex='0' data-open-sheet='{day_tpl_id}' data-sheet-title='{esc(sheet_head_title)}'"
                     if not is_past else ""
                 )
                 if ov_day and ov_day.blocked:
@@ -460,7 +653,7 @@ def render_overview_view(
             f"</div>"
         )
 
-    section_html = f"""{dash_grid_html}
+    section_html = f"""{rpe_prompt_html}{match_checkin_html}{dash_grid_html}
     <div class="section-head">
       <h2 class="section-title">Trainingskalender (komende 3 weken)</h2>
       <span class="section-hint">Klik op een dag voor trainingsdetails, max duur of een eenmalige aanpassing</span>

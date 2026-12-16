@@ -9,6 +9,7 @@ from engine.adherence import match_activities_to_planned
 from web.analytics import compute_fitness_timeseries, compute_weekly_duration_bars
 from web.components import ASSET_VERSION, esc
 from web.components.analytics_view import render_analytics_view
+from web.components.notifications_view import render_notifications_view
 from web.components.overview import render_overview_view
 from web.components.planning import render_calendar_window_payload, render_planning_view
 from web.components.settings import render_settings_view
@@ -112,7 +113,7 @@ def render_login_page(error_msg: str = "") -> str:
         <div class="login-feats">
           <div class="login-feat"><span class="login-feat-ic">{icon('chart')}</span> <span>Dual-Load model: Cardio (42d) &amp; Pezen/Impact (56d)</span></div>
           <div class="login-feat"><span class="login-feat-ic">{icon('sliders')}</span> <span>Tempo-gestuurde trainingen op Apple Watch &amp; Garmin</span></div>
-          <div class="login-feat"><span class="login-feat-ic">{icon('shield')}</span> <span>100% privé op eigen homelab-server</span></div>
+          <div class="login-feat"><span class="login-feat-ic">{icon('shield')}</span> <span>100% privé op eigen server</span></div>
         </div>
       </div>
       <div style="font-size:13px;color:#94a3b8">runcoach.example.com</div>
@@ -135,8 +136,8 @@ def render_login_page(error_msg: str = "") -> str:
           <button class="btn btn-navy btn-block" type="submit" style="margin-top:18px">Inloggen</button>
         </form>
         <div class="quick-users">
-          <button type="button" class="btn btn-pill-outline btn-sm" style="flex:1" onclick="document.getElementById('username').value='runner_b';document.getElementById('password').focus();">Runner B</button>
-          <button type="button" class="btn btn-pill-outline btn-sm" style="flex:1" onclick="document.getElementById('username').value='max';document.getElementById('password').focus();">Max</button>
+          <button type="button" class="btn btn-pill-outline btn-sm" style="flex:1" data-quick-user="runner_b">Runner B</button>
+          <button type="button" class="btn btn-pill-outline btn-sm" style="flex:1" data-quick-user="runner_a">Runner A</button>
         </div>
       </div>
     </main>
@@ -203,7 +204,7 @@ def render_dashboard(
     all_planned_60d = service.db.list_planned_workouts(
         athlete.athlete_id, start_date=today - timedelta(days=60), end_date=plan_end
     )
-    adherence_map = match_activities_to_planned(activities, all_planned_60d)
+    adherence_map = match_activities_to_planned(activities, all_planned_60d, athlete=athlete)
     activities_by_date = _group_activities_by_date(activities, adherence_map, week_start, plan_end)
     earliest_date = service.db.get_earliest_activity_date(athlete.athlete_id)
     latest_adherence = next(
@@ -257,6 +258,30 @@ def render_dashboard(
     settings_html = render_settings_view(
         service, athlete, session_user, is_admin, intervals_ok, ics_url, webcal_url
     )
+    from integrations.web_push import WebPushManager
+    _wp = WebPushManager(service.db, service.settings.db_path.parent)
+    coach_msgs = service.db.list_coach_messages(athlete.athlete_id, limit=40)
+    app_notifs = service.db.list_notifications(athlete.athlete_id, limit=25)
+    push_subs = service.db.list_push_subscriptions(athlete.athlete_id)
+    if active_tab == "notifications":
+        service.db.mark_notifications_read(athlete.athlete_id)
+        unread_notifs = 0
+    else:
+        unread_notifs = service.db.count_unread_notifications(athlete.athlete_id)
+    notif_badge_html = (
+        f"<span class='notif-badge' id='notif-badge' style='display:inline-flex;align-items:center;justify-content:center;"
+        f"min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:#ef4444;color:#fff;font-size:10px;"
+        f"font-weight:700;margin-left:4px'>{unread_notifs}</span>"
+        if unread_notifs > 0
+        else ""
+    )
+    notifications_html = render_notifications_view(
+        athlete=athlete,
+        messages=coach_msgs,
+        notifications=app_notifs,
+        sub_count=len(push_subs),
+        vapid_public_key=_wp.public_key_b64url,
+    )
 
     switcher_html = ""
     if len(athletes) > 1:
@@ -267,7 +292,7 @@ def render_dashboard(
         )
         switcher_html = f"<div class='ath-switch'>{links}</div>"
 
-    valid_tabs = {"plan", "schedule", "analytics", "recovery", "settings"}
+    valid_tabs = {"plan", "schedule", "analytics", "recovery", "notifications", "settings"}
     if active_tab not in valid_tabs:
         active_tab = "plan"
 
@@ -276,6 +301,7 @@ def render_dashboard(
         "schedule": "Kalender & Planning",
         "analytics": "Grafieken & Analyse",
         "recovery": "Geschiedenis & Check-in",
+        "notifications": "Coach & Meldingen",
         "settings": "Instellingen",
     }
 
@@ -284,6 +310,19 @@ def render_dashboard(
 
     flash_html = f"<div class='flash'>{icon('check')} <span>{esc(flash_msg)}</span></div>" if flash_msg else ""
     aid = esc(athlete.athlete_id)
+    push_prompt_html = ""
+    if len(push_subs) == 0:
+        push_prompt_html = f"""
+    <div id="push-once-banner" class="push-once-banner" style="display:none" data-athlete-id="{aid}" data-vapid-key="{esc(_wp.public_key_b64url)}">
+      <div class="push-once-text">
+        <strong>{icon('bell')} Pushmeldingen aanzetten?</strong>
+        <span>Ontvang je ochtend-reminder en uitslag direct via deze app (Telegram-meldingen gaan dan automatisch uit).</span>
+      </div>
+      <div class="push-once-actions">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-banner-enable-push">Aanzetten</button>
+        <button type="button" class="btn btn-subtle btn-sm" id="btn-banner-dismiss-push">Niet nu</button>
+      </div>
+    </div>"""
 
     return f"""<!doctype html>
 <html lang="nl">
@@ -313,16 +352,18 @@ def render_dashboard(
         <button class="top-nav-btn {_vcls('schedule')}" data-view-target="schedule" type="button">{icon('calendar')} Kalender</button>
         <button class="top-nav-btn {_vcls('analytics')}" data-view-target="analytics" type="button">{icon('chart')} Grafieken</button>
         <button class="top-nav-btn {_vcls('recovery')}" data-view-target="recovery" type="button">{icon('activity')} Historie</button>
+        <button class="top-nav-btn {_vcls('notifications')}" data-view-target="notifications" data-athlete-id="{aid}" type="button">{icon('coach_ai')} Coach{notif_badge_html}</button>
         <button class="top-nav-btn {_vcls('settings')}" data-view-target="settings" type="button">{icon('settings')} Instellingen</button>
       </nav>
 
       <div class="topbar-right">
         {switcher_html}
+        <button type="button" class="nav-icon-btn sq mobile-only-btn" data-view-target="notifications" data-athlete-id="{aid}" title="AI Coach & Meldingen">{icon('coach_ai')}{notif_badge_html}</button>
         <button type="button" class="nav-icon-btn sq mobile-only-btn" data-view-target="settings" title="Instellingen">{icon('settings')}</button>
-        <button type="button" class="nav-icon-btn" data-toggle-theme title="Wissel licht/donker thema">
+        <button type="button" class="nav-icon-btn desktop-only-btn" data-toggle-theme title="Wissel licht/donker thema">
           {icon('moon')} <span class="theme-lbl-txt" data-theme-label>Donker</span>
         </button>
-        <form method="post" action="/logout" style="margin:0">
+        <form method="post" action="/logout" class="desktop-only-btn" style="margin:0">
           <button class="nav-icon-btn sq" type="submit" title="Uitloggen ({esc(session_user['username'])})">{icon('logout')}</button>
         </form>
       </div>
@@ -363,11 +404,13 @@ def render_dashboard(
   <!-- Main Workspace -->
   <main class="page-wrap">
     {flash_html}
+    {push_prompt_html}
 
     <section id="view-plan" class="view {_vcls('plan')}">{overview_html}</section>
     <section id="view-schedule" class="view {_vcls('schedule')}">{planning_html}</section>
     <section id="view-analytics" class="view {_vcls('analytics')}">{analytics_html}</section>
     <section id="view-recovery" class="view {_vcls('recovery')}">{training_log_html}</section>
+    <section id="view-notifications" class="view {_vcls('notifications')}">{notifications_html}</section>
     <section id="view-settings" class="view {_vcls('settings')}">{settings_html}</section>
   </main>
 

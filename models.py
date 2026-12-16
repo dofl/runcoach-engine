@@ -8,6 +8,7 @@ from typing import Any
 
 
 WEEKDAY_CODES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+RUN_SPORTS = frozenset({"run", "trailrun", "virtualrun", "treadmill"})
 WEEKDAY_NL = {
     "mon": "maandag",
     "tue": "dinsdag",
@@ -149,6 +150,7 @@ class ExternalSportConfig:
     intensity_level: str = "low_amateur"  # low_amateur, mid_amateur, competitive
     breaks: list[SportBreak] = field(default_factory=list)
     date_overrides: dict[str, int] = field(default_factory=dict)  # ISO date -> 0, 45, 90
+    intensity_overrides: dict[str, float] = field(default_factory=dict)  # ISO date -> 0.75..1.25 scale
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -159,6 +161,7 @@ class ExternalSportConfig:
             "intensity_level": self.intensity_level,
             "breaks": [b.to_dict() for b in self.breaks],
             "date_overrides": {str(k): int(v) for k, v in self.date_overrides.items()},
+            "intensity_overrides": {str(k): round(float(v), 2) for k, v in self.intensity_overrides.items()},
         }
 
     @classmethod
@@ -178,6 +181,14 @@ class ExternalSportConfig:
                 clean_ov[str(k)] = max(0, min(150, int(v)))
             except Exception:
                 continue
+        raw_iov = data.get("intensity_overrides") or {}
+        clean_iov: dict[str, float] = {}
+        for k, v in raw_iov.items():
+            try:
+                date.fromisoformat(str(k))
+                clean_iov[str(k)] = round(max(0.65, min(1.35, float(v))), 2)
+            except Exception:
+                continue
         wd = str(data.get("match_weekday", "sun")).lower()
         if wd not in WEEKDAY_CODES:
             wd = "sun"
@@ -192,6 +203,7 @@ class ExternalSportConfig:
             intensity_level=lvl,
             breaks=breaks,
             date_overrides=clean_ov,
+            intensity_overrides=clean_iov,
         )
 
 
@@ -302,8 +314,8 @@ class Athlete:
     external_calendar_ics_url: str = ""
     intervals_athlete_id: str = ""
     intervals_api_key: str = ""
-    weather_lat: float = 51.4640
-    weather_lon: float = 5.7950
+    weather_lat: float = 52.0907
+    weather_lon: float = 5.1214
     preferences: Preferences = field(default_factory=Preferences)
     twin_profile: dict[str, Any] = field(default_factory=dict)
     last_optimization: dict[str, Any] = field(default_factory=dict)

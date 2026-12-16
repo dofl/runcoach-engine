@@ -13,20 +13,20 @@ from statistics import mean, pstdev
 from typing import Any
 
 from engine.calibration import (
+    _heat_speed_correction,
     compute_hr_zones,
     fit_hr_pace_profile,
+    is_cadence_locked_hr,
     pace_zones_from_vdot,
     predict_race_times,
 )
 from engine.external_sport import (
     EXTERNAL_TRACKED_SPORTS,
     estimate_match_loads,
+    get_match_intensity_scale,
     get_match_minutes_for_date,
 )
-from models import Activity, Athlete, FitnessSnapshot, ReadinessCheckin
-
-
-RUN_SPORTS = {"run", "trailrun", "virtualrun", "treadmill"}
+from models import RUN_SPORTS, Activity, Athlete, FitnessSnapshot, ReadinessCheckin
 
 
 def compute_activity_loads(act: Activity, athlete: Athlete) -> Activity:
@@ -35,16 +35,28 @@ def compute_activity_loads(act: Activity, athlete: Athlete) -> Activity:
     is_run = act.sport_type.lower() in RUN_SPORTS
 
     # 1. Banister exponential TRIMP (sex-specific physiological curve)
+    # Priority 1: Second-by-second integrated TRIMP from clean (non-cadence-locked) HR stream (corrects Jensen's inequality).
+    # Priority 2: Whole-run Banister TRIMP fallback (with cadence-lock guard).
+    raw = act.raw_json if isinstance(act.raw_json, dict) else {}
+    cadence_locked = is_run and is_cadence_locked_hr(act, athlete)
+    effective_hr: float | None = act.avg_hr
+    if cadence_locked:
+        clean_hr = raw.get("clean_avg_hr")
+        effective_hr = float(clean_hr) if clean_hr and float(clean_hr) > athlete.hr_rest + 15 else None
+
     trimp = 0.0
-    if act.avg_hr and act.avg_hr > athlete.hr_rest + 15 and dur_min > 0:
+    stream_trimp_val = raw.get("stream_trimp")
+    if is_run and stream_trimp_val is not None and float(stream_trimp_val) > 0:
+        trimp = float(stream_trimp_val)
+    elif effective_hr and effective_hr > athlete.hr_rest + 15 and dur_min > 0:
         hrr = max(50.0, athlete.hr_max - athlete.hr_rest)
-        delta_hr = max(0.05, min(1.0, (act.avg_hr - athlete.hr_rest) / hrr))
+        delta_hr = max(0.05, min(1.0, (effective_hr - athlete.hr_rest) / hrr))
         if athlete.sex.lower() == "female":
             trimp = dur_min * delta_hr * 0.86 * math.exp(1.67 * delta_hr)
         else:
             trimp = dur_min * delta_hr * 0.64 * math.exp(1.92 * delta_hr)
 
-    # 2. Grade-Adjusted Pace rTSS (normalized so 60 min at threshold pace ≈ 100)
+    # 2. Grade-Adjusted Normalized Pace rTSS (30s v^4 Normalized Speed when available, else whole-run GAP)
     rtss = 0.0
     mech_load = 0.0
     if is_run and act.distance_m > 200 and act.moving_time_sec > 60:
@@ -52,7 +64,12 @@ def compute_activity_loads(act: Activity, athlete: Athlete) -> Activity:
         threshold_speed = 1000.0 / paces.threshold_fast_sec  # m/s
         easy_speed = 1000.0 / paces.easy_slow_sec  # m/s
         gap_dist = act.distance_m + 8.0 * max(0.0, act.elevation_gain_m)
-        gap_speed = gap_dist / act.moving_time_sec
+        grade_factor = gap_dist / max(1.0, act.distance_m)
+        norm_spd = raw.get("norm_speed_mps")
+        if norm_spd is not None and 1.4 <= float(norm_spd) <= 7.0:
+            gap_speed = float(norm_spd) * grade_factor
+        else:
+            gap_speed = gap_dist / act.moving_time_sec
         intensity_factor = max(0.45, min(1.25, gap_speed / max(1.5, threshold_speed)))
         rtss = (act.moving_time_sec / 3600.0) * (intensity_factor ** 2) * 100.0
 
@@ -86,12 +103,13 @@ def compute_activity_loads(act: Activity, athlete: Athlete) -> Activity:
         load = (trimp_scaled if trimp_scaled > 0 else dur_min * 0.5) * factor
         mech_load = 0.0
 
-    # Aerobic Efficiency Factor: Grade-Adjusted speed (m/min) per bpm
-    # Requires >= 20 min (1200s) steady-state running so early HR warm-up lag doesn't artificially inflate EF!
+    # Aerobic Efficiency Factor: Grade- & Heat-Adjusted speed (m/min) per bpm
+    # Requires >= 20 min (1200s) steady-state running & clean (non-cadence-locked) HR
     eff = None
-    if is_run and act.avg_hr and act.avg_hr > 90 and act.moving_time_sec >= 1200:
+    if is_run and effective_hr and effective_hr > 90 and act.moving_time_sec >= 1200:
         gap_dist = act.distance_m + 8.0 * max(0.0, act.elevation_gain_m)
-        eff = round((gap_dist / dur_min) / act.avg_hr, 4)
+        heat_corr = _heat_speed_correction(raw)
+        eff = round(((gap_dist / dur_min) * heat_corr) / effective_hr, 4)
 
     act.trimp = round(trimp, 1)
     act.rtss = round(rtss, 1)
@@ -125,15 +143,22 @@ def compute_fitness_snapshot(
     wellness_summary: Any = None,
 ) -> FitnessSnapshot:
     """Compute Dual-Load CTL/ATL/TSB, Uncoupled EWMA ACWR, Monotony, Race Predictions & Injury Risk."""
+    # Use persisted historical loads (reflecting fitness at the time of the run); recompute if missing
+    # OR if a legacy cadence-locked run still has inflated HR TRIMP / efficiency_factor stored.
+    start_day = as_of - timedelta(days=140)
     enriched = [
-        a if (a.training_load > 0 and (a.mech_load > 0 or a.sport_type.lower() not in RUN_SPORTS))
-        else compute_activity_loads(a, athlete)
+        compute_activity_loads(a, athlete)
+        if (
+            a.training_load <= 0
+            or (a.mech_load <= 0 and a.sport_type.lower() in RUN_SPORTS)
+            or (a.trimp > 0 and a.sport_type.lower() in RUN_SPORTS and is_cadence_locked_hr(a, athlete))
+        )
+        else a
         for a in activities
         if a.run_date <= as_of
     ]
 
     # Build daily CV & Mechanical load maps over last 140 days up to as_of
-    start_day = as_of - timedelta(days=140)
     daily_cv: dict[date, float] = {}
     daily_mech: dict[date, float] = {}
     tracked_ext_dates: set[date] = set()
@@ -156,7 +181,8 @@ def compute_fitness_snapshot(
             if c_day not in tracked_ext_dates:
                 m_min = get_match_minutes_for_date(athlete.preferences, c_day)
                 if m_min > 0:
-                    m_cv, m_mech = estimate_match_loads(m_min, lvl)
+                    m_scale = get_match_intensity_scale(athlete.preferences, c_day)
+                    m_cv, m_mech = estimate_match_loads(m_min, lvl, intensity_scale=m_scale)
                     daily_cv[c_day] = daily_cv.get(c_day, 0.0) + m_cv
                     daily_mech[c_day] = daily_mech.get(c_day, 0.0) + m_mech
                     ext_match_dates[c_day] = m_min

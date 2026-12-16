@@ -44,11 +44,17 @@ def run_sanity_checks(
         )
         return findings
 
+    def _is_quality(w: PlannedWorkout) -> bool:
+        return w.intensity_bucket in ("hard", "assessment") or w.workout_type in (
+            "SUB_THRESHOLD_CRUISE",
+            "PROGRESSION_RUN",
+        )
+
     # 1. Hard-session 48h spacing check
     hard_dates = [
         w.scheduled_date
         for w in workouts
-        if w.intensity_bucket in ("hard", "assessment")
+        if _is_quality(w)
         or (w.workout_type == "LONG_RUN" and w.total_duration_sec >= 65 * 60)
     ]
     for i in range(1, len(hard_dates)):
@@ -64,7 +70,7 @@ def run_sanity_checks(
 
     # 2. Heat-wave intensity protection
     for w in workouts:
-        if "Hittewaarschuwing" in w.weather_note and w.intensity_bucket in ("hard", "assessment"):
+        if "Hittewaarschuwing" in w.weather_note and _is_quality(w):
             findings.append(
                 AuditFinding(
                     "warning",
@@ -76,7 +82,7 @@ def run_sanity_checks(
     # 3. Return-from-break protection
     if snap.days_since_last_run >= 10 and snap.recent_runs_count_28d > 0:
         first_w = workouts[0]
-        if first_w.intensity_bucket in ("hard", "assessment"):
+        if _is_quality(first_w):
             findings.append(
                 AuditFinding(
                     "critical",
@@ -85,23 +91,31 @@ def run_sanity_checks(
                 )
             )
 
-    # 4. Title duration vs sum of steps consistency
+    # 4. Title duration vs sum of steps consistency (handles joint-run titles like "(60 min · +22m solo)")
     for w in workouts:
-        m = re.search(r"\((\d+)\s*min\)", w.title)
-        if m:
+        m_joint = re.search(r"\((\d+)\s*min\s*·\s*\+\d+m\s+solo\)", w.title)
+        if m_joint:
+            title_min = int(m_joint.group(1))
+        else:
+            m = re.search(r"\((\d+)\s*min\)", w.title)
+            if not m:
+                continue
             title_min = int(m.group(1))
-            actual_min = int(round(w.total_duration_sec / 60.0))
-            if abs(title_min - actual_min) > 2:
-                findings.append(
-                    AuditFinding(
-                        "warning",
-                        "DURATION_MISMATCH",
-                        f"Titel '{w.title}' wijkt af van echte stapduur ({actual_min} min) op {w.scheduled_date}.",
-                    )
+            m_solo = re.search(r"\(\+(\d+)m\s+solo\)", w.title)
+            if m_solo:
+                title_min += int(m_solo.group(1))
+        actual_min = int(round(w.total_duration_sec / 60.0))
+        if abs(title_min - actual_min) > 2:
+            findings.append(
+                AuditFinding(
+                    "warning",
+                    "DURATION_MISMATCH",
+                    f"Titel '{w.title}' wijkt af van echte stapduur ({actual_min} min) op {w.scheduled_date}.",
                 )
+            )
 
     # 5. 80/20 intensity balance
-    hard_count = sum(1 for w in workouts if w.intensity_bucket in ("hard", "assessment"))
+    hard_count = sum(1 for w in workouts if _is_quality(w))
     if len(workouts) >= 4 and (hard_count / len(workouts)) > 0.40:
         findings.append(
             AuditFinding(
@@ -116,7 +130,7 @@ def run_sanity_checks(
         near_hard = [
             w for w in workouts
             if (w.scheduled_date - snap.snapshot_date).days <= 4
-            and w.intensity_bucket in ("hard", "assessment")
+            and _is_quality(w)
         ]
         if near_hard:
             findings.append(
@@ -184,7 +198,7 @@ def _run_ai_review(service: RunCoachService, report_summary: str) -> str:
         return ""
 
     prompt = (
-        "[Wekelijkse RunCoach Algoritme-Audit — alleen voor Max]\n"
+        "[Wekelijkse RunCoach Algoritme-Audit — alleen voor admin]\n"
         "Je bewaakt zelf de kwaliteit van het RunCoach hardloopalgoritme op /path/to/runcoach.\n"
         "Bekijk het onderstaande weekoverzicht van de deterministische checks, recente runs en komende 14 dagen.\n"
         "Geef in max 8 korte bulletpoints in het Nederlands:\n"

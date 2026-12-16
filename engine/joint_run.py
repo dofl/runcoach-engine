@@ -191,36 +191,58 @@ def align_joint_workout_pair(
         )
         _recompute_workout_metrics(slower_ath, slower_w, total_load_override=slower_w.estimated_load)
 
-        # --- Faster runner runs exact same steps first, plus load-compensated solo continuation if needed ---
-        shared_load_for_faster = _estimate_steps_load_for_runner(shared_steps_template, faster_ath)
-        target_load_faster = max(0.0, float(faster_w.estimated_load))
-        missing_load = max(0.0, target_load_faster - shared_load_for_faster)
-
-        orig_faster_tempo = faster_w.workout_type in (
+        # --- Faster runner runs shared WU + main block first, skipping partner's cooldown when continuing solo! ---
+        orig_faster_type = faster_w.workout_type
+        orig_faster_hard = orig_faster_type in (
             "SUB_THRESHOLD_CRUISE",
-            "PROGRESSION_RUN",
             "THRESHOLD_INTERVALS",
             "VO2MAX_INTERVALS",
         )
-        dur_extra_sec = max(0, faster_dur - actual_shared_sec)
-        solo_if = 0.80 if orig_faster_tempo else 0.72
-        load_per_sec = ((solo_if ** 2) * 100.0) / 3600.0
-        load_extra_sec = int(round(missing_load / max(1e-6, load_per_sec))) if missing_load >= 4.0 else 0
+        orig_faster_tempo = orig_faster_hard or orig_faster_type == "PROGRESSION_RUN"
 
+        # Check if faster runner needs a solo continuation; if so, skip partner's trailing cooldown
+        # so the faster runner transitions seamlessly from the shared main block into their own tempo/solo block!
+        has_partner_cd = len(shared_steps_template) >= 2 and not shared_steps_template[-1].substeps and shared_steps_template[-1].step_type == "cooldown"
+        prelim_shared_load = _estimate_steps_load_for_runner(shared_steps_template, faster_ath)
+        target_load_faster = max(0.0, float(faster_w.estimated_load))
+        prelim_missing = max(0.0, target_load_faster - prelim_shared_load)
+        prelim_dur_extra = max(0, faster_dur - actual_shared_sec)
+        solo_if = 0.85 if orig_faster_hard else (0.81 if orig_faster_tempo else 0.72)
+        load_per_sec = ((solo_if ** 2) * 100.0) / 3600.0
+        prelim_load_extra = int(round(prelim_missing / max(1e-6, load_per_sec))) if prelim_missing >= 4.0 else 0
+        wants_solo = max(prelim_dur_extra, prelim_load_extra) >= 5 * 60
+
+        skip_partner_cd = bool(wants_solo and has_partner_cd)
+        faster_shared_template = shared_steps_template[:-1] if skip_partner_cd else shared_steps_template
+        faster_shared_sec = sum(s.total_duration_sec() for s in faster_shared_template)
+        faster_shared_min = int(round(faster_shared_sec / 60.0))
+        shared_load_for_faster = _estimate_steps_load_for_runner(faster_shared_template, faster_ath)
+        missing_load = max(0.0, target_load_faster - shared_load_for_faster)
+
+        dur_extra_sec = max(0, faster_dur - faster_shared_sec)
+        load_extra_sec = int(round(missing_load / max(1e-6, load_per_sec))) if missing_load >= 4.0 else 0
         raw_extra_sec = max(dur_extra_sec, load_extra_sec)
         max_total_sec = max(faster_dur, actual_shared_sec) + 14 * 60
         if faster_cap is not None:
             max_total_sec = min(max_total_sec, int(faster_cap) * 60)
-        extra_sec = min(raw_extra_sec, max(0, max_total_sec - actual_shared_sec))
+        extra_sec = min(raw_extra_sec, max(0, max_total_sec - faster_shared_sec))
         extra_sec = int(round(extra_sec / 60.0)) * 60
         has_solo_ext = extra_sec >= 5 * 60
 
+        if not has_solo_ext and skip_partner_cd:
+            # Cap prevented solo extension -> keep partner's cooldown so workout still ends cleanly
+            skip_partner_cd = False
+            faster_shared_template = shared_steps_template
+            faster_shared_sec = actual_shared_sec
+            faster_shared_min = actual_shared_min
+            shared_load_for_faster = prelim_shared_load
+
         faster_steps = _clone_steps_for_runner(
-            shared_steps_template,
+            faster_shared_template,
             faster_ath,
             slower_ath.name,
             prefix_first=True,
-            mark_last_transition=has_solo_ext,
+            mark_last_transition=(has_solo_ext and not skip_partner_cd),
         )
 
         if has_solo_ext:
@@ -228,15 +250,37 @@ def align_joint_workout_pair(
             z1_lo, z1_hi = hr_f.bounds(1)
             z2_lo, z2_hi = hr_f.bounds(2)
             z3_lo, z3_hi = hr_f.bounds(3)
+            z4_lo, z4_hi = hr_f.bounds(4)
             mode_f = faster_ath.preferences.intensity_mode
             easy_t = "pace" if mode_f == "pace" else "hr_zone"
             qual_t = "hr_zone" if mode_f == "heart_rate" else "pace"
 
             extra_min = int(round(extra_sec / 60.0))
-            solo_cd_sec = 4 * 60 if extra_sec >= 9 * 60 else 0
-            solo_work_sec = max(4 * 60, extra_sec - solo_cd_sec)
+            # Always include a finishing cooldown at the end of the solo extension
+            solo_cd_sec = 5 * 60 if extra_sec >= 12 * 60 else (3 * 60 if extra_sec >= 7 * 60 else 2 * 60)
+            solo_work_sec = max(3 * 60, extra_sec - solo_cd_sec)
 
-            if orig_faster_tempo and solo_work_sec >= 6 * 60:
+            if orig_faster_hard and solo_work_sec >= 6 * 60:
+                sub_t_fast = int(round((faster_paces.steady_fast_sec + faster_paces.threshold_slow_sec) / 2.0))
+                sub_t_slow = faster_paces.steady_fast_sec + 6
+                faster_steps.append(
+                    WorkoutStep(
+                        label="Solo vervolg (eigen Sub-Threshold tempo)",
+                        step_type="active",
+                        duration_sec=solo_work_sec,
+                        target_type=qual_t,
+                        hr_low=z3_hi - 4,
+                        hr_high=z4_lo + 4,
+                        pace_fast_sec=sub_t_fast,
+                        pace_slow_sec=sub_t_slow,
+                        notes=f"Zodra {slower_ath.name} gaat uitlopen, schakel jij direct door naar jouw eigen Sub-Threshold kwaliteitsblok.",
+                    )
+                )
+                solo_load = _estimate_load(solo_work_sec, 0.86) + _estimate_load(solo_cd_sec, 0.65)
+                faster_w.intensity_bucket = "moderate"
+                faster_w.workout_type = "SUB_THRESHOLD_CRUISE"
+                rpe_solo = "RPE 2–3/10 samen • RPE 6–7/10 solo kwaliteit"
+            elif orig_faster_tempo and solo_work_sec >= 6 * 60:
                 faster_steps.append(
                     WorkoutStep(
                         label="Solo vervolg (eigen steady-tempo)",
@@ -247,11 +291,13 @@ def align_joint_workout_pair(
                         hr_high=z3_hi,
                         pace_fast_sec=faster_paces.steady_fast_sec,
                         pace_slow_sec=faster_paces.steady_slow_sec,
-                        notes="Na het gezamenlijke deel loop je zelf nog even door op jouw eigen gecontroleerde steady-tempo.",
+                        notes=f"Zodra {slower_ath.name} gaat uitlopen, loop jij direct door op jouw eigen gecontroleerde steady-tempo.",
                     )
                 )
                 solo_load = _estimate_load(solo_work_sec, 0.81) + _estimate_load(solo_cd_sec, 0.65)
                 faster_w.intensity_bucket = "moderate"
+                faster_w.workout_type = "PROGRESSION_RUN"
+                rpe_solo = "RPE 2–3/10 samen • RPE 4–6/10 solo steady"
             else:
                 faster_steps.append(
                     WorkoutStep(
@@ -263,11 +309,13 @@ def align_joint_workout_pair(
                         hr_high=z2_hi,
                         pace_fast_sec=faster_paces.easy_fast_sec,
                         pace_slow_sec=faster_paces.easy_slow_sec,
-                        notes="Na het gezamenlijke deel loop je zelf nog even door op jouw eigen Z2-duurlooptempo.",
+                        notes=f"Zodra {slower_ath.name} gaat uitlopen, pak jij direct jouw eigen Z2-duurloopvervolg op.",
                     )
                 )
                 solo_load = _estimate_load(solo_work_sec, 0.72) + _estimate_load(solo_cd_sec, 0.65)
                 faster_w.intensity_bucket = "easy"
+                faster_w.workout_type = "LONG_RUN" if orig_faster_type == "LONG_RUN" else "EASY_RUN"
+                rpe_solo = "RPE 2–3/10 samen • RPE 3–4/10 solo vervolg"
 
             if solo_cd_sec > 0:
                 faster_steps.append(
@@ -285,16 +333,20 @@ def align_joint_workout_pair(
 
             tot_m = int(round(sum(s.total_duration_sec() for s in faster_steps) / 60.0))
             faster_w.steps = faster_steps
-            faster_w.title = f"Samenloop met {slower_ath.name}: {base_title} (+{extra_min}m solo)"
+            faster_w.title = f"Samenloop met {slower_ath.name}: {base_title} ({tot_m} min · +{extra_min}m solo)"
             faster_w.physiological_purpose = (
-                f"Samenlopen met {slower_ath.name} ({actual_shared_min}m) + load-gecompenseerd solo vervolg ({extra_min}m)"
+                f"Samenlopen met {slower_ath.name} ({faster_shared_min}m) + load-gecompenseerd solo vervolg ({extra_min}m)"
             )
-            faster_w.rpe_target = "RPE 2–3/10 samen • RPE 3–5/10 solo vervolg"
+            faster_w.rpe_target = rpe_solo
             p_poss = "haar" if slower_ath.sex.lower() == "female" else "zijn"
+            cd_note = (
+                f" Zodra {slower_ath.name} aan {p_poss} cooling-down begint, pak jij direct door met {extra_min} min solo op je eigen tempo (totaal {tot_m} min, inclusief eigen cooling-down)."
+                if skip_partner_cd
+                else f" Daarna pak je nog {extra_min} min solo op je eigen tempo (totaal {tot_m} min)."
+            )
             faster_w.reasoning = (
-                f"Samenloopdag met {slower_ath.name}: je loopt de eerste {actual_shared_min} minuten exact gelijk met "
-                f"{slower_ath.name}'s training ({base_title}) op {p_poss} tempo's. "
-                f"Daarna pak je nog {extra_min} min solo op je eigen tempo (totaal {tot_m} min) zodat jouw trainingsbelasting en progressie op peil blijven."
+                f"Samenloopdag met {slower_ath.name}: je loopt de eerste {faster_shared_min} minuten exact gelijk met "
+                f"{slower_ath.name}'s training ({base_title}) op {p_poss} tempo's.{cd_note}"
             )
             _recompute_workout_metrics(
                 faster_ath, faster_w, total_load_override=shared_load_for_faster + solo_load
@@ -302,6 +354,7 @@ def align_joint_workout_pair(
         else:
             faster_w.steps = faster_steps
             faster_w.intensity_bucket = "easy"
+            faster_w.workout_type = "EASY_RUN"
             faster_w.title = f"Samenloop met {slower_ath.name}: {base_title}"
             faster_w.physiological_purpose = (
                 f"Gezamenlijke training met {slower_ath.name} ({actual_shared_min} min)"
@@ -370,6 +423,7 @@ def align_joint_workout_pair(
         faster_w.steps[1].label = f"Samen hardlopen met {slower_ath.name}"
         faster_w.steps[2].label = f"Uitlopen (samen met {slower_ath.name})"
         faster_w.intensity_bucket = "easy"
+        faster_w.workout_type = "EASY_RUN"
         faster_w.title = f"Samenloop met {slower_ath.name} ({actual_shared_min} min)"
         faster_w.reasoning = (
             f"Samenloopdag met {slower_ath.name}: de eerste {actual_shared_min} minuten lopen jullie samen "
@@ -386,8 +440,8 @@ def align_joint_workout_pair(
         if extra_s_sec >= 5 * 60:
             s_steps[-1].step_type = "recovery"
             s_steps[-1].label = f"Samen uitlopen / einde {faster_ath.name}"
-            solo_cd = 4 * 60 if extra_s_sec >= 9 * 60 else 0
-            solo_work = max(4 * 60, extra_s_sec - solo_cd)
+            solo_cd = 4 * 60 if extra_s_sec >= 9 * 60 else 2 * 60
+            solo_work = max(3 * 60, extra_s_sec - solo_cd)
             s_steps.append(
                 WorkoutStep(
                     label="Solo vervolg (eigen easy-tempo)",

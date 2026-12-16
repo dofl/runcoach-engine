@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 import json
+import math
 
 from engine.calibration import compute_hr_zones, pace_zones_from_vdot
 from models import Athlete, FitnessSnapshot, WellnessDay, format_pace
@@ -24,95 +25,177 @@ def _fmt_short_date_nl(iso_str: str) -> str:
         return iso_str[5:]
 
 
+_WK_SHORT_NL = ("ma", "di", "wo", "do", "vr", "za", "zo")
+
+
+def _tsb_class(tsb: float) -> str:
+    if tsb >= 5.0:
+        return "cr-tsb-pos"
+    if tsb < -20.0:
+        return "cr-tsb-neg"
+    if tsb < -10.0:
+        return "cr-tsb-warn"
+    return ""
+
+
+def _fmt_readout_date_nl(iso_str: str, is_today: bool = False) -> str:
+    try:
+        d = date.fromisoformat(iso_str)
+        if is_today:
+            return f"Vandaag · {d.day} {MONTH_NL[d.month]}"
+        return f"{_WK_SHORT_NL[d.weekday()]} {d.day} {MONTH_NL[d.month]}"
+    except Exception:
+        return iso_str
+
+
 def _render_fitness_chart_svg(series: list[dict]) -> str:
     if not series:
         return "<p class='card-sub'>Nog onvoldoende data voor een conditiegrafiek.</p>"
 
-    w, h = 980, 260
-    pad_l, pad_r, pad_t, pad_b = 44, 18, 18, 32
-    plot_w = w - pad_l - pad_r
-    plot_h = h - pad_t - pad_b
-
-    max_val = max(20.0, max(max(p["ctl"], p["atl"]) for p in series) * 1.18)
+    raw_max = max(max(p["ctl"], p["atl"]) for p in series)
+    max_val = float(max(24, math.ceil((raw_max * 1.18) / 6.0) * 6))
     n = max(1, len(series) - 1)
 
-    def _xy(idx: int, val: float) -> tuple[float, float]:
-        x = pad_l + (idx / n) * plot_w
-        y = pad_t + plot_h - (max(0.0, val) / max_val) * plot_h
+    def _xy_svg(idx: int, val: float) -> tuple[float, float]:
+        x = (idx / n) * 1000.0
+        y = max(0.0, min(1000.0, (1.0 - max(0.0, val) / max_val) * 1000.0))
         return x, y
 
     today_idx = next((i for i, p in enumerate(series) if p["future"]), len(series)) - 1
     today_idx = max(0, min(len(series) - 1, today_idx))
-    tx, _ = _xy(today_idx, 0)
+    tx, _ = _xy_svg(today_idx, 0.0)
+    today_pct = (today_idx / n) * 100.0
 
     def _poly(pts: list[tuple[float, float]]) -> str:
-        return " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+        return " ".join(f"{x:.2f},{y:.2f}" for x, y in pts)
 
-    ctl_hist = [_xy(i, p["ctl"]) for i, p in enumerate(series) if i <= today_idx]
-    ctl_fut = [_xy(i, p["ctl"]) for i, p in enumerate(series) if i >= today_idx]
-    atl_hist = [_xy(i, p["atl"]) for i, p in enumerate(series) if i <= today_idx]
-    atl_fut = [_xy(i, p["atl"]) for i, p in enumerate(series) if i >= today_idx]
+    ctl_hist = [_xy_svg(i, p["ctl"]) for i, p in enumerate(series) if i <= today_idx]
+    ctl_fut = [_xy_svg(i, p["ctl"]) for i, p in enumerate(series) if i >= today_idx]
+    atl_hist = [_xy_svg(i, p["atl"]) for i, p in enumerate(series) if i <= today_idx]
+    atl_fut = [_xy_svg(i, p["atl"]) for i, p in enumerate(series) if i >= today_idx]
 
     area_pts = ""
     if len(ctl_hist) >= 2:
         area_pts = (
-            f"{ctl_hist[0][0]:.1f},{pad_t + plot_h:.1f} "
+            f"{ctl_hist[0][0]:.2f},1000.00 "
             + _poly(ctl_hist)
-            + f" {ctl_hist[-1][0]:.1f},{pad_t + plot_h:.1f}"
+            + f" {ctl_hist[-1][0]:.2f},1000.00"
         )
 
-    grid_lines = []
-    for frac in (0.0, 0.33, 0.67, 1.0):
-        gy = pad_t + plot_h * (1.0 - frac)
+    y_grid = []
+    y_ticks = []
+    for frac in (0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0):
+        gy_svg = (1.0 - frac) * 1000.0
+        top_pct = (1.0 - frac) * 100.0
         gval = int(round(max_val * frac))
-        grid_lines.append(
-            f"<line x1='{pad_l}' y1='{gy:.1f}' x2='{w - pad_r}' y2='{gy:.1f}' stroke='var(--border)' stroke-dasharray='4 4'/>"
-            f"<text x='{pad_l - 10}' y='{gy + 4:.1f}' text-anchor='end' fill='var(--text-3)' font-size='12' font-weight='600'>{gval}</text>"
+        y_grid.append(
+            f'<line x1="0" y1="{gy_svg:.2f}" x2="1000" y2="{gy_svg:.2f}" '
+            f'stroke="var(--border)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>'
+        )
+        y_ticks.append(
+            f'<span class="chart-y-tick" style="top:{top_pct:.3f}%">{gval}</span>'
         )
 
-    hit_rects = []
-    match_markers = []
-    col_w = plot_w / max(1, len(series))
+    chart_pts: list[dict] = []
+    match_dots: list[str] = []
     for i, p in enumerate(series):
-        cx, _ = _xy(i, p["ctl"])
-        pt_json = esc(json.dumps(p))
-        if p.get("match_min", 0) > 0:
-            my = pad_t + plot_h - 6
-            match_markers.append(
-                f"<circle cx='{cx:.1f}' cy='{my:.1f}' r='4.2' fill='var(--teal)' stroke='var(--surface)' stroke-width='1.5'/>"
-            )
-        hit_rects.append(
-            f"<rect x='{cx - col_w/2:.1f}' y='{pad_t}' width='{max(8.0, col_w):.1f}' height='{plot_h}' "
-            f"fill='transparent' data-pt='{pt_json}' data-cx='{cx:.1f}' style='cursor:crosshair'/>"
+        x_pct = round((i / n) * 100.0, 3)
+        ctl_y_pct = round(max(0.0, min(100.0, (1.0 - max(0.0, p["ctl"]) / max_val) * 100.0)), 3)
+        atl_y_pct = round(max(0.0, min(100.0, (1.0 - max(0.0, p["atl"]) / max_val) * 100.0)), 3)
+        mm = int(p.get("match_min", 0) or 0)
+        if mm > 0:
+            match_dots.append(f'<span class="chart-match-dot" style="left:{x_pct:.3f}%"></span>')
+        chart_pts.append(
+            {
+                "d": p["date"],
+                "lbl": _fmt_readout_date_nl(p["date"], is_today=(i == today_idx)),
+                "ctl": round(float(p["ctl"]), 1),
+                "atl": round(float(p["atl"]), 1),
+                "tsb": round(float(p["tsb"]), 1),
+                "load": round(float(p["load"]), 1),
+                "fut": bool(p["future"]),
+                "mm": mm,
+                "x": x_pct,
+                "cy": ctl_y_pct,
+                "ay": atl_y_pct,
+            }
         )
+
+    today_pt = chart_pts[today_idx]
+    init_tags = []
+    if today_pt["fut"]:
+        init_tags.append('<span class="cr-pill cr-pill-brand">Prognose</span>')
+    if today_pt["mm"] > 0:
+        init_tags.append(f'<span class="cr-pill cr-pill-teal">Voetbal {today_pt["mm"]}m</span>')
+    if today_pt["load"] > 0:
+        load_lbl = "Gepland" if today_pt["fut"] else "Belasting"
+        init_tags.append(f'<span class="cr-pill tnum">{load_lbl} {today_pt["load"]:.0f}</span>')
 
     first_lbl = _fmt_short_date_nl(series[0]["date"])
     end_lbl = _fmt_short_date_nl(series[-1]["date"])
+    series_json = esc(json.dumps(chart_pts, separators=(",", ":")))
+    fut_w = max(0.0, 1000.0 - tx)
+    prog_badge = '<span class="chart-prog-badge">Prognose</span>' if today_idx < len(series) - 1 else ""
 
-    return f"""<div id="fitness-chart-wrap" class="chart-wrap">
-      <div id="chart-tip" class="chart-tip"></div>
-      <svg class="chart-svg" viewBox="0 0 {w} {h}" preserveAspectRatio="xMidYMid meet">
-        <defs>
-          <linearGradient id="ctlAreaV3" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--brand)" stop-opacity="0.20"/>
-            <stop offset="100%" stop-color="var(--brand)" stop-opacity="0.0"/>
-          </linearGradient>
-        </defs>
-        {''.join(grid_lines)}
-        <rect x="{tx:.1f}" y="{pad_t}" width="{w - pad_r - tx:.1f}" height="{plot_h}" fill="var(--brand-soft)" opacity="0.55"/>
-        <line x1="{tx:.1f}" y1="{pad_t}" x2="{tx:.1f}" y2="{pad_t + plot_h}" stroke="var(--brand)" stroke-width="1.5" stroke-dasharray="4 4"/>
-        <line id="chart-crosshair" x1="0" y1="{pad_t}" x2="0" y2="{pad_t + plot_h}" stroke="var(--text-3)" stroke-width="1" stroke-dasharray="3 3" opacity="0"/>
-        {f'<polygon points="{area_pts}" fill="url(#ctlAreaV3)"/>' if area_pts else ''}
-        {f'<polyline points="{_poly(atl_hist)}" fill="none" stroke="var(--sky)" stroke-width="2.2" stroke-linejoin="round"/>' if len(atl_hist) >= 2 else ''}
-        {f'<polyline points="{_poly(atl_fut)}" fill="none" stroke="var(--sky)" stroke-width="2" stroke-dasharray="5 5" opacity="0.8"/>' if len(atl_fut) >= 2 else ''}
-        {f'<polyline points="{_poly(ctl_hist)}" fill="none" stroke="var(--brand)" stroke-width="3" stroke-linejoin="round"/>' if len(ctl_hist) >= 2 else ''}
-        {f'<polyline points="{_poly(ctl_fut)}" fill="none" stroke="var(--brand)" stroke-width="2.4" stroke-dasharray="6 4" opacity="0.85"/>' if len(ctl_fut) >= 2 else ''}
-        {''.join(match_markers)}
-        <text x="{pad_l}" y="{h - 8}" fill="var(--text-3)" font-size="12" font-weight="600">{first_lbl}</text>
-        <text x="{tx:.1f}" y="{h - 8}" text-anchor="middle" fill="var(--brand)" font-size="12" font-weight="700">Vandaag</text>
-        <text x="{w - pad_r}" y="{h - 8}" text-anchor="end" fill="var(--text-3)" font-size="12" font-weight="600">{end_lbl} (prognose)</text>
-        {''.join(hit_rects)}
-      </svg>
+    return f"""<div id="fitness-chart-wrap" class="chart-wrap fitness-chart" data-today-idx="{today_idx}" data-series="{series_json}">
+      <div id="chart-readout" class="chart-readout" aria-live="polite">
+        <div class="chart-readout-top">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0">
+            <span class="cr-date" id="cr-date">{esc(today_pt["lbl"])}</span>
+            <span class="cr-tags" id="cr-tags">{''.join(init_tags)}</span>
+          </div>
+          <button type="button" class="cr-reset" id="cr-reset" hidden>&#8617; Vandaag</button>
+        </div>
+        <div class="chart-readout-metrics">
+          <div class="cr-metric">
+            <span class="cr-lbl"><i class="dot" style="background:var(--brand)"></i><span class="cr-long">Conditie </span>CTL</span>
+            <strong class="cr-val tnum" id="cr-ctl">{today_pt["ctl"]:.1f}</strong>
+          </div>
+          <div class="cr-metric">
+            <span class="cr-lbl"><i class="dot" style="background:var(--sky)"></i><span class="cr-long">Vermoeidheid </span>ATL</span>
+            <strong class="cr-val tnum" id="cr-atl">{today_pt["atl"]:.1f}</strong>
+          </div>
+          <div class="cr-metric">
+            <span class="cr-lbl">Vorm (TSB)</span>
+            <strong class="cr-val tnum {_tsb_class(today_pt["tsb"])}" id="cr-tsb">{today_pt["tsb"]:+.1f}</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="chart-stage">
+        <div class="chart-y-axis tnum" aria-hidden="true">
+          {''.join(y_ticks)}
+        </div>
+        <div id="chart-plot" class="chart-plot" tabindex="0" role="slider" aria-label="Inspecteer conditiegrafiek per dag" aria-valuemin="0" aria-valuemax="{len(series) - 1}" aria-valuenow="{today_idx}" aria-valuetext="{esc(today_pt["lbl"])}">
+          <svg class="chart-plot-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="ctlAreaV3" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--brand)" stop-opacity="0.20"/>
+                <stop offset="100%" stop-color="var(--brand)" stop-opacity="0.0"/>
+              </linearGradient>
+            </defs>
+            {''.join(y_grid)}
+            {f'<rect x="{tx:.2f}" y="0" width="{fut_w:.2f}" height="1000" fill="var(--brand-soft)" opacity="0.65"/>' if fut_w > 0 else ''}
+            <line x1="{tx:.2f}" y1="0" x2="{tx:.2f}" y2="1000" stroke="var(--brand)" stroke-width="1.5" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>
+            {f'<polygon points="{area_pts}" fill="url(#ctlAreaV3)"/>' if area_pts else ''}
+            {f'<polyline points="{_poly(atl_hist)}" fill="none" stroke="var(--sky)" stroke-width="2.1" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>' if len(atl_hist) >= 2 else ''}
+            {f'<polyline points="{_poly(atl_fut)}" fill="none" stroke="var(--sky)" stroke-width="2" stroke-dasharray="5 4" opacity="0.8" vector-effect="non-scaling-stroke"/>' if len(atl_fut) >= 2 else ''}
+            {f'<polyline points="{_poly(ctl_hist)}" fill="none" stroke="var(--brand)" stroke-width="2.7" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>' if len(ctl_hist) >= 2 else ''}
+            {f'<polyline points="{_poly(ctl_fut)}" fill="none" stroke="var(--brand)" stroke-width="2.4" stroke-dasharray="6 4" opacity="0.85" vector-effect="non-scaling-stroke"/>' if len(ctl_fut) >= 2 else ''}
+          </svg>
+          {prog_badge}
+          {''.join(match_dots)}
+          <div id="chart-crosshair" class="chart-crosshair" style="left:{today_pt["x"]:.3f}%"></div>
+          <div id="chart-dot-atl" class="chart-dot chart-dot-atl" style="left:{today_pt["x"]:.3f}%;top:{today_pt["ay"]:.3f}%"></div>
+          <div id="chart-dot-ctl" class="chart-dot chart-dot-ctl" style="left:{today_pt["x"]:.3f}%;top:{today_pt["cy"]:.3f}%"></div>
+        </div>
+      </div>
+
+      <div class="chart-x-axis tnum" aria-hidden="true">
+        <span class="chart-x-start">{esc(first_lbl)}</span>
+        <span class="chart-x-today" style="left:{today_pct:.2f}%">Vandaag</span>
+        <span class="chart-x-end">{esc(end_lbl)}</span>
+      </div>
     </div>"""
 
 
@@ -452,6 +535,104 @@ def render_analytics_view(
     weekly_card_html = _render_weekly_duration_svg(weekly_bars or [])
     wellness_card_html = _render_wellness_biometrics_card(snap, wellness_days or [])
 
+    durability_idx = float(twin.get("durability_index", 0.80))
+    cur_goal = athlete.preferences.goal
+    default_calc_dist = cur_goal.goal_type if cur_goal.goal_type in ("5k", "10k", "half_marathon") else "10k"
+    aid = esc(athlete.athlete_id)
+    keep_assess_inp = (
+        '<input type="hidden" name="enable_assessments" value="1">'
+        if athlete.preferences.enable_assessments
+        else ""
+    )
+    keep_econ_inp = (
+        '<input type="hidden" name="allow_economy_micro_runs" value="1">'
+        if athlete.preferences.allow_economy_micro_runs
+        else ""
+    )
+
+    race_calc_html = f"""
+    <div class="card race-calc-card" id="race-pace-calculator"
+         data-vdot="{athlete.vdot:.2f}"
+         data-durability="{durability_idx:.2f}"
+         data-athlete-id="{aid}"
+         data-pred-5k="{int(snap.pred_5k_sec or 0)}"
+         data-pred-10k="{int(snap.pred_10k_sec or 0)}"
+         data-pred-hm="{int(snap.pred_hm_sec or 0)}">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">🎯 Race-Pace &amp; Split-Calculator</h2>
+          <p class="card-sub">Bereken live je ideale wedstrijdtijd en tussentijden op basis van VDOT {athlete.vdot:.1f}, duurzaamheid ({int(round(durability_idx * 100))}%) en temperatuur.</p>
+        </div>
+        <span class="pill pill-brand tnum">VDOT {athlete.vdot:.1f}</span>
+      </div>
+
+      <div class="rc-calc-controls">
+        <div class="rc-calc-group">
+          <span class="fld" style="margin-top:0">Afstand</span>
+          <div class="pill-radios" role="radiogroup" aria-label="Afstand">
+            <label><input type="radio" name="rc_calc_dist" value="5k" {'checked' if default_calc_dist == '5k' else ''}><span>5K</span></label>
+            <label><input type="radio" name="rc_calc_dist" value="10k" {'checked' if default_calc_dist == '10k' else ''}><span>10K</span></label>
+            <label><input type="radio" name="rc_calc_dist" value="half_marathon" {'checked' if default_calc_dist == 'half_marathon' else ''}><span>Halve Marathon</span></label>
+          </div>
+        </div>
+        <div class="rc-calc-group">
+          <span class="fld" style="margin-top:0">Strategie</span>
+          <div class="pill-radios" role="radiogroup" aria-label="Strategie">
+            <label><input type="radio" name="rc_calc_strat" value="even" checked><span>Even split</span></label>
+            <label><input type="radio" name="rc_calc_strat" value="negative"><span>Negative split (-2%)</span></label>
+          </div>
+        </div>
+        <div class="rc-calc-group">
+          <span class="fld" style="margin-top:0">Temperatuur</span>
+          <div class="pill-radios" role="radiogroup" aria-label="Temperatuur">
+            <label><input type="radio" name="rc_calc_temp" value="12" checked><span>12°C koel</span></label>
+            <label><input type="radio" name="rc_calc_temp" value="20"><span>20°C warm</span></label>
+            <label><input type="radio" name="rc_calc_temp" value="26"><span>26°C heet</span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="rc-calc-summary tnum">
+        <div class="rc-calc-kpi">
+          <span>Verwachte eindtijd</span>
+          <strong id="rc-calc-finish">—</strong>
+        </div>
+        <div class="rc-calc-kpi">
+          <span>Gemiddeld tempo</span>
+          <strong id="rc-calc-pace">—</strong>
+        </div>
+        <div class="rc-calc-kpi">
+          <span>Omstandigheden</span>
+          <strong id="rc-calc-note">Optimaal (12°C)</strong>
+        </div>
+      </div>
+
+      <div class="tbl-wrap rc-splits-wrap">
+        <table class="rc-splits-tbl tnum" aria-label="Wedstrijd splits">
+          <thead>
+            <tr>
+              <th>Punt</th>
+              <th>Segment</th>
+              <th>Tempo /km</th>
+              <th>Cumulatief</th>
+            </tr>
+          </thead>
+          <tbody id="rc-calc-splits"></tbody>
+        </table>
+      </div>
+
+      <form method="post" action="/actions/preferences" id="rc-calc-goal-form" class="rc-calc-footer">
+        <input type="hidden" name="athlete_id" value="{aid}">
+        <input type="hidden" name="return_tab" value="analytics">
+        <input type="hidden" name="goal_type" id="rc-calc-goal-type" value="{default_calc_dist}">
+        <input type="hidden" name="race_name" value="{esc(cur_goal.race_name)}">
+        <input type="hidden" name="race_date" value="{cur_goal.race_date.isoformat() if cur_goal.race_date else ''}">
+        {keep_assess_inp}
+        {keep_econ_inp}
+        <button type="submit" class="btn btn-navy">Stel in als wedstrijddoel</button>
+      </form>
+    </div>"""
+
     return f"""
     {wellness_card_html}
     {weekly_card_html}
@@ -459,7 +640,7 @@ def render_analytics_view(
       <div class="card-head">
         <div>
           <h2 class="card-title">Conditie &amp; Vermoeidheid (28d historie + 21d prognose)</h2>
-          <p class="card-sub">Beweeg je muis over de grafiek voor exacte dagwaarden van CTL, ATL en vorm (TSB).</p>
+          <p class="card-sub">Sleep of tik op de grafiek om per dag CTL, ATL en vorm (TSB) te bekijken.</p>
         </div>
         <div class="legend">
           <span class="legend-item"><i class="dot" style="background:var(--brand)"></i>Conditie (CTL 42d)</span>
@@ -552,6 +733,8 @@ def render_analytics_view(
         <div class="zone-list">{zones_rows}</div>
       </div>
     </div>
+
+    {race_calc_html}
 
     <div class="grid-2">
       <div class="card">
