@@ -21,6 +21,10 @@ On first start, `db.py` creates `data/runcoach.db` and seeds `runner_a` (admin) 
 .venv/bin/python cli.py set-password runner_a <password>
 ```
 
+## Coach chat with Claude
+
+Set `RUNCOACH_COACH_PROVIDER=claude` and `ANTHROPIC_API_KEY` to use Claude (tool use, scoped per athlete) for the coach chat, the Telegram bot and the weekly AI audit. See [docs/COACH_CLAUDE_SETUP.md](docs/COACH_CLAUDE_SETUP.md).
+
 ## Architecture Overview
 
 ### Core Training Engine (`engine/` & `models.py`)

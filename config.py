@@ -68,6 +68,12 @@ class Settings:
     agy_model: str
     agy_timeout_sec: int
     telegram_bot_tokens: dict[str, str] = field(default_factory=dict)
+    # Coach chat provider: "agy" (Antigravity CLI, default) or "claude" (Anthropic Messages API)
+    coach_provider: str = "agy"
+    anthropic_api_key: str = ""
+    claude_model: str = "claude-sonnet-5-5"
+    claude_max_tokens: int = 4096
+    claude_timeout_sec: int = 120
 
     def token_for_athlete(self, athlete_id: str) -> str:
         """Return the athlete-specific Telegram bot token if configured, else default token."""
@@ -127,4 +133,11 @@ def get_settings() -> Settings:
         agy_model=os.environ.get("RUNCOACH_AGY_MODEL", "gemini-4-neon-medium"),
         agy_timeout_sec=int(os.environ.get("RUNCOACH_AGY_TIMEOUT", "180")),
         telegram_bot_tokens=per_athlete_tokens,
+        coach_provider=os.environ.get("RUNCOACH_COACH_PROVIDER", "agy").strip().lower() or "agy",
+        anthropic_api_key=(
+            os.environ.get("RUNCOACH_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY", "")
+        ).strip(),
+        claude_model=os.environ.get("RUNCOACH_CLAUDE_MODEL", "claude-sonnet-5-5").strip() or "claude-sonnet-5-5",
+        claude_max_tokens=int(os.environ.get("RUNCOACH_CLAUDE_MAX_TOKENS", "4096")),
+        claude_timeout_sec=int(os.environ.get("RUNCOACH_CLAUDE_TIMEOUT", "120")),
     )

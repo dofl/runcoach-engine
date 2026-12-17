@@ -192,9 +192,12 @@ def run_sanity_checks(
 
 
 def _run_ai_review(service: RunCoachService, report_summary: str) -> str:
-    """Ask Antigravity (agy) to critically review the weekly plans & suggest algorithm improvements."""
+    """Ask Claude (if configured) or Antigravity (agy) to critically review the weekly plans."""
+    from bot.claude_coach import ClaudeCoach, is_configured as claude_configured
+
     agy_path = Path(service.settings.agy_bin)
-    if not service.settings.agy_enabled or not agy_path.exists():
+    use_claude = claude_configured(service.settings)
+    if not use_claude and (not service.settings.agy_enabled or not agy_path.exists()):
         return ""
 
     prompt = (
@@ -208,6 +211,11 @@ def _run_ai_review(service: RunCoachService, report_summary: str) -> str:
         "Pas nu géén code aan — geef alleen een scherp audit-advies.\n\n"
         f"{report_summary}"
     )
+    if use_claude:
+        try:
+            return ClaudeCoach(service).review(prompt)
+        except Exception as exc:
+            return f"(AI-review tijdelijk niet beschikbaar: {exc})"
     cmd = [
         str(agy_path),
         "-p",

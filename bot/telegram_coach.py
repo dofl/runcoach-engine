@@ -778,7 +778,23 @@ class TelegramCoachBot:
         if low.startswith("/status"):
             return (self._format_status(athlete), None, True)
 
-        # Free-form coaching request -> route to Antigravity (agy) for smart reasoning + CLI execution
+        # Free-form coaching request -> Claude (tool use, scoped to this athlete) when configured
+        from bot.claude_coach import ClaudeCoach, is_configured as claude_configured
+
+        if claude_configured(self.settings):
+            if self.is_blocked_off_topic_request(clean):
+                return (
+                    "Ik ben uitsluitend je RunCoach hardloopcoach. Ik kan je alleen helpen met je "
+                    "hardloopschema, trainingen, tempo's, herstel en horloge-koppeling.",
+                    None,
+                    False,
+                )
+            try:
+                return (ClaudeCoach(self.service, self.settings).ask(athlete, clean), None, True)
+            except Exception as exc:
+                self.service.db.log_sync("coach_claude", "fallback", str(exc)[:300], athlete.athlete_id)
+
+        # ... or route to Antigravity (agy) for smart reasoning + CLI execution
         if use_agy and self.settings.agy_enabled and Path(self.settings.agy_bin).exists():
             try:
                 answer = self._ask_antigravity(athlete, clean)
