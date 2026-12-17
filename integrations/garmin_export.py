@@ -1,7 +1,7 @@
 """Direct Garmin Connect Workout JSON serializer (optional alternative to Intervals.icu).
 
-Produces Garmin Connect structured workout JSON compatible with Garmin Forerunner 165
-(can be uploaded directly via python-garminconnect if installed later).
+Produces Garmin Connect structured workout JSON for any Garmin watch that supports structured
+workouts. Uploaded and scheduled by integrations/garmin.py (python-garminconnect).
 """
 
 from __future__ import annotations
@@ -43,14 +43,20 @@ def _garmin_target(step: WorkoutStep) -> dict[str, Any]:
     }
 
 
-def _to_garmin_step(step: WorkoutStep, order: int) -> dict[str, Any]:
+def _to_garmin_step(step: WorkoutStep, counter: list[int]) -> dict[str, Any]:
+    """Serialize one step. ``counter`` is a shared running stepOrder: Garmin requires every
+    stepOrder in a workout (including steps nested in repeat groups) to be unique and sequential."""
+    counter[0] += 1
+    order = counter[0]
     if step.substeps:
-        children = [_to_garmin_step(sub, i + 1) for i, sub in enumerate(step.substeps)]
+        children = [_to_garmin_step(sub, counter) for sub in step.substeps]
         return {
             "type": "RepeatGroupDTO",
             "stepOrder": order,
             "stepType": {"stepTypeId": 6, "stepTypeKey": "repeat"},
             "numberOfIterations": step.repeat,
+            "endCondition": {"conditionTypeId": 7, "conditionTypeKey": "iterations"},
+            "endConditionValue": float(step.repeat),
             "smartRepeat": False,
             "workoutSteps": children,
         }
@@ -60,7 +66,7 @@ def _to_garmin_step(step: WorkoutStep, order: int) -> dict[str, Any]:
         "type": "ExecutableStepDTO",
         "stepOrder": order,
         "stepType": STEP_TYPE_MAP.get(step.step_type, STEP_TYPE_MAP["active"]),
-        "description": step.label + (f" — {step.notes}" if step.notes else ""),
+        "description": (step.label + (f" — {step.notes}" if step.notes else ""))[:500],
         "endCondition": {"conditionTypeId": 2, "conditionTypeKey": "time"},
         "endConditionValue": float(step.duration_sec),
         "targetType": target["targetType"],
@@ -71,10 +77,12 @@ def _to_garmin_step(step: WorkoutStep, order: int) -> dict[str, Any]:
 
 def workout_to_garmin_json(workout: PlannedWorkout) -> dict[str, Any]:
     """Serialize PlannedWorkout into Garmin Connect workout payload."""
-    garmin_steps = [_to_garmin_step(s, i + 1) for i, s in enumerate(workout.steps)]
+    counter = [0]
+    garmin_steps = [_to_garmin_step(s, counter) for s in workout.steps]
     return {
-        "workoutName": f"RunCoach {workout.scheduled_date.isoformat()} - {workout.title}",
-        "description": workout.reasoning,
+        # Shown on the watch: keep it short (Garmin truncates long names on-device)
+        "workoutName": f"RunCoach {workout.scheduled_date.strftime('%d-%m')} {workout.title}"[:80],
+        "description": (workout.reasoning or "")[:1000],
         "sportType": {"sportTypeId": 1, "sportTypeKey": "running"},
         "estimatedDurationInSecs": workout.total_duration_sec,
         "estimatedDistanceInMeters": workout.estimated_distance_m,

@@ -17,6 +17,7 @@ from engine.metrics import compute_activity_loads, compute_fitness_snapshot
 from engine.planner import generate_adaptive_plan
 from engine.wellness import analyze_wellness
 from integrations.calendar_ics import fetch_and_parse_external_calendar
+from integrations.garmin import GarminClient
 from integrations.intervals_icu import IntervalsClient
 from integrations.strava import StravaClient
 from integrations.weather import fetch_weather_forecast
@@ -40,6 +41,7 @@ class RunCoachService:
         self.db.seed_default_athletes()
         self.strava = StravaClient(self.db, self.settings)
         self.intervals = IntervalsClient(self.db)
+        self.garmin = GarminClient(self.db, self.settings.db_path.parent)
         self._athlete_locks: dict[str, threading.RLock] = {}
         self._agy_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
@@ -256,6 +258,12 @@ class RunCoachService:
                         self.db.upsert_planned_workout(aligned_partner)
                     w_by_date[j_date] = aligned_own
                     updated_list = True
+                    if partner_w.status == "planned" and push_to_watch and not partner.shadow_mode and self.garmin.push_configured(partner):
+                        try:
+                            p_all = self.db.list_planned_workouts(partner_id, start_date=today, end_date=end_date)
+                            self.garmin.push_planned_workouts(partner, p_all)
+                        except Exception:
+                            pass  # logged as watch_push error by the Garmin client
                     if partner_w.status == "planned" and push_to_watch and not partner.shadow_mode and self.intervals.is_configured(partner):
                         try:
                             p_all = self.db.list_planned_workouts(partner_id, start_date=today, end_date=end_date)
@@ -271,6 +279,13 @@ class RunCoachService:
                 self.intervals.push_planned_workouts(athlete, workouts)
             except Exception as exc:
                 self.db.log_sync("watch_push", "error", str(exc), athlete_id)
+
+        # Push structured workouts straight to Garmin Connect (direct login, no Intervals.icu needed)
+        if push_to_watch and self.garmin.push_configured(athlete):
+            try:
+                self.garmin.push_planned_workouts(athlete, workouts)
+            except Exception:
+                pass  # logged as watch_push error by the Garmin client
 
         return workouts, snap, cal_notes
 
@@ -380,6 +395,18 @@ class RunCoachService:
                 wellness_count = self.intervals.pull_wellness(athlete)
             except Exception as exc:
                 self.db.log_sync("intervals", "error", f"Wellness pull: {exc}", athlete_id)
+
+        if self.garmin.read_configured(athlete):
+            try:
+                existing_acts = self.db.list_activities(athlete_id)
+                days = 180 if len(existing_acts) < 5 else 45
+                new_activities.extend(self.garmin.pull_activities(athlete, days_back=days))
+            except Exception as exc:
+                self.db.log_sync("garmin", "error", f"Activities pull: {exc}"[:500], athlete_id)
+            try:
+                wellness_count += self.garmin.pull_wellness(athlete)
+            except Exception as exc:
+                self.db.log_sync("garmin", "error", f"Wellness pull: {exc}"[:500], athlete_id)
 
         # Mark planned workouts on completed running activity dates as completed
         for act in new_activities:

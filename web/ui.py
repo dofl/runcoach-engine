@@ -38,12 +38,13 @@ def _group_activities_by_date(
 
 
 def _watch_sync_pill(service: RunCoachService, athlete, intervals_ok: bool) -> str:
-    """Truthful watch-sync status: workouts only reach the watch via Intervals.icu (which syncs to Garmin/Apple)."""
+    """Truthful watch-sync status: workouts reach the watch via a direct Garmin Connect login or via Intervals.icu."""
     settings_href = f"/?athlete={esc(athlete.athlete_id)}&tab=settings"
-    if not intervals_ok:
+    garmin_push = service.garmin.push_configured(athlete)
+    if not intervals_ok and not garmin_push:
         return (
             f"<a class='pill pill-neutral' href='{settings_href}' "
-            "title='Koppel Intervals.icu (en daar je Garmin/Apple Watch) in Instellingen om trainingen naar je horloge te sturen'>"
+            "title='Koppel Garmin Connect (of Intervals.icu) in Instellingen om trainingen naar je horloge te sturen'>"
             "Horloge niet gekoppeld</a>"
         )
     if athlete.shadow_mode:
@@ -60,9 +61,10 @@ def _watch_sync_pill(service: RunCoachService, athlete, intervals_ok: bool) -> s
             f"<a class='pill pill-red' href='{settings_href}' title='{esc(when)} UTC: {esc(str(last.get('message') or '')[:200])}'>"
             "Watch-sync fout</a>"
         )
+    target = "Garmin Connect" if garmin_push else "Intervals.icu"
     return (
-        f"<span class='pill pill-green' title='Laatste push naar Intervals.icu: {esc(when)} UTC. "
-        "Intervals.icu stuurt de trainingen door naar je gekoppelde horloge.'>Watch-sync actief</span>"
+        f"<span class='pill pill-green' title='Laatste push naar {target}: {esc(when)} UTC. "
+        "Je horloge haalt de trainingen op bij de volgende sync.'>Watch-sync actief</span>"
     )
 
 

@@ -20,6 +20,50 @@ def render_settings_view(
 ) -> str:
     aid = esc(athlete.athlete_id)
 
+    # --- Garmin Connect state ---
+    garmin_read = service.garmin.read_configured(athlete)
+    garmin_push = service.garmin.push_configured(athlete)
+    garmin_read_status = ""
+    if garmin_read:
+        last_g = service.db.last_sync_log(athlete.athlete_id, "garmin")
+        if last_g:
+            garmin_read_status = f"{'fout' if last_g.get('status') == 'error' else 'ok'} · {str(last_g.get('message') or '')[:140]} ({str(last_g.get('created_at') or '')[:16]} UTC)"
+    if not service.garmin.push_library_available():
+        garmin_push_html = "<p class='muted' style='font-size:12.5px'>Niet beschikbaar: de server mist het pakket <code>garminconnect</code> (zie requirements-garmin.txt).</p>"
+    elif garmin_push:
+        last_p = service.db.last_sync_log(athlete.athlete_id, "watch_push")
+        p_status = (
+            f"<p class='muted' style='font-size:12.5px;margin:0 0 8px'>Laatste push: <strong>{esc(str(last_p.get('message') or '')[:160])}</strong> ({esc(str(last_p.get('created_at') or '')[:16])} UTC)</p>"
+            if last_p
+            else ""
+        )
+        garmin_push_html = f"""{p_status}
+          <form method="post" action="/actions/garmin_push" style="display:flex;gap:8px;flex-wrap:wrap">
+            <input type="hidden" name="athlete_id" value="{aid}">
+            <button class="btn btn-primary btn-sm" type="submit" name="op" value="push_now">Nu naar horloge sturen</button>
+            <button class="btn btn-subtle btn-sm" type="submit" name="op" value="logout">Ontkoppelen</button>
+          </form>"""
+    elif service.garmin.mfa_pending(athlete.athlete_id):
+        garmin_push_html = f"""
+          <form method="post" action="/actions/garmin_push" autocomplete="off">
+            <input type="hidden" name="athlete_id" value="{aid}">
+            <input type="hidden" name="op" value="mfa">
+            <label class="fld">Verificatiecode (e-mail of authenticator-app)</label>
+            <input type="text" name="garmin_mfa" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
+            <button class="btn btn-primary btn-sm" type="submit" style="margin-top:10px">Bevestigen</button>
+          </form>"""
+    else:
+        garmin_push_html = f"""
+          <form method="post" action="/actions/garmin_push" autocomplete="off">
+            <input type="hidden" name="athlete_id" value="{aid}">
+            <input type="hidden" name="op" value="login">
+            <div class="grid-2" style="gap:10px">
+              <div><label class="fld">Garmin e-mail</label><input type="email" name="garmin_email" autocomplete="off" required></div>
+              <div><label class="fld">Garmin wachtwoord</label><input type="password" name="garmin_password" autocomplete="new-password" required></div>
+            </div>
+            <button class="btn btn-primary btn-sm" type="submit" style="margin-top:10px">Inloggen bij Garmin</button>
+          </form>"""
+
     admin_cards = ""
     if is_admin:
         latest_audit = load_latest_audit()
@@ -118,6 +162,32 @@ def render_settings_view(
       </div>
 
       <div style="display:flex;flex-direction:column;gap:20px">
+        <div class="card" style="margin-bottom:0">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">Garmin Connect</h2>
+              <p class="card-sub">Direct koppelen, zonder Intervals.icu. Twee losse delen: gegevens ophalen (officiële Garmin API) en trainingen naar je horloge sturen.</p>
+            </div>
+            <span class="pill {'pill-green' if garmin_read and garmin_push else ('pill-amber' if garmin_read or garmin_push else 'pill-neutral')}">{'Gekoppeld' if garmin_read and garmin_push else ('Deels' if garmin_read or garmin_push else 'Niet gekoppeld')}</span>
+          </div>
+
+          <h3 style="font-size:13.5px;margin:4px 0 6px">1. Gegevens ophalen <span class="muted" style="font-weight:400">· runs, hartslag, HRV, slaap</span></h3>
+          <p class="muted" style="font-size:12.5px;margin:0 0 8px">Maak een <em>Personal API key</em> aan op <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect → Instellingen → Personal API key</a> (alleen-lezen; kies een vervaldatum) en plak hem hier.
+          {('<br>Status: <strong>' + esc(garmin_read_status) + '</strong>') if garmin_read_status else ''}</p>
+          <form method="post" action="/actions/garmin_key" autocomplete="off">
+            <input type="hidden" name="athlete_id" value="{aid}">
+            <input type="password" name="garmin_api_key" value="" placeholder="{'•••••••• (opgeslagen; plak een nieuwe om te vervangen)' if garmin_read else 'Personal API key'}" autocomplete="new-password">
+            <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+              <button class="btn btn-primary btn-sm" type="submit" name="op" value="save">Opslaan &amp; testen</button>
+              {'<button class="btn btn-subtle btn-sm" type="submit" name="op" value="remove" formnovalidate>Ontkoppelen</button>' if garmin_read else ''}
+            </div>
+          </form>
+
+          <h3 style="font-size:13.5px;margin:18px 0 6px">2. Trainingen naar je horloge</h3>
+          <p class="muted" style="font-size:12.5px;margin:0 0 8px">Gestructureerde workouts (warming-up, intervallen, tempo-doelen) komen in je Garmin-agenda en op je horloge na de volgende sync. Garmin heeft hier geen officiële API voor; RunCoach logt eenmalig in met je Garmin-account en bewaart alleen de inlogsleutel, <strong>nooit je wachtwoord</strong>. Werkt het later niet meer, log dan opnieuw in.</p>
+          {garmin_push_html}
+        </div>
+
         <div class="card" style="margin-bottom:0">
           <div class="card-head">
             <div>
