@@ -115,7 +115,7 @@ class GarminClient:
         self.token_root = Path(data_dir) / "garmin"
         self.session = requests.Session()
         self._bearer: dict[str, tuple[str, float, str]] = {}  # athlete_id -> (token, exp, key fingerprint)
-        self._pending_mfa: dict[str, tuple[Any, float]] = {}  # athlete_id -> (garminconnect client, started)
+        self._pending_mfa: dict[str, tuple[Any, float]] = {}  # athlete_id -> ((client, login state), started)
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ status
@@ -410,10 +410,10 @@ class GarminClient:
         from garminconnect import Garmin
 
         api = Garmin(email=email, password=password, return_on_mfa=True, retry_attempts=1)
-        status, _state = api.login()
+        status, state = api.login()
         if status == "needs_mfa":
             with self._lock:
-                self._pending_mfa[athlete.athlete_id] = (api, time.time())
+                self._pending_mfa[athlete.athlete_id] = ((api, state), time.time())
             return "needs_mfa"
         self._save_tokens(athlete.athlete_id, api)
         self.db.log_sync("garmin", "ok", "Garmin Connect gekoppeld voor workout-push.", athlete.athlete_id)
@@ -432,8 +432,8 @@ class GarminClient:
             item = self._pending_mfa.pop(athlete.athlete_id, None)
         if not item or time.time() - item[1] > 600:
             raise GarminError("MFA-sessie verlopen. Log opnieuw in.")
-        api = item[0]
-        api.resume_login(None, code.strip())
+        api, state = item[0]
+        api.resume_login(state, code.strip())
         self._save_tokens(athlete.athlete_id, api)
         self.db.log_sync("garmin", "ok", "Garmin Connect gekoppeld voor workout-push (MFA).", athlete.athlete_id)
 
@@ -453,8 +453,9 @@ class GarminClient:
     def push_planned_workouts(self, athlete: Athlete, workouts: list[PlannedWorkout]) -> int:
         """Mirror the next PUSH_HORIZON_DAYS of planned runs into the Garmin Connect calendar.
 
-        Idempotent: each pushed workout is tracked by (date, content hash) in the sync table; unchanged
-        workouts are skipped, changed/removed ones are deleted from Garmin and re-uploaded.
+        Idempotent: each pushed workout is tracked by (date, content hash) in ``garmin_pushes``. Unchanged
+        workouts are skipped, changed ones are updated in place (same id, calendar entry stays), and
+        workouts that left the plan are unscheduled and deleted.
         """
         if not self.push_configured(athlete):
             return 0
@@ -475,32 +476,56 @@ class GarminClient:
         api = None
         pushed = removed = 0
         try:
+            # 1. Workouts that are no longer planned on that date: take them off the calendar + library
             for d_iso, entry in list(state.items()):
-                keep = d_iso in desired and desired[d_iso][2] == entry["digest"]
-                if keep:
+                if d_iso in desired:
                     continue
                 if d_iso < today.isoformat():
                     self.db.delete_garmin_push(athlete.athlete_id, d_iso)  # history: leave Garmin as-is
                     continue
                 api = api or self._push_api(athlete)
+                if entry.get("schedule_id"):
+                    try:
+                        api.unschedule_workout(entry["schedule_id"])
+                    except Exception as exc:
+                        logger.info("Garmin unschedule %s failed (already gone?): %s", entry["schedule_id"], exc)
                 try:
-                    api.delete_workout(entry["workout_id"])  # also removes it from the calendar
+                    api.delete_workout(entry["workout_id"])
                 except Exception as exc:
                     logger.info("Garmin delete %s failed (already gone?): %s", entry["workout_id"], exc)
                 self.db.delete_garmin_push(athlete.athlete_id, d_iso)
                 removed += 1
-            for d_iso, (w, payload, digest) in sorted(desired.items()):
-                if d_iso in state and state[d_iso]["digest"] == digest:
+            # 2. New or changed workouts
+            for d_iso, (_w, payload, digest) in sorted(desired.items()):
+                prev = state.get(d_iso)
+                if prev and prev["digest"] == digest:
                     continue
                 api = api or self._push_api(athlete)
+                if prev:
+                    # Changed: replace in place (PUT keeps the id, so the calendar entry stays valid)
+                    try:
+                        api.update_workout(prev["workout_id"], payload)
+                        self.db.set_garmin_push(athlete.athlete_id, d_iso, prev["workout_id"], digest, prev.get("schedule_id", ""))
+                        pushed += 1
+                        continue
+                    except Exception as exc:  # deleted in Garmin by the user: fall through and re-create
+                        logger.info("Garmin update %s failed, re-creating: %s", prev["workout_id"], exc)
                 created = api.upload_workout(payload)
                 wid = created.get("workoutId") if isinstance(created, dict) else None
                 if not wid:
                     raise GarminError(f"Upload gaf geen workoutId terug: {str(created)[:200]}")
-                api.schedule_workout(wid, d_iso)
-                self.db.set_garmin_push(athlete.athlete_id, d_iso, str(wid), digest)
+                sched = api.schedule_workout(wid, d_iso)
+                sid = ""
+                if isinstance(sched, dict):
+                    sid = str(sched.get("workoutScheduleId") or sched.get("scheduledWorkoutId") or sched.get("id") or "")
+                self.db.set_garmin_push(athlete.athlete_id, d_iso, str(wid), digest, sid)
                 pushed += 1
             if api is not None:
+                if pushed or removed:
+                    try:  # nudge Garmin to sync the calendar to the watch now (best effort)
+                        api.send_scheduled_workouts_to_devices()
+                    except Exception as exc:
+                        logger.info("Garmin send-to-devices failed: %s", exc)
                 self._save_tokens(athlete.athlete_id, api)  # persist refreshed tokens
         except Exception as exc:
             self.db.log_sync("watch_push", "error", f"Garmin push: {exc}"[:500], athlete.athlete_id)
@@ -508,7 +533,7 @@ class GarminClient:
         self.db.log_sync(
             "watch_push",
             "ok",
-            f"Garmin Connect: {pushed} workout(s) gepusht, {removed} verwijderd, {len(desired)} in de komende {PUSH_HORIZON_DAYS} dagen.",
+            f"Garmin Connect: {pushed} workout(s) gepusht of bijgewerkt, {removed} verwijderd, {len(desired)} in de komende {PUSH_HORIZON_DAYS} dagen.",
             athlete.athlete_id,
         )
         return pushed
