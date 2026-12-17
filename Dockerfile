@@ -13,8 +13,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     RUNCOACH_WEB_PORT=8765
 
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements*.txt ./
+# requirements-garmin.txt (optional direct Garmin Connect integration) is installed when present
+RUN pip install --no-cache-dir -r requirements.txt \
+ && if [ -f requirements-garmin.txt ]; then pip install --no-cache-dir -r requirements-garmin.txt; fi
 
 COPY . .
 RUN useradd --system --uid 10001 --home-dir /app runcoach \
