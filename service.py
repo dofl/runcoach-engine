@@ -37,7 +37,11 @@ class RunCoachService:
     def __init__(self, db: Database | None = None, settings: Settings | None = None):
         self.settings = settings or get_settings()
         self.db = db or Database(self.settings.db_path)
-        self.db.seed_default_athletes()
+        self.db.seed_default_athletes(
+            default_lat=self.settings.default_lat,
+            default_lon=self.settings.default_lon,
+            default_location=self.settings.default_location_name,
+        )
         self.strava = StravaClient(self.db, self.settings)
         self.intervals = IntervalsClient(self.db)
         self._athlete_locks: dict[str, threading.RLock] = {}
