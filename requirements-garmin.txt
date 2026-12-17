@@ -1,0 +1,5 @@
+# Optional: direct Garmin Connect integration (Settings -> Garmin Connect)
+# fitdecode: decode the original FIT file from the official Personal API (1 Hz streams + watch laps)
+fitdecode>=0.11,<0.12
+# garminconnect: unofficial Garmin Connect client, used only to upload/schedule workouts on the watch
+garminconnect>=0.3.22,<0.4

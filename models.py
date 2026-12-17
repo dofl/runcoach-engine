@@ -314,6 +314,7 @@ class Athlete:
     external_calendar_ics_url: str = ""
     intervals_athlete_id: str = ""
     intervals_api_key: str = ""
+    garmin_api_key: str = ""  # Garmin Connect Personal API key (read-only, official)
     weather_lat: float = 52.0907
     weather_lon: float = 5.1214
     weather_location: str = ""  # Human-readable place name for the weather coordinates (e.g. "Breda, Noord-Brabant")

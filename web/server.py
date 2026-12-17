@@ -1245,6 +1245,88 @@ class RunCoachHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if self.path == "/actions/garmin_key":
+                import requests
+
+                from integrations.garmin import GarminError
+
+                athlete = svc.db.get_athlete(aid)
+                op = (form.get("op") or ["save"])[0]
+                if not athlete:
+                    self._redirect(f"/?athlete={aid}&tab=settings")
+                    return
+                if op == "remove":
+                    athlete.garmin_api_key = ""
+                    svc.db.upsert_athlete(athlete)
+                    self._redirect(f"/?athlete={aid}&tab=settings&msg=Garmin+API-key+verwijderd.")
+                    return
+                new_key = (form.get("garmin_api_key") or [""])[0].strip()
+                if new_key:
+                    athlete.garmin_api_key = new_key[:512]
+                if not athlete.garmin_api_key:
+                    self._redirect(f"/?athlete={aid}&tab=settings&msg=Plak+eerst+je+Garmin+Personal+API+key.")
+                    return
+                try:
+                    info = svc.garmin.test_read(athlete)
+                except (GarminError, requests.RequestException) as exc:
+                    msg = str(exc) if isinstance(exc, GarminError) else "Garmin niet bereikbaar of key ongeldig."
+                    self._redirect(f"/?athlete={aid}&tab=settings&msg={quote_plus(msg)}")
+                    return
+                svc.db.upsert_athlete(athlete)
+                svc.db.log_sync("garmin", "ok", f"API-key gekoppeld: {info}", aid)
+                res = svc.sync_athlete(aid)
+                msg = f"Garmin gekoppeld ({info}). {len(res['new_activities'])} nieuwe activiteiten ingeladen."
+                self._redirect(f"/?athlete={aid}&tab=settings&msg={quote_plus(msg)}")
+                return
+
+            if self.path == "/actions/garmin_push":
+                op = (form.get("op") or [""])[0]
+                athlete = svc.db.get_athlete(aid)
+                if not athlete:
+                    self._redirect(f"/?athlete={aid}&tab=settings")
+                    return
+                if op == "logout":
+                    svc.garmin.disconnect_push(aid)
+                    self._redirect(f"/?athlete={aid}&tab=settings&msg=Garmin+workout-push+ontkoppeld.")
+                    return
+                try:
+                    if op == "login":
+                        email = (form.get("garmin_email") or [""])[0].strip()
+                        password = (form.get("garmin_password") or [""])[0]
+                        if not email or not password:
+                            self._redirect(f"/?athlete={aid}&tab=settings&msg=Vul+je+Garmin+e-mail+en+wachtwoord+in.")
+                            return
+                        status = svc.garmin.connect_push(athlete, email, password)
+                        del password
+                        if status == "needs_mfa":
+                            self._redirect(f"/?athlete={aid}&tab=settings&msg=Garmin+stuurde+een+verificatiecode.+Vul+die+hieronder+in.")
+                            return
+                    elif op == "mfa":
+                        svc.garmin.finish_mfa(athlete, (form.get("garmin_mfa") or [""])[0])
+                    elif op != "push_now":
+                        self._send_bytes(b"Unknown op", "text/plain", 400)
+                        return
+                except Exception as exc:
+                    logging.warning("Garmin %s failed for %s: %s", op, aid, type(exc).__name__)
+                    name = type(exc).__name__
+                    hint = (
+                        "Inloggen+bij+Garmin+mislukt+(e-mail%2Fwachtwoord+of+code+onjuist)."
+                        if "Authentication" in name or "MFA" in name.upper()
+                        else "Garmin+weigert+de+login+tijdelijk+(te+veel+pogingen%3F).+Probeer+het+over+een+uur+opnieuw."
+                        if "TooManyRequests" in name or "429" in str(exc)
+                        else quote_plus(f"Garmin-koppeling mislukt: {str(exc)[:160]}")
+                    )
+                    self._redirect(f"/?athlete={aid}&tab=settings&msg={hint}")
+                    return
+                svc.recalculate_plan(aid, fetch_weather=True, sync_external_calendar=False)
+                last = svc.db.last_sync_log(aid, "watch_push") or {}
+                if last.get("status") == "error":
+                    msg = f"Garmin gekoppeld, maar pushen mislukte: {str(last.get('message') or '')[:160]}"
+                else:
+                    msg = f"Garmin gekoppeld. {str(last.get('message') or '')[:160]}"
+                self._redirect(f"/?athlete={aid}&tab=settings&msg={quote_plus(msg)}")
+                return
+
             if self.path == "/actions/integrations":
                 athlete = svc.db.get_athlete(aid)
                 if athlete:

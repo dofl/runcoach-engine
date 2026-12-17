@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS athletes (
     external_calendar_ics_url TEXT NOT NULL DEFAULT '',
     intervals_athlete_id TEXT NOT NULL DEFAULT '',
     intervals_api_key TEXT NOT NULL DEFAULT '',
+    garmin_api_key TEXT NOT NULL DEFAULT '',
     weather_lat REAL NOT NULL DEFAULT 52.0907,
     weather_lon REAL NOT NULL DEFAULT 5.1214,
     weather_location TEXT NOT NULL DEFAULT '',
@@ -184,6 +185,15 @@ CREATE TABLE IF NOT EXISTS day_overrides (
     FOREIGN KEY (athlete_id) REFERENCES athletes(athlete_id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS garmin_pushes (
+    athlete_id TEXT NOT NULL,
+    scheduled_date TEXT NOT NULL,
+    workout_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    pushed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (athlete_id, scheduled_date)
+);
+
 CREATE TABLE IF NOT EXISTS sync_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     athlete_id TEXT,
@@ -308,6 +318,8 @@ class Database:
                 conn.execute("ALTER TABLE athletes ADD COLUMN last_optimization_json TEXT NOT NULL DEFAULT '{}'")
             if "weather_location" not in cols:
                 conn.execute("ALTER TABLE athletes ADD COLUMN weather_location TEXT NOT NULL DEFAULT ''")
+            if "garmin_api_key" not in cols:
+                conn.execute("ALTER TABLE athletes ADD COLUMN garmin_api_key TEXT NOT NULL DEFAULT ''")
             act_cols = {
                 r["name"]
                 for r in conn.execute("PRAGMA table_info(activities)").fetchall()
@@ -451,6 +463,7 @@ class Database:
             external_calendar_ics_url=row["external_calendar_ics_url"] or "",
             intervals_athlete_id=row["intervals_athlete_id"] or "",
             intervals_api_key=row["intervals_api_key"] or "",
+            garmin_api_key=(row["garmin_api_key"] or "") if "garmin_api_key" in row.keys() else "",
             weather_lat=float(row["weather_lat"]),
             weather_lon=float(row["weather_lon"]),
             weather_location=(row["weather_location"] or "") if "weather_location" in row.keys() else "",
@@ -470,10 +483,10 @@ class Database:
                     shadow_mode, hr_max, hr_rest, lthr, vdot, vdot_updated_at,
                     last_6min_assessment, last_economy_assessment, baseline_efficiency,
                     telegram_chat_id, telegram_conversation_id, ics_token,
-                    external_calendar_ics_url, intervals_athlete_id, intervals_api_key,
+                    external_calendar_ics_url, intervals_athlete_id, intervals_api_key, garmin_api_key,
                     weather_lat, weather_lon, weather_location, preferences_json, twin_profile_json,
                     last_optimization_json, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
                 ON CONFLICT(athlete_id) DO UPDATE SET
                     name=excluded.name,
                     sex=excluded.sex,
@@ -495,6 +508,7 @@ class Database:
                     external_calendar_ics_url=excluded.external_calendar_ics_url,
                     intervals_athlete_id=excluded.intervals_athlete_id,
                     intervals_api_key=excluded.intervals_api_key,
+                    garmin_api_key=excluded.garmin_api_key,
                     weather_lat=excluded.weather_lat,
                     weather_lon=excluded.weather_lon,
                     weather_location=excluded.weather_location,
@@ -525,6 +539,7 @@ class Database:
                     athlete.external_calendar_ics_url,
                     athlete.intervals_athlete_id,
                     athlete.intervals_api_key,
+                    athlete.garmin_api_key,
                     athlete.weather_lat,
                     athlete.weather_lon,
                     athlete.weather_location,
@@ -637,7 +652,7 @@ class Database:
                     d_tol = max(35.0, max(float(cr["distance_m"]), float(act.distance_m)) * 0.03)
                     t_diff = abs(int(cr["moving_time_sec"]) - int(act.moving_time_sec))
                     if d_diff <= d_tol and t_diff <= 20:
-                        if act.source == "intervals" and cr["source"] == "strava_archive":
+                        if act.source in ("intervals", "garmin") and cr["source"] == "strava_archive":
                             # Prefer richer Intervals.icu record over older Strava CSV row
                             conn.execute(
                                 "DELETE FROM activities WHERE activity_id = ?",
@@ -1225,6 +1240,34 @@ class Database:
                        OR created_at < datetime('now', '-30 days')
                     """
                 )
+
+    # --- Garmin Connect workout push bookkeeping (date -> uploaded workout) ---
+    def get_garmin_pushes(self, athlete_id: str) -> dict[str, dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT scheduled_date, workout_id, digest FROM garmin_pushes WHERE athlete_id = ?",
+                (athlete_id,),
+            ).fetchall()
+        return {r["scheduled_date"]: {"workout_id": r["workout_id"], "digest": r["digest"]} for r in rows}
+
+    def set_garmin_push(self, athlete_id: str, scheduled_date: str, workout_id: str, digest: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO garmin_pushes (athlete_id, scheduled_date, workout_id, digest)
+                VALUES (?,?,?,?)
+                ON CONFLICT(athlete_id, scheduled_date) DO UPDATE SET
+                    workout_id=excluded.workout_id, digest=excluded.digest, pushed_at=CURRENT_TIMESTAMP
+                """,
+                (athlete_id, scheduled_date, workout_id, digest),
+            )
+
+    def delete_garmin_push(self, athlete_id: str, scheduled_date: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "DELETE FROM garmin_pushes WHERE athlete_id = ? AND scheduled_date = ?",
+                (athlete_id, scheduled_date),
+            )
 
     def last_sync_log(self, athlete_id: str, component: str) -> dict | None:
         """Most recent sync_logs row for one athlete + component (e.g. 'watch_push'), or None."""
