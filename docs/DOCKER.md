@@ -1,0 +1,70 @@
+# Running RunCoach with Docker
+
+## Quick start
+
+```bash
+cp .env.example .env          # edit: at least RUNCOACH_PUBLIC_BASE_URL and both runner passwords
+docker compose up -d --build
+docker compose logs -f web    # http://localhost:8765
+```
+
+Three services share one image:
+
+| Service | Command | Purpose |
+|---|---|---|
+| `web` | `python cli.py web` | Dashboard, API, ICS feed, Web Push (port 8765) |
+| `scheduler` | `python docker/scheduler.py` | Runs the periodic CLI jobs (see below). Without it nothing syncs or re-plans automatically |
+| `bot` | `python cli.py bot` | Telegram coach bot. Optional, start with `--profile telegram` |
+
+## Schedule (scheduler service, local time = `TZ`)
+
+| Job | Default | Variable | Notes |
+|---|---|---|---|
+| `sync` | every 30 min | `RUNCOACH_SYNC_MINUTES` (`0` = off) | Intervals.icu / Strava / calendar sync + re-plan |
+| `daily-briefing` | daily 07:00 | `RUNCOACH_DAILY_BRIEFING_AT` | Only when a Telegram bot token is set |
+| `briefing` | Monday 07:30 | `RUNCOACH_WEEKLY_BRIEFING_AT` | Only when a Telegram bot token is set |
+| `audit` | Sunday 20:00 | `RUNCOACH_AUDIT_AT` | Algorithm sanity audit (`data/audits/`) |
+| `weekly-plan` | Sunday 21:00 | `RUNCOACH_WEEKLY_PLAN_AT` | Locks in next week's plan |
+
+Set any `*_AT` to `off` to disable it. Change `TZ` in `.env` for another timezone (default `Europe/Amsterdam`).
+
+## Data & persistence
+
+| Volume | Container path | Contents |
+|---|---|---|
+| `runcoach_data` | `/app/data` | `runcoach.db` (SQLite, WAL), VAPID keys, audits, `initial_credentials.txt` |
+| `runcoach_config` | `/app/config` | `env` file written by the web UI (e.g. Strava app credentials saved in Settings) |
+
+Values in `.env` (process environment) take precedence over values saved via the UI in `/app/config/env`.
+
+First start seeds two demo athletes, `runner_a` (admin) and `runner_b`. If the passwords aren't set in `.env`,
+random ones are written to `/app/data/initial_credentials.txt`:
+
+```bash
+docker compose exec web cat data/initial_credentials.txt
+docker compose exec web python cli.py set-password runner_a '<new password>'
+```
+
+Backup (consistent while running):
+
+```bash
+docker compose exec web python -c "import sqlite3; s=sqlite3.connect('data/runcoach.db'); d=sqlite3.connect('data/backup.db'); s.backup(d)"
+docker compose cp web:/app/data/backup.db ./runcoach-backup.db
+```
+
+## Reverse proxy / HTTPS
+
+- Set `RUNCOACH_PUBLIC_BASE_URL=https://your.host`. It is used for ICS links, the Strava OAuth callback, and the cookie `Secure` flag.
+- The proxy should send `X-Forwarded-Proto` and `X-Forwarded-For`. The login rate limiter keys on `X-Forwarded-For`.
+- Web Push (PWA notifications) only works over HTTPS.
+
+## Updating
+
+```bash
+git pull && docker compose up -d --build
+```
+
+## Not included
+
+- The Antigravity (`agy`) CLI used for AI coach chat / AI audit review isn't in the image. Without it, coach chat
+  falls back to the local Dutch parser (`bot/nl_parser.py`).

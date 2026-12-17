@@ -21,6 +21,10 @@ On first start, `db.py` creates `data/runcoach.db` and seeds `runner_a` (admin) 
 .venv/bin/python cli.py set-password runner_a <password>
 ```
 
+## Docker
+
+See [docs/DOCKER.md](docs/DOCKER.md): `cp .env.example .env && docker compose up -d --build` starts the web app plus a scheduler for sync, weekly plan, briefings and audit.
+
 ## Architecture Overview
 
 ### Core Training Engine (`engine/` & `models.py`)

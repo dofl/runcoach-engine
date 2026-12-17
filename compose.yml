@@ -1,0 +1,42 @@
+# RunCoach with Docker Compose
+#   cp .env.example .env   (edit it; see docs/DOCKER.md)
+#   docker compose up -d --build
+#   optional Telegram bot: docker compose --profile telegram up -d
+x-runcoach: &runcoach
+  build: .
+  image: runcoach:local
+  restart: unless-stopped
+  env_file: .env
+  volumes:
+    - runcoach_data:/app/data
+    - runcoach_config:/app/config
+
+services:
+  web:
+    <<: *runcoach
+    container_name: runcoach-web
+    ports:
+      - "${RUNCOACH_PORT:-8765}:8765"
+
+  scheduler:
+    <<: *runcoach
+    container_name: runcoach-scheduler
+    command: ["python", "docker/scheduler.py"]
+    healthcheck:
+      disable: true
+    depends_on:
+      - web
+
+  bot:
+    <<: *runcoach
+    container_name: runcoach-bot
+    command: ["python", "cli.py", "bot"]
+    healthcheck:
+      disable: true
+    profiles: ["telegram"]
+    depends_on:
+      - web
+
+volumes:
+  runcoach_data:
+  runcoach_config:
