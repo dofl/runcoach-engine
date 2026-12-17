@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS athletes (
     intervals_api_key TEXT NOT NULL DEFAULT '',
     weather_lat REAL NOT NULL DEFAULT 52.0907,
     weather_lon REAL NOT NULL DEFAULT 5.1214,
+    weather_location TEXT NOT NULL DEFAULT '',
     preferences_json TEXT NOT NULL DEFAULT '{}',
     twin_profile_json TEXT NOT NULL DEFAULT '{}',
     last_optimization_json TEXT NOT NULL DEFAULT '{}',
@@ -305,6 +306,8 @@ class Database:
                 conn.execute("ALTER TABLE athletes ADD COLUMN twin_profile_json TEXT NOT NULL DEFAULT '{}'")
             if "last_optimization_json" not in cols:
                 conn.execute("ALTER TABLE athletes ADD COLUMN last_optimization_json TEXT NOT NULL DEFAULT '{}'")
+            if "weather_location" not in cols:
+                conn.execute("ALTER TABLE athletes ADD COLUMN weather_location TEXT NOT NULL DEFAULT ''")
             act_cols = {
                 r["name"]
                 for r in conn.execute("PRAGMA table_info(activities)").fetchall()
@@ -322,8 +325,23 @@ class Database:
             if "estimated_mech_load" not in pw_cols:
                 conn.execute("ALTER TABLE planned_workouts ADD COLUMN estimated_mech_load REAL NOT NULL DEFAULT 0")
 
-    def seed_default_athletes(self) -> None:
-        """Create Runner B (Garmin demo athlete) and Runner A (Apple Watch admin demo athlete) if absent."""
+    def seed_default_athletes(
+        self,
+        default_lat: float | None = None,
+        default_lon: float | None = None,
+        default_location: str = "",
+    ) -> None:
+        """Create Runner B (Garmin demo athlete) and Runner A (Apple Watch admin demo athlete) if absent.
+
+        New athletes get the configured default weather location (RUNCOACH_WEATHER_LAT/LON/LOCATION).
+        """
+
+        def _with_default_location(a: Athlete) -> Athlete:
+            if default_lat is not None and default_lon is not None:
+                a.weather_lat, a.weather_lon = float(default_lat), float(default_lon)
+            a.weather_location = default_location or a.weather_location
+            return a
+
         if not self.get_athlete("runner_b"):
             runner_b = Athlete(
                 athlete_id="runner_b",
@@ -351,7 +369,7 @@ class Database:
                     goal=Goal(goal_type="general_fitness"),
                 ),
             )
-            self.upsert_athlete(runner_b)
+            self.upsert_athlete(_with_default_location(runner_b))
 
         if not self.get_athlete("runner_a"):
             runner_a = Athlete(
@@ -378,7 +396,7 @@ class Database:
                     goal=Goal(goal_type="general_fitness"),
                 ),
             )
-            self.upsert_athlete(runner_a)
+            self.upsert_athlete(_with_default_location(runner_a))
 
         self.seed_default_users()
 
@@ -435,6 +453,7 @@ class Database:
             intervals_api_key=row["intervals_api_key"] or "",
             weather_lat=float(row["weather_lat"]),
             weather_lon=float(row["weather_lon"]),
+            weather_location=(row["weather_location"] or "") if "weather_location" in row.keys() else "",
             preferences=Preferences.from_dict(prefs_data),
             twin_profile=json.loads(row["twin_profile_json"] or "{}") if "twin_profile_json" in row.keys() else {},
             last_optimization=json.loads(row["last_optimization_json"] or "{}") if "last_optimization_json" in row.keys() else {},
@@ -452,9 +471,9 @@ class Database:
                     last_6min_assessment, last_economy_assessment, baseline_efficiency,
                     telegram_chat_id, telegram_conversation_id, ics_token,
                     external_calendar_ics_url, intervals_athlete_id, intervals_api_key,
-                    weather_lat, weather_lon, preferences_json, twin_profile_json,
+                    weather_lat, weather_lon, weather_location, preferences_json, twin_profile_json,
                     last_optimization_json, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
                 ON CONFLICT(athlete_id) DO UPDATE SET
                     name=excluded.name,
                     sex=excluded.sex,
@@ -478,6 +497,7 @@ class Database:
                     intervals_api_key=excluded.intervals_api_key,
                     weather_lat=excluded.weather_lat,
                     weather_lon=excluded.weather_lon,
+                    weather_location=excluded.weather_location,
                     preferences_json=excluded.preferences_json,
                     twin_profile_json=excluded.twin_profile_json,
                     last_optimization_json=excluded.last_optimization_json,
@@ -507,6 +527,7 @@ class Database:
                     athlete.intervals_api_key,
                     athlete.weather_lat,
                     athlete.weather_lon,
+                    athlete.weather_location,
                     json.dumps(athlete.preferences.to_dict()),
                     json.dumps(athlete.twin_profile),
                     json.dumps(athlete.last_optimization),
