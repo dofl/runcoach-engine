@@ -1215,6 +1215,32 @@ class RunCoachHandler(BaseHTTPRequestHandler):
                 self._redirect(f"/?athlete={aid}&tab=plan&msg=Readiness+verwerkt+en+schema+aangepast.")
                 return
 
+            if self.path == "/actions/weather_location":
+                from integrations.weather import resolve_location
+
+                place = (form.get("weather_place") or [""])[0].strip()[:120]
+                athlete = svc.db.get_athlete(aid)
+                if not athlete or not place:
+                    self._redirect(f"/?athlete={aid}&tab=settings&msg=Vul+een+woonplaats+of+co%C3%B6rdinaten+in.")
+                    return
+                try:
+                    found = resolve_location(place)
+                except Exception:
+                    self._redirect(f"/?athlete={aid}&tab=settings&msg=Weerdienst+niet+bereikbaar.+Probeer+het+later+opnieuw.")
+                    return
+                if not found:
+                    self._redirect(
+                        f"/?athlete={aid}&tab=settings&msg=Locatie+%27{quote_plus(place)}%27+niet+gevonden.+Probeer+bijv.+%27Amsterdam%2C+NL%27."
+                    )
+                    return
+                athlete.weather_lat, athlete.weather_lon, athlete.weather_location = found
+                svc.db.upsert_athlete(athlete)
+                svc.recalculate_plan(aid, fetch_weather=True, sync_external_calendar=False)
+                self._redirect(
+                    f"/?athlete={aid}&tab=settings&msg=Weerlocatie+ingesteld+op+{quote_plus(found[2])}+en+schema+herberekend."
+                )
+                return
+
             if self.path == "/actions/integrations":
                 athlete = svc.db.get_athlete(aid)
                 if athlete:

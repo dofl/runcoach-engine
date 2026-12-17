@@ -124,3 +124,61 @@ def fetch_weather_forecast(
         with _WEATHER_CACHE_LOCK:
             _WEATHER_CACHE[cache_key] = (time.monotonic(), dict(result))
     return result
+
+
+GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
+
+
+def _place_label(r: dict) -> str:
+    parts = [str(r.get("name") or "").strip()]
+    admin1 = str(r.get("admin1") or "").strip()
+    if admin1 and admin1 not in parts:
+        parts.append(admin1)
+    cc = str(r.get("country_code") or "").strip().upper()
+    if cc:
+        parts.append(cc)
+    return ", ".join(p for p in parts if p)
+
+
+def resolve_location(query: str, timeout: float = 8.0) -> tuple[float, float, str] | None:
+    """Turn a place name ("Amsterdam", "Amsterdam, NL") or "lat, lon" into (lat, lon, label).
+
+    Uses the free Open-Meteo geocoding API (same provider as the forecast, no API key).
+    Returns None when nothing matches.
+    """
+    q = (query or "").strip()
+    if not q:
+        return None
+    # 1. Plain coordinates: "51.59, 4.78"
+    nums = [x.strip() for x in q.replace(";", ",").split(",")]
+    if len(nums) == 2:
+        try:
+            lat, lon = float(nums[0]), float(nums[1])
+            if -90 <= lat <= 90 and -180 <= lon <= 180:
+                return (round(lat, 4), round(lon, 4), f"{lat:.4f}, {lon:.4f}")
+        except ValueError:
+            pass
+    # 2. Place name, optional ", CC" country code suffix
+    name, country = q, ""
+    if "," in q:
+        head, tail = q.rsplit(",", 1)
+        if len(tail.strip()) == 2 and tail.strip().isalpha():
+            name, country = head.strip(), tail.strip().upper()
+    params = {"name": name, "count": 10, "language": "nl", "format": "json"}
+    if country:
+        params["countryCode"] = country
+    try:
+        resp = requests.get(GEOCODING_URL, params=params, timeout=timeout)
+        resp.raise_for_status()
+        results = (resp.json() or {}).get("results") or []
+    except Exception as exc:
+        logger.warning("Geocoding failed for %r: %s", q, exc)
+        raise
+    if not results:
+        return None
+    # Prefer a Dutch match when no country was given (most users), else the most populated result
+    if not country:
+        nl = [r for r in results if str(r.get("country_code") or "").upper() == "NL"]
+        results = nl or results
+    best = max(results, key=lambda r: int(r.get("population") or 0)) if len(results) > 1 else results[0]
+    return (round(float(best["latitude"]), 4), round(float(best["longitude"]), 4), _place_label(best))

@@ -316,6 +316,7 @@ class Athlete:
     intervals_api_key: str = ""
     weather_lat: float = 52.0907
     weather_lon: float = 5.1214
+    weather_location: str = ""  # Human-readable place name for the weather coordinates (e.g. "Amsterdam, Noord-Holland")
     preferences: Preferences = field(default_factory=Preferences)
     twin_profile: dict[str, Any] = field(default_factory=dict)
     last_optimization: dict[str, Any] = field(default_factory=dict)

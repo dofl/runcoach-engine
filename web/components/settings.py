@@ -121,6 +121,23 @@ def render_settings_view(
         <div class="card" style="margin-bottom:0">
           <div class="card-head">
             <div>
+              <h2 class="card-title">Weerlocatie</h2>
+              <p class="card-sub">Weersverwachting via Open-Meteo (gratis, geen account). Bij warmte of hoge luchtvochtigheid worden je tempo's automatisch aangepast.</p>
+            </div>
+            <span class="pill {'pill-green' if athlete.weather_location else 'pill-amber'}">{esc(athlete.weather_location) if athlete.weather_location else 'Standaard'}</span>
+          </div>
+          <p class="muted" style="font-size:12.5px;margin:0 0 10px">Huidige locatie: <strong>{esc(athlete.weather_location or 'niet ingesteld (standaardlocatie)')}</strong> · <span class="tnum">{athlete.weather_lat:.4f}, {athlete.weather_lon:.4f}</span></p>
+          <form method="post" action="/actions/weather_location">
+            <input type="hidden" name="athlete_id" value="{aid}">
+            <label class="fld">Woonplaats of coördinaten</label>
+            <input type="text" name="weather_place" value="" placeholder="Bijv. Amsterdam, of Amsterdam, NL, of 52.37, 4.90" required>
+            <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Locatie opslaan</button>
+          </form>
+        </div>
+
+        <div class="card" style="margin-bottom:0">
+          <div class="card-head">
+            <div>
               <h2 class="card-title">iOS Agenda-abonnement</h2>
               <p class="card-sub">Zet al je geplande workouts inclusief tempo's automatisch in Apple Agenda.</p>
             </div>
