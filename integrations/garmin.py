@@ -336,12 +336,14 @@ class GarminClient:
                     w = day(_first(r, "calendarDate", "summaryDate", "date"))
                     if not w:
                         continue
-                    rhr = _f(_first(r, "restingHeartRate", "restingHeartRateValue"))
+                    # v2 shape (verified live): heartRate.restingValue, movement.steps.value,
+                    # respiration.avgValue, pulseOx.avgValue; flat v1 names kept as fallback
+                    rhr = _f(_first(r, "heartRate.restingValue", "restingHeartRate", "restingHeartRateValue"))
                     w.resting_hr = rhr if rhr and rhr > 0 else w.resting_hr
-                    steps = _f(_first(r, "totalSteps", "steps"))
+                    steps = _f(_first(r, "movement.steps.value", "totalSteps", "steps"))
                     w.steps = int(steps) if steps is not None else w.steps
-                    w.spo2_pct = _f(_first(r, "averageSpo2", "avgSpo2")) or w.spo2_pct
-                    w.respiration_rpm = _f(_first(r, "avgWakingRespirationValue", "averageRespirationValue")) or w.respiration_rpm
+                    w.spo2_pct = _f(_first(r, "pulseOx.avgValue", "averageSpo2", "avgSpo2")) or w.spo2_pct
+                    w.respiration_rpm = _f(_first(r, "respiration.avgValue", "avgWakingRespirationValue", "averageRespirationValue")) or w.respiration_rpm
             except Exception as exc:
                 errors.append(f"daily summaries: {exc}")
             try:
