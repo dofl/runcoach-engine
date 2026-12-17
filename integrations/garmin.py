@@ -311,7 +311,15 @@ class GarminClient:
         if not self.read_configured(athlete):
             return 0
         if days is None:
-            days = 180 if self.db.count_wellness(athlete.athlete_id) < 30 else 14
+            # Full 180-day backfill until Garmin wellness is complete (also self-heals after a parser fix),
+            # then a rolling 14-day window
+            with self.db.connect() as conn:
+                complete = conn.execute(
+                    "SELECT COUNT(*) FROM wellness_daily WHERE athlete_id = ? AND source = 'garmin' "
+                    "AND resting_hr IS NOT NULL AND hrv_ms IS NOT NULL",
+                    (athlete.athlete_id,),
+                ).fetchone()[0]
+            days = 180 if complete < 30 else 14
         end = date.today()
         start = end - timedelta(days=days)
         by_day: dict[date, WellnessDay] = {}
