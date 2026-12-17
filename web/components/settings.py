@@ -249,7 +249,7 @@ def render_settings_view(
           <form method="post" action="/actions/weather_location">
             <input type="hidden" name="athlete_id" value="{aid}">
             <label class="fld">Woonplaats of coördinaten</label>
-            <input type="text" name="weather_place" value="" placeholder="Bijv. Breda, of Breda, NL, of 51.59, 4.78" required>
+            <input type="text" name="weather_place" value="" placeholder="Bijv. Amsterdam, of Amsterdam, NL, of 52.37, 4.90" required>
             <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Locatie opslaan</button>
           </form>
         </div>

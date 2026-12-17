@@ -1236,7 +1236,7 @@ class RunCoachHandler(BaseHTTPRequestHandler):
                     return
                 if not found:
                     self._redirect(
-                        f"/?athlete={aid}&tab=settings&msg=Locatie+%27{quote_plus(place)}%27+niet+gevonden.+Probeer+bijv.+%27Breda%2C+NL%27."
+                        f"/?athlete={aid}&tab=settings&msg=Locatie+%27{quote_plus(place)}%27+niet+gevonden.+Probeer+bijv.+%27Amsterdam%2C+NL%27."
                     )
                     return
                 athlete.weather_lat, athlete.weather_lon, athlete.weather_location = found
