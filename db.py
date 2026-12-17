@@ -1205,6 +1205,15 @@ class Database:
                     """
                 )
 
+    def last_sync_log(self, athlete_id: str, component: str) -> dict | None:
+        """Most recent sync_logs row for one athlete + component (e.g. 'watch_push'), or None."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM sync_logs WHERE athlete_id = ? AND component = ? ORDER BY id DESC LIMIT 1",
+                (athlete_id, component),
+            ).fetchone()
+        return dict(row) if row else None
+
     def prune_sync_logs(self, keep_last: int = 2000, max_age_days: int = 30) -> int:
         with self.connect() as conn:
             cur = conn.execute(

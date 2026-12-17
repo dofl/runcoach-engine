@@ -509,7 +509,7 @@ class IntervalsClient:
             return 0
         if athlete.shadow_mode:
             self.db.log_sync(
-                "intervals",
+                "watch_push",
                 "skipped",
                 "Shadow-modus actief: workouts niet naar horloge gepusht.",
                 athlete.athlete_id,
@@ -575,7 +575,7 @@ class IntervalsClient:
                 )
 
         self.db.log_sync(
-            "intervals",
+            "watch_push",
             "ok",
             f"{len(payload)} workouts gesynct naar Intervals.icu (Garmin/Watch).",
             athlete.athlete_id,

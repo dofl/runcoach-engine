@@ -261,7 +261,7 @@ class RunCoachService:
                             p_all = self.db.list_planned_workouts(partner_id, start_date=today, end_date=end_date)
                             self.intervals.push_planned_workouts(partner, p_all)
                         except Exception as exc:
-                            self.db.log_sync("intervals", "error", f"Joint partner push: {exc}", partner_id)
+                            self.db.log_sync("watch_push", "error", f"Joint partner push: {exc}", partner_id)
             if updated_list:
                 workouts = [w_by_date[d] for d in sorted(w_by_date.keys())]
 
@@ -270,7 +270,7 @@ class RunCoachService:
             try:
                 self.intervals.push_planned_workouts(athlete, workouts)
             except Exception as exc:
-                self.db.log_sync("intervals", "error", str(exc), athlete_id)
+                self.db.log_sync("watch_push", "error", str(exc), athlete_id)
 
         return workouts, snap, cal_notes
 

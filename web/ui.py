@@ -37,6 +37,35 @@ def _group_activities_by_date(
     return grouped
 
 
+def _watch_sync_pill(service: RunCoachService, athlete, intervals_ok: bool) -> str:
+    """Truthful watch-sync status: workouts only reach the watch via Intervals.icu (which syncs to Garmin/Apple)."""
+    settings_href = f"/?athlete={esc(athlete.athlete_id)}&tab=settings"
+    if not intervals_ok:
+        return (
+            f"<a class='pill pill-neutral' href='{settings_href}' "
+            "title='Koppel Intervals.icu (en daar je Garmin/Apple Watch) in Instellingen om trainingen naar je horloge te sturen'>"
+            "Horloge niet gekoppeld</a>"
+        )
+    if athlete.shadow_mode:
+        return "<span class='pill pill-amber' title='Schema wordt berekend maar niet naar je horloge gestuurd'>Shadow-modus</span>"
+    last = service.db.last_sync_log(athlete.athlete_id, "watch_push")
+    if not last:
+        return (
+            "<span class='pill pill-neutral' title='Gekoppeld; de eerste push volgt bij de volgende sync of herberekening'>"
+            "Watch-sync: nog geen push</span>"
+        )
+    when = str(last.get("created_at") or "")[:16]
+    if last.get("status") == "error":
+        return (
+            f"<a class='pill pill-red' href='{settings_href}' title='{esc(when)} UTC: {esc(str(last.get('message') or '')[:200])}'>"
+            "Watch-sync fout</a>"
+        )
+    return (
+        f"<span class='pill pill-green' title='Laatste push naar Intervals.icu: {esc(when)} UTC. "
+        "Intervals.icu stuurt de trainingen door naar je gekoppelde horloge.'>Watch-sync actief</span>"
+    )
+
+
 def build_calendar_window_json(
     service: RunCoachService,
     athlete_id: str,
@@ -213,6 +242,16 @@ def render_dashboard(
     )
     existing_overrides = service.db.list_day_overrides(athlete.athlete_id, week_start, plan_end)
     intervals_ok = service.intervals.is_configured(athlete)
+    watch_pill_html = _watch_sync_pill(service, athlete, intervals_ok)
+    # Shadow/Live only means something once workouts can actually be pushed to a watch
+    shadow_form_html = (
+        "<form method='post' action='/actions/toggle_shadow' style='margin:0'>"
+        f"<input type='hidden' name='athlete_id' value='{esc(athlete.athlete_id)}'>"
+        f"<button class='btn btn-subtle btn-sm' type='submit'>{'Zet Live' if athlete.shadow_mode else 'Zet Shadow'}</button>"
+        "</form>"
+        if intervals_ok
+        else ""
+    )
 
     base_url = service.settings.public_base_url
     ics_url = f"{base_url}/calendar/{athlete.athlete_id}/{athlete.ics_token}.ics"
@@ -380,7 +419,7 @@ def render_dashboard(
           <span>·</span>
           <span>{icon('watch')} {esc(athlete.watch_model)}</span>
           <span>·</span>
-          {'<span class="pill pill-amber">Shadow-modus</span>' if athlete.shadow_mode else '<span class="pill pill-green">Watch-sync actief</span>'}
+          {watch_pill_html}
         </div>
       </div>
 
@@ -393,10 +432,7 @@ def render_dashboard(
           <input type="hidden" name="athlete_id" value="{aid}">
           <button class="btn btn-navy btn-sm" type="submit">{icon('cloud')} Sync nu</button>
         </form>
-        <form method="post" action="/actions/toggle_shadow" style="margin:0">
-          <input type="hidden" name="athlete_id" value="{aid}">
-          <button class="btn btn-subtle btn-sm" type="submit">{'Zet Live' if athlete.shadow_mode else 'Zet Shadow'}</button>
-        </form>
+        {shadow_form_html}
       </div>
     </div>
   </div>
