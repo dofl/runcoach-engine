@@ -53,7 +53,7 @@ def render_notifications_view(
     if not notifications:
         notif_items_html = (
             "<div class='notif-empty'>Nog geen meldingen ontvangen. "
-            "Klik op <strong>Test-melding sturen</strong> om direct een iOS/browser pushmelding te testen!</div>"
+            "Klik op <strong>Test-melding sturen</strong> om direct een pushmelding te testen!</div>"
         )
     else:
         n_parts = []
@@ -112,17 +112,27 @@ def render_notifications_view(
     </form>
   </section>
 
-  <!-- 2. iOS Push Notifications Card -->
+  <!-- 2. Push Notifications Card (Android, desktop, iOS home-screen app) -->
   <div class="notif-side-col">
     <section class="card push-card">
       <div class="card-head" style="margin-bottom:10px">
-        <h3 class="card-title" style="margin:0">iOS &amp; Web Pushmeldingen</h3>
+        <h3 class="card-title" style="margin:0">Pushmeldingen</h3>
         {sub_pill}
       </div>
       <p class="muted" style="font-size:13px;margin:0 0 12px;line-height:1.45">
-        Ontvang ochtend-reminders, weekoverzichten en post-run scores direct op je iPhone met het RunCoach-icoon.
+        Ontvang ochtend-reminders, weekoverzichten en post-run scores direct op je telefoon of computer.
         Zodra pushmeldingen aan staan, stoppen je Telegram-notificaties automatisch.
-        <br><em>Op iPhone: open deze link in Safari → Deel → <strong>Zet op beginscherm</strong>, open de app vanaf je beginscherm en tik hieronder.</em>
+      </p>
+      <p class="muted" data-push-platform="android" style="font-size:12.5px;margin:0 0 12px;line-height:1.45">
+        <em>Android: open deze pagina in Chrome (of Firefox / Samsung Internet), tik hieronder en kies <strong>Toestaan</strong>.
+        Tip: ⋮ → <strong>App installeren</strong> / <strong>Toevoegen aan startscherm</strong> voor een eigen app-icoon.
+        Komen meldingen laat binnen? Zet batterij-optimalisatie voor Chrome uit.</em>
+      </p>
+      <p class="muted" data-push-platform="ios" style="font-size:12.5px;margin:0 0 12px;line-height:1.45">
+        <em>iPhone (iOS 16.4+): open deze link in Safari → Deel → <strong>Zet op beginscherm</strong>, open de app vanaf je beginscherm en tik hieronder.</em>
+      </p>
+      <p class="muted" data-push-platform="desktop" style="font-size:12.5px;margin:0 0 12px;line-height:1.45">
+        <em>Computer: tik hieronder en sta meldingen toe in je browser.</em>
       </p>
       <div style="display:flex;flex-wrap:wrap;gap:8px">
         <button type="button" class="btn btn-primary btn-sm" id="btn-enable-push">{icon('bell')} Pushmeldingen aanzetten</button>

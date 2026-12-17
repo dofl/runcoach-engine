@@ -889,7 +889,7 @@
   }
 })();
 
-/* --- Meldingen & Coach Chat + iOS Web Push (Test Environment) --- */
+/* --- Meldingen & Coach Chat + Web Push (Android, desktop, iOS 16.4+ home-screen app) --- */
 (function initNotificationsAndCoachChat() {
   const root = document.querySelector('.notif-layout');
   if (!root) return;
@@ -1001,29 +1001,103 @@
     return outputArray;
   }
 
+  // --- Platform detection: push works on Android (Chrome/Firefox/Samsung/Edge), desktop browsers,
+  // and on iOS 16.4+ only when the app is opened from the home screen.
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(ua);
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  // Android in-app browsers / WebViews (Gmail, WhatsApp, Signal, Facebook, ...) have no Push API
+  const isAndroidWebView = isAndroid && (/; wv\)/.test(ua) || /FBAN|FBAV|Instagram|Line\//.test(ua));
+  const platform = isIOS ? 'ios' : (isAndroid ? 'android' : 'desktop');
+  document.querySelectorAll('[data-push-platform]').forEach((el) => {
+    el.hidden = el.dataset.pushPlatform !== platform;
+  });
+
+  function unsupportedHint() {
+    if (isIOS && !isStandalone) {
+      return 'Op iPhone werken meldingen alleen vanuit de app op je beginscherm: Safari → Deel → Zet op beginscherm, open RunCoach daar en tik opnieuw.';
+    }
+    if (isIOS) return 'Deze iOS-versie ondersteunt geen webpush (iOS 16.4 of nieuwer nodig).';
+    if (isAndroidWebView) {
+      return 'Deze ingebouwde browser ondersteunt geen meldingen. Open RunCoach in Chrome (⋮ → Openen in Chrome) en tik opnieuw.';
+    }
+    if (isAndroid) return 'Deze browser ondersteunt geen pushmeldingen. Gebruik Chrome, Firefox, Edge of Samsung Internet.';
+    return 'Deze browser ondersteunt geen pushmeldingen (of de pagina is niet via HTTPS geopend).';
+  }
+
+  function deniedHint() {
+    if (isAndroid) {
+      return 'Meldingen zijn geblokkeerd. Chrome: tik op het slotje/⋮ naast het adres → Rechten (Site-instellingen) → Meldingen → Toestaan. ' +
+        'Staan ze daar al aan? Controleer dan Android-instellingen → Apps → Chrome (of RunCoach) → Meldingen.';
+    }
+    if (isIOS) return 'Meldingen zijn geweigerd. Zet ze aan via Instellingen → Meldingen → RunCoach.';
+    return 'Meldingen zijn geblokkeerd voor deze site. Sta ze toe via het slotje naast het adres en tik opnieuw.';
+  }
+
+  function withTimeout(promise, ms, label) {
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error(label)), ms)),
+    ]);
+  }
+
+  function sameKey(sub, keyBytes) {
+    try {
+      const cur = sub.options && sub.options.applicationServerKey;
+      if (!cur) return true;
+      const a = new Uint8Array(cur);
+      return a.length === keyBytes.length && a.every((v, i) => v === keyBytes[i]);
+    } catch (e) {
+      return true;
+    }
+  }
+
   if (enablePushBtn) {
     enablePushBtn.addEventListener('click', async () => {
       const notify = (msg, isErr) => {
         if (pushFeedback) pushFeedback.textContent = msg;
         if (window.showToast) window.showToast(msg, isErr);
       };
-      if (pushFeedback) pushFeedback.textContent = 'Bezig met registreren...';
-      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-        notify('Pushmeldingen worden hier niet ondersteund. Op iPhone: open deze app via het beginscherm-icoon.', true);
+      if (!window.isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') {
+        notify(unsupportedHint(), true);
         return;
       }
+      if (!vapidKey) {
+        notify('Server mist de VAPID-sleutel; probeer het later opnieuw.', true);
+        return;
+      }
+      if (Notification.permission === 'denied') {
+        notify(deniedHint(), true);
+        return;
+      }
+      if (pushFeedback) pushFeedback.textContent = 'Bezig met registreren...';
+      enablePushBtn.disabled = true;
       try {
         const perm = await Notification.requestPermission();
         if (perm !== 'granted') {
-          notify('Toestemming geweigerd. Zet meldingen aan in je iOS/browser-instellingen.', true);
+          notify(perm === 'denied' ? deniedHint() : 'Geen toestemming gegeven. Tik opnieuw en kies "Toestaan".', true);
           return;
         }
         const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-        await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidKey),
-        });
+        await withTimeout(navigator.serviceWorker.ready, 15000, 'Service worker start niet (15s). Herlaad de pagina en probeer opnieuw.');
+        const keyBytes = urlBase64ToUint8Array(vapidKey);
+        let sub = await reg.pushManager.getSubscription();
+        if (sub && !sameKey(sub, keyBytes)) {
+          // Server VAPID key changed (e.g. reinstall) -> old subscription can never receive our pushes
+          await sub.unsubscribe();
+          sub = null;
+        }
+        if (!sub) {
+          // First registration with the push service (FCM on Android) can take several seconds
+          sub = await withTimeout(
+            reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes }),
+            45000,
+            isAndroid
+              ? 'Push-service reageert niet. Controleer of Google Play-services actief zijn en je online bent, en probeer opnieuw.'
+              : 'Push-service reageert niet. Controleer je verbinding en probeer opnieuw.'
+          );
+        }
         const resp = await fetch('/api/push/subscribe', {
           method: 'POST',
           credentials: 'same-origin',
@@ -1037,12 +1111,15 @@
             pushStatusPill.className = 'pill pill-green';
             pushStatusPill.textContent = `Actief (${data.subscriptions} apparaat)`;
           }
-          notify('✅ Pushmeldingen staan aan voor dit apparaat!', false);
+          notify('✅ Pushmeldingen staan aan voor dit apparaat! Tik op "Test-melding sturen" om het te proberen.', false);
         } else {
           notify('Activeren mislukt: ' + (data.error || 'onbekende fout'), true);
         }
       } catch (err) {
-        notify('Fout bij activeren: ' + err.message, true);
+        const msg = err && err.name === 'NotAllowedError' ? deniedHint() : 'Fout bij activeren: ' + (err && err.message ? err.message : err);
+        notify(msg, true);
+      } finally {
+        enablePushBtn.disabled = false;
       }
     });
   }

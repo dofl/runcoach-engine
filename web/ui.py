@@ -90,8 +90,11 @@ def render_login_page(error_msg: str = "") -> str:
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>RunCoach — Inloggen</title>
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.jpg?v={ASSET_VERSION}">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v={ASSET_VERSION}">
   <link rel="icon" type="image/jpeg" href="/static/apple-touch-icon.jpg?v={ASSET_VERSION}">
   <link rel="manifest" href="/static/manifest.json?v={ASSET_VERSION}">
+  <meta name="theme-color" content="#e55317">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="RunCoach">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -331,8 +334,11 @@ def render_dashboard(
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>RunCoach — {esc(athlete.name)}</title>
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.jpg?v={ASSET_VERSION}">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v={ASSET_VERSION}">
   <link rel="icon" type="image/jpeg" href="/static/apple-touch-icon.jpg?v={ASSET_VERSION}">
   <link rel="manifest" href="/static/manifest.json?v={ASSET_VERSION}">
+  <meta name="theme-color" content="#e55317">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="RunCoach">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
