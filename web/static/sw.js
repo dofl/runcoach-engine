@@ -1,10 +1,12 @@
-// RunCoach Service Worker: Offline-first PWA Cache + iOS 16.4+ Web Push Notifications
-const CACHE_NAME = 'runcoach-pwa-v2';
+// RunCoach Service Worker: Offline-first PWA Cache + Web Push (Android/Chrome/Firefox + iOS 16.4+ PWA)
+const CACHE_NAME = 'runcoach-pwa-v3';
 const STATIC_ASSETS = [
   '/static/app.css',
   '/static/app.js',
   '/static/manifest.json',
   '/static/apple-touch-icon.jpg',
+  '/static/icon-192.png',
+  '/static/badge-96.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -106,8 +108,13 @@ self.addEventListener('push', (event) => {
     }
     await self.registration.showNotification(title, {
       body,
-      icon: '/static/apple-touch-icon.jpg',
-      badge: '/static/apple-touch-icon.jpg',
+      icon: '/static/icon-192.png',
+      // Android status bar renders only the badge's alpha channel -> monochrome PNG
+      badge: '/static/badge-96.png',
+      tag: 'runcoach',
+      renotify: true,
+      vibrate: [120, 60, 120],
+      timestamp: Date.now(),
       data: { url },
     });
   })());
@@ -119,9 +126,13 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil((async () => {
     const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of allClients) {
-      if ('focus' in client) {
-        client.navigate(targetUrl);
-        return client.focus();
+      if (new URL(client.url).origin !== self.location.origin || !('focus' in client)) continue;
+      try {
+        // navigate() rejects for clients this worker doesn't control (common on Android) -> fall through
+        const nav = 'navigate' in client ? await client.navigate(targetUrl) : null;
+        return (nav || client).focus();
+      } catch (e) {
+        break;
       }
     }
     if (self.clients.openWindow) {

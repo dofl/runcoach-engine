@@ -1,7 +1,7 @@
-"""Zero-dependency iOS & Browser Web Push (VAPID RFC 8292 + RFC 8030) using OpenSSL CLI.
+"""Zero-dependency Web Push (VAPID RFC 8292 + RFC 8030) using OpenSSL CLI.
 
-Uses payloadless (tickle) push with VAPID ES256 JWT so iOS 16.4+ Safari PWA, Chrome,
-and Firefox receive instant push notifications without needing C-extension pip packages.
+Uses payloadless (tickle) push with VAPID ES256 JWT so Android (Chrome/FCM, Firefox, Samsung Internet),
+desktop browsers and iOS 16.4+ home-screen PWAs receive push notifications without C-extension pip packages.
 On receipt, the Service Worker fetches `/api/notifications/latest` to display the full title & body.
 """
 
@@ -153,8 +153,14 @@ class WebPushManager:
         body: str,
         kind: str = "info",
         url: str = "/?tab=notifications",
+        urgency: str | None = None,
     ) -> dict[str, int]:
-        """Store notification in inbox and push to all registered iOS/browser subscriptions."""
+        """Store notification in inbox and push to all registered subscriptions (Android, desktop, iOS).
+
+        Time-sensitive kinds use RFC 8030 ``Urgency: high`` so Android (FCM) delivers them while the phone
+        is in Doze instead of batching them until the next maintenance window.
+        """
+        urgency = urgency or ("high" if kind in ("test", "morning", "run") else "normal")
         self.db.add_notification(athlete_id, title=title, body=body, kind=kind, url=url)
         subs = self.db.list_push_subscriptions(athlete_id)
         sent = 0
@@ -172,7 +178,7 @@ class WebPushManager:
                     endpoint,
                     headers={
                         "TTL": "86400",
-                        "Urgency": "normal",
+                        "Urgency": urgency,
                         "Authorization": f"vapid t={jwt}, k={pub_k}",
                         "Content-Length": "0",
                     },

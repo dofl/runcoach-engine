@@ -44,6 +44,10 @@ STATIC_FILES: dict[str, str] = {
     "app.js": "application/javascript; charset=utf-8",
     "sw.js": "application/javascript; charset=utf-8",
     "apple-touch-icon.jpg": "image/jpeg",
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
+    "icon-maskable-512.png": "image/png",
+    "badge-96.png": "image/png",
     "manifest.json": "application/manifest+json; charset=utf-8",
 }
 
