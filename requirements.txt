@@ -1,0 +1,2 @@
+# RunCoach runtime dependencies (minimal by design; Web Push uses OpenSSL CLI)
+requests>=2.31.0

@@ -1,0 +1,16 @@
+{
+  "name": "RunCoach",
+  "short_name": "RunCoach",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#e55317",
+  "icons": [
+    {
+      "src": "/static/apple-touch-icon.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}
