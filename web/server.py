@@ -794,15 +794,17 @@ class RunCoachHandler(BaseHTTPRequestHandler):
                 if athlete:
                     athlete.shadow_mode = not athlete.shadow_mode
                     svc.db.upsert_athlete(athlete)
-                    if not athlete.shadow_mode and svc.intervals.is_configured(athlete):
-                        try:
-                            ws = svc.db.list_planned_workouts(
-                                aid, start_date=date.today(), end_date=date.today() + timedelta(days=21)
-                            )
-                            pushed = svc.intervals.push_planned_workouts(athlete, ws)
-                            msg_txt = f"Live gezet en {pushed} workouts direct naar Intervals.icu gepusht!"
-                        except Exception as exc:
-                            msg_txt = f"Live gezet (push mislukt: {exc})"
+                    provider = svc.watch.push_provider(athlete)
+                    if not athlete.shadow_mode and provider is not None:
+                        ws = svc.db.list_planned_workouts(
+                            aid, start_date=date.today(), end_date=date.today() + timedelta(days=21)
+                        )
+                        pushed = svc.watch.push(athlete, ws)
+                        last = svc.db.last_sync_log(aid, "watch_push") or {}
+                        if last.get("status") == "error":
+                            msg_txt = f"Live gezet (push mislukt: {str(last.get('message') or '')[:160]})"
+                        else:
+                            msg_txt = f"Live gezet en {pushed} workouts naar {provider.label} gepusht!"
                     elif athlete.shadow_mode:
                         msg_txt = "Shadow-modus aangezet (horloge-push gepauzeerd)."
                 self._redirect(f"/?athlete={aid}&tab=plan&msg={quote_plus(msg_txt)}")
@@ -1243,6 +1245,21 @@ class RunCoachHandler(BaseHTTPRequestHandler):
                 self._redirect(
                     f"/?athlete={aid}&tab=settings&msg=Weerlocatie+ingesteld+op+{quote_plus(found[2])}+en+schema+herberekend."
                 )
+                return
+
+            if self.path == "/actions/watch_profile":
+                from integrations.watch_providers import WATCH_PLATFORMS
+
+                athlete = svc.db.get_athlete(aid)
+                platform = (form.get("watch_platform") or [""])[0]
+                if athlete and platform in WATCH_PLATFORMS:
+                    athlete.watch_platform = platform
+                    model = (form.get("watch_model") or [""])[0].strip()[:60]
+                    athlete.watch_model = model or WATCH_PLATFORMS[platform]
+                    svc.db.upsert_athlete(athlete)
+                    self._redirect(f"/?athlete={aid}&tab=settings&msg=Horloge+opgeslagen.")
+                else:
+                    self._redirect(f"/?athlete={aid}&tab=settings&msg=Onbekend+horloge-platform.")
                 return
 
             if self.path == "/actions/garmin_key":

@@ -1,5 +1,7 @@
 # Garmin Connect (direct)
 
+Part of the generic watch layer: see [WATCHES.md](WATCHES.md) for how Garmin and Apple Watch fit together.
+
 RunCoach can talk to Garmin Connect directly, without Intervals.icu. The integration has two independent parts, both set up per runner under **Instellingen → Garmin Connect**.
 
 | Part | What it does | How | Official? |
@@ -7,7 +9,7 @@ RunCoach can talk to Garmin Connect directly, without Intervals.icu. The integra
 | 1. Read | Imports runs and other activities, including the original FIT file (1 Hz streams, watch laps, ground contact time), plus resting HR, steps, HRV (rMSSD), sleep, SpO2 and respiration | Garmin Connect **Personal API** with a personal API key | Yes, read-only |
 | 2. Workout push | Uploads the next 7 days of planned runs as structured workouts (warm-up, repeats, pace or HR targets) and schedules them in the Garmin calendar. The watch picks them up on its next sync. | [`python-garminconnect`](https://github.com/cyberjunky/python-garminconnect), using a one-time login | No (unofficial) |
 
-Use one part or both. Intervals.icu keeps working as before, and when it imports the same activity, cross-source duplicates are skipped.
+Use one part or both. Intervals.icu keeps working alongside, and when it imports the same activity, cross-source duplicates are skipped. When both the direct push and Intervals.icu are linked, only the direct push is used (one push connection per runner, see WATCHES.md).
 
 ## Install
 
