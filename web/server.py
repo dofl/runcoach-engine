@@ -1320,7 +1320,11 @@ class RunCoachHandler(BaseHTTPRequestHandler):
                             return
                     elif op == "mfa":
                         svc.garmin.finish_mfa(athlete, (form.get("garmin_mfa") or [""])[0])
-                    elif op != "push_now":
+                    elif op == "push_now":
+                        if not svc.garmin.push_configured(athlete):
+                            self._redirect(f"/?athlete={aid}&tab=settings&msg=Log+eerst+in+bij+Garmin+om+trainingen+te+sturen.")
+                            return
+                    else:
                         self._send_bytes(b"Unknown op", "text/plain", 400)
                         return
                 except Exception as exc:
@@ -1337,10 +1341,16 @@ class RunCoachHandler(BaseHTTPRequestHandler):
                     return
                 svc.recalculate_plan(aid, fetch_weather=True, sync_external_calendar=False)
                 last = svc.db.last_sync_log(aid, "watch_push") or {}
+                lead = "Verstuurd." if op == "push_now" else "Garmin gekoppeld."
+                provider = svc.watch.push_provider(athlete)
                 if last.get("status") == "error":
-                    msg = f"Garmin gekoppeld, maar pushen mislukte: {str(last.get('message') or '')[:160]}"
+                    msg = f"{lead} Pushen mislukte: {str(last.get('message') or '')[:160]}"
+                elif athlete.shadow_mode:
+                    msg = f"{lead} Shadow-modus staat aan: zet Live om trainingen naar je horloge te sturen."
+                elif provider is None or provider.key != "garmin_connect":
+                    msg = f"{lead} Let op: je horloge-platform staat niet op Garmin, dus er wordt niet via Garmin Connect gepusht."
                 else:
-                    msg = f"Garmin gekoppeld. {str(last.get('message') or '')[:160]}"
+                    msg = f"{lead} {str(last.get('message') or '')[:160]}"
                 self._redirect(f"/?athlete={aid}&tab=settings&msg={quote_plus(msg)}")
                 return
 

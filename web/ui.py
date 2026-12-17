@@ -37,7 +37,7 @@ def _group_activities_by_date(
     return grouped
 
 
-def _watch_sync_pill(service: RunCoachService, athlete, intervals_ok: bool) -> str:
+def _watch_sync_pill(service: RunCoachService, athlete) -> str:
     """Truthful watch-sync status, derived from the athlete's push connection (integrations/watch_providers.py)."""
     settings_href = f"/?athlete={esc(athlete.athlete_id)}&tab=settings"
     provider = service.watch.push_provider(athlete)
@@ -246,7 +246,7 @@ def render_dashboard(
     )
     existing_overrides = service.db.list_day_overrides(athlete.athlete_id, week_start, plan_end)
     intervals_ok = service.intervals.is_configured(athlete)
-    watch_pill_html = _watch_sync_pill(service, athlete, intervals_ok)
+    watch_pill_html = _watch_sync_pill(service, athlete)
     can_push = service.watch.push_provider(athlete) is not None
     # Shadow/Live only means something once workouts can actually be pushed to a watch
     shadow_form_html = (
