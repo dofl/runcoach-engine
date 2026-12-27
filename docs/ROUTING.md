@@ -1,0 +1,94 @@
+# Automated Running Routes & Pluggable Exporters (`routing/`)
+
+RunCoach includes a standalone, transport-agnostic **Routing Service** (`routing/`) that generates smooth, low-traffic running loops matched to each planned workout and exposes them through a clean REST API, interactive OpenStreetMap/Leaflet previews, and pluggable exporters.
+
+---
+
+## 1. Architecture & Layering
+
+`routing/` follows the same modular service pattern as `coach/` and `integrations/watch_providers.py`:
+
+```
+web/routes/routes_api.py   cli.py   bot/telegram_coach.py
+             │               │               │
+             └───────────────┼───────────────┘
+                             ▼
+                routing/service.py (RouteService)
+                ┌────────────┼────────────┐
+                ▼            ▼            ▼
+      routing/valhalla.py  routing/     routing/exporters.py
+      (OSM Loop Generator) scoring.py   ├── GpxExporter   (universal, always on)
+                │          geometry.py  ├── TcxExporter   (Garmin / WorkOutDoors)
+                ▼                       └── RunGoExporter (optional, opt-in)
+      Valhalla API (FOSSGIS
+      or self-hosted Docker)
+```
+
+### Module Breakdown
+- **`routing/models.py`** — Domain dataclasses (`StartLocation`, `GeneratedRoute`, `RouteExportResult`) and the `RouteExporter` protocol.
+- **`routing/geometry.py`** — Pure spherical geometry, Google Polyline5/6 codecs, resampling, backtrack/spur detection, and loop convexity (isoperimetric quotient).
+- **`routing/scoring.py`** — 0–100 multi-factor quality scorer and dense turn-cluster (zigzag) detector.
+- **`routing/valhalla.py`** — `ValhallaRouter` adapter (defaults to public FOSSGIS Valhalla, configurable via `RUNCOACH_VALHALLA_URL` for self-hosting), road-attribute auditing (`/trace_attributes`), batched elevation lookup (`/height`), and turn-by-turn cue builder with chicane smoothing.
+- **`routing/exporters.py`** — Pluggable `RouteExporter` implementations:
+  - **`GpxExporter`** (`key="gpx"`) — Universal GPX 1.1 with trackpoints, elevation, and turn waypoints. Always enabled for every athlete.
+  - **`TcxExporter`** (`key="tcx"`) — Garmin TCX Course with embedded `<CoursePoint>` turn-by-turn cues (`Left`/`Right` + street notes). Always enabled; works directly with Garmin Connect and Apple Watch apps such as WorkOutDoors.
+  - **`RunGoExporter`** (`key="rungo"`) — **Strictly optional** Parse REST exporter for [RunGo](https://rungoapp.com), useful for Apple Watch runners who want spoken turn-by-turn navigation via AirPods. Only active when server credentials are configured **and** the individual athlete opts in under *Instellingen → Automatische Hardlooproutes*.
+- **`routing/service.py`** — `RouteService`: start-location & preset resolution, multi-candidate loop generation, SQLite persistence (`workout_routes`), exporter selection, idempotent push, and automatic cleanup of superseded non-favorite cloud routes.
+
+---
+
+## 2. Route Quality Model (0–100 Score)
+
+Every generation request samples 6 compass sectors (plus 2 adaptive backups if fewer than 3 strong candidates qualify), runs a damped 2-pass closed-loop distance controller, audits OSM road classes/surfaces via `trace_attributes`, and ranks candidates on five weighted dimensions:
+
+| Dimension | Weight | Design Rule |
+| :--- | :---: | :--- |
+| **Distance Accuracy** | 30 pt | **Asymmetric bias:** ideal band is **`+0.5%` to `+5.5%`** above planned distance (slightly longer is preferred over cutting a workout short); `< 0%` is penalized steeply. |
+| **Loop Cleanliness** | 25 pt | Penalizes backtracking/spurs (`overlap_pct > 2.5%`), sharp hairpins (`>= 148°`), explicit U-turns (`-16 pt`), and residential zigzag clusters (`-4.5 pt`). |
+| **Road Safety & Surface** | 25 pt | Strongly penalizes `motorway`, `trunk`, `primary`, and `secondary` roads; rewards cycleways, footpaths, and quiet unclassified/residential roads. Fast sessions (`moderate`/`hard`) require `>= 95%` paved surfaces; easy/long runs allow park/forest trails. |
+| **Flow & Turn Rhythm** | 12 pt | Targets `1.5–4.2` turns/km (`1.2–3.6` for intervals) and healthy loop roundness (isoperimetric quotient). Split road-crossing chicanes (`< 55 m` opposite turns on the same street) are automatically smoothed. |
+| **Novelty** | 8 pt | Rewards choosing a different compass sector than the athlete's recent selected routes. |
+
+---
+
+## 3. REST API (`web/routes/routes_api.py`)
+
+All endpoints require an authenticated session and enforce per-athlete access control (`can_access_athlete`) plus global CSRF `Origin`/`Referer` checks on `POST`.
+
+| Method | Endpoint | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/api/athletes/<athlete_id>/routes/exporters` | Lists active exporters for this athlete (`gpx`, `tcx`, plus `rungo` only when configured & opted in). |
+| `GET` | `/api/athletes/<athlete_id>/routes/<YYYY-MM-DD>` | Returns stored route candidates, quality metrics, coordinates, and turn cues. |
+| `GET` | `/api/athletes/<athlete_id>/routes/<YYYY-MM-DD>/route.gpx` | Downloads GPX 1.1 file (`?route_id=...` optional). |
+| `GET` | `/api/athletes/<athlete_id>/routes/<YYYY-MM-DD>/route.tcx` | Downloads Garmin Course TCX file with embedded `<CoursePoint>` cues. |
+| `POST` | `/api/routes/generate` | Generates & persists 3 scored loops (`{athlete_id, date, preset?, preferred_bearing?, distance_m?}`). |
+| `POST` | `/api/routes/select` | Marks a candidate route as selected (`{athlete_id, date, route_id}`). |
+| `POST` | `/api/routes/favorite` | Toggles favorite protection (`{athlete_id, date, route_id}`). |
+| `POST` | `/api/routes/push` | Pushes selected route to a push-capable exporter (`{athlete_id, date, exporter: "rungo", route_id?}`). |
+
+---
+
+## 4. Configuration (Optional)
+
+Routing works **out of the box with zero API keys** using public OSM Valhalla + GPX/TCX exports and self-hosted Leaflet (`/static/leaflet.js`). Optional environment variables in `config/env` (`chmod 600`):
+
+```env
+# Optional: point to a self-hosted Valhalla instance instead of public FOSSGIS
+# RUNCOACH_VALHALLA_URL=http://127.0.0.1:8002
+
+# Optional: enable RunGo push exporter (per-athlete opt-in in Settings; ideal for Apple Watch voice nav)
+# RUNCOACH_RUNGO_EMAIL=you@example.com
+# RUNCOACH_RUNGO_PASSWORD=your-rungo-password
+```
+
+### CLI Usage
+```bash
+# Generate 3 scored loops for the next planned workout
+python3 cli.py route runner_a
+
+# Generate for a specific date and push to RunGo (when opted in)
+python3 cli.py route runner_a 2026-12-28 --push
+```
+
+### Adding a New Exporter
+Implement the `RouteExporter` protocol in `routing/exporters.py` (e.g. a Garmin Connect Course uploader, Komoot, or Footpath adapter) and register it in `RouteService.__init__`. Neither the routing engine nor the Web Blueprint needs to change.

@@ -34,11 +34,18 @@ This document explains how RunCoach is structured after the Phase 1 + 2 architec
                ┌──────────────┘     │     └──────────────┐
                ▼                    ▼                    ▼
      ┌──────────────────┐ ┌──────────────────┐ ┌───────────────────┐
-     │     engine/      │ │  integrations/   │ │        db/        │
-     │ Dual-Load, VDOT, │ │ WatchSync, ICU,  │ │ SQLite WAL repos  │
-     │ Optimizer, Twin  │ │ Garmin, Strava,  │ │ + schema versions │
-     │ Streams, Planner │ │ Weather, ICS, WP │ └───────────────────┘
-     └──────────────────┘ └──────────────────┘
+     │     engine/      │ │  integrations/   │ │     routing/      │
+     │ Dual-Load, VDOT, │ │ WatchSync, ICU,  │ │ RouteService,     │
+     │ Optimizer, Twin  │ │ Garmin, Strava,  │ │ Valhalla, Scoring │
+     │ Streams, Planner │ │ Weather, ICS, WP │ │ GPX/TCX/RunGo*    │
+     └──────────────────┘ └──────────────────┘ └───────────────────┘
+                                    │
+                                    ▼
+                          ┌───────────────────┐
+                          │        db/        │
+                          │ SQLite WAL repos  │
+                          │ + schema versions │
+                          └───────────────────┘
 ```
 
 ---
@@ -55,7 +62,16 @@ Replaces the former 1,576-line `db.py` monolith while preserving `from db import
 - `db/workouts.py` — `WorkoutsMixin`: planned workouts, reconciliation, day overrides, and joint run days.
 - `db/auth.py` — `AuthMixin`: users and expiring session tokens.
 - `db/notifications.py` — `NotificationsMixin`: sync logs (with periodic pruning), Garmin push bookkeeping, Web Push subscriptions, coach chat history, and in-app notifications.
+- `db/routes.py` — `RoutesMixin`: generated workout route candidates, active selections, favorites, and optional RunGo sync IDs.
 - `db/__init__.py` — Composes all mixins into `Database`.
+
+### `routing/` — Decoupled Automated Running Route Service
+See [docs/ROUTING.md](ROUTING.md) for full details, scoring weights, and API specs.
+
+- `routing/models.py`, `routing/geometry.py`, `routing/scoring.py` — Pure dataclasses, spherical geometry/polyline codecs, loop convexity & spur metrics, asymmetric distance scoring, and zigzag-cluster detection.
+- `routing/valhalla.py` — `ValhallaRouter` (FOSSGIS or self-hosted Valhalla) with road-class auditing, batched elevation lookup, and chicane-smoothed turn-by-turn cues.
+- `routing/exporters.py` — Pluggable `RouteExporter` implementations: universal `GpxExporter` & `TcxExporter` (Garmin Course / WorkOutDoors), plus optional per-athlete `RunGoExporter` (Apple Watch voice navigation).
+- `routing/service.py` — `RouteService` orchestrating generation, persistence, file exports, and optional cloud push/cleanup.
 
 ### `coach/` — Transport-Agnostic AI Running Coach
 Decouples coaching logic from `bot/telegram_coach.py` so the Web UI, Telegram bot, and weekly audit share one service cleanly.
@@ -78,6 +94,7 @@ Replaces the former 1,400-line stdlib `BaseHTTPRequestHandler` (`do_POST` was 91
   - `plan.py` — `/actions/recalc`, `/actions/sync`, `/actions/toggle_shadow`, `/actions/move`, `/actions/easier`, `/actions/shorter`, `/actions/preferences`, `/actions/calendar_overrides`, `/actions/clear_overrides`, `/actions/external_sport`, `/actions/day_quick_edit`, `/actions/sport_break_*`, `/actions/activity_rpe`, `/actions/readiness`
   - `integrations.py` — `/actions/import_strava_archive`, `/actions/strava_app`, `/actions/run_audit`, `/actions/weather_location`, `/actions/watch_profile`, `/actions/garmin_key`, `/actions/garmin_push`, `/actions/integrations`
   - `api.py` — `/api/push/*`, `/api/notifications/*`, `/api/athletes/*`, `/api/activities/rpe`, `/api/external-sport/checkin`, `/api/coach/*`
+  - `routes_api.py` — `/api/athletes/<id>/routes/*`, `/api/routes/generate`, `/api/routes/select`, `/api/routes/favorite`, `/api/routes/push` (GPX/TCX & optional RunGo)
 - `web/templating.py` & `web/templates/` — Jinja2 environment (`autoescape=True`) with `base.html`, `login.html`, `dashboard.html`, and `components/notifications_view.html`.
 - `web/components/` & `web/static/` — Dashboard view renderers, CSS, PWA Service Worker (`sw.js`), and vanilla JS (`app.js`).
 

@@ -11,6 +11,7 @@ from db.athletes import AthletesMixin
 from db.auth import AuthMixin
 from db.base import BaseDatabase, hash_password, verify_password
 from db.notifications import NotificationsMixin
+from db.routes import RoutesMixin
 from db.schema import SCHEMA_SQL, SCHEMA_VERSION
 from db.workouts import WorkoutsMixin
 
@@ -19,6 +20,7 @@ class Database(
     AthletesMixin,
     ActivitiesMixin,
     WorkoutsMixin,
+    RoutesMixin,
     AuthMixin,
     NotificationsMixin,
     BaseDatabase,

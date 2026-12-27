@@ -30,6 +30,7 @@ from web.components import (
     render_steps_list,
     render_workout_actions,
 )
+from web.components.route_card import render_route_box
 from web.icons import icon
 
 
@@ -73,6 +74,8 @@ def _render_inline_day_panel(
     completed_list: list[tuple] | None = None,
     joint_partner_name: str | None = None,
     is_joint_day: bool = False,
+    routes: list[dict] | None = None,
+    rungo_enabled: bool = False,
 ) -> str:
     """Render the TrainAsONE inline day detail + quick override editor for a single calendar date."""
     aid = esc(athlete.athlete_id)
@@ -131,6 +134,8 @@ def _render_inline_day_panel(
             <div class="coach-box-title">Coach-toelichting</div>
             <p>{esc(workout.reasoning)}</p>
           </div>
+
+          {render_route_box(athlete, workout, routes or [], rungo_enabled=rungo_enabled, compact=True)}
 
           {f'<div style="margin-top:12px">{render_workout_actions(athlete.athlete_id, d_iso)}</div>' if not is_past else ''}
         </div>"""
@@ -344,6 +349,8 @@ def render_calendar_window_payload(
     selected_date: date | None = None,
     joint_partner_name: str | None = None,
     joint_dates: set[date] | None = None,
+    routes_by_date: dict[date, list[dict]] | None = None,
+    rungo_enabled: bool = False,
 ) -> dict:
     """Render any arbitrary N-week calendar window (past, current, or future) for SSR and AJAX."""
     num_weeks = max(1, min(3, int(num_weeks)))
@@ -475,6 +482,8 @@ def render_calendar_window_payload(
                     completed_list=acts_on_day,
                     joint_partner_name=joint_partner_name,
                     is_joint_day=(d in joint_dates),
+                    routes=(routes_by_date or {}).get(d, []),
+                    rungo_enabled=rungo_enabled,
                 )
             )
 
@@ -620,6 +629,8 @@ def render_planning_view(
     joint_dates: set[date] | None = None,
     partner: Athlete | None = None,
     partner_overrides: dict[date, DayOverride] | None = None,
+    routes_by_date: dict[date, list[dict]] | None = None,
+    rungo_enabled: bool = False,
 ) -> str:
     pref_set = set(athlete.preferences.preferred_days)
     unavail_set = set(athlete.preferences.unavailable_weekdays)
@@ -664,6 +675,8 @@ def render_planning_view(
         selected_date=today,
         joint_partner_name=joint_partner_name,
         joint_dates=joint_dates,
+        routes_by_date=routes_by_date,
+        rungo_enabled=rungo_enabled,
     )
 
     # Count total active future overrides in the 3-week planning horizon

@@ -1,0 +1,239 @@
+"""Dedicated REST API Blueprint for automated running routes & pluggable exporters."""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import date
+
+from flask import Blueprint, Response, request
+
+from web.components.route_card import serialize_route_for_ui
+from web.state import can_access_athlete, current_user, get_service
+
+log = logging.getLogger("runcoach.web.routes_api")
+routes_api_bp = Blueprint("routes_api", __name__)
+
+
+def _json_response(payload: dict, status: int = 200) -> Response:
+    return Response(
+        json.dumps(payload, default=str).encode("utf-8"),
+        status=status,
+        content_type="application/json; charset=utf-8",
+    )
+
+
+def _parse_route_post():
+    user = current_user()
+    if not user:
+        return None, None, "", _json_response({"error": "unauthorized"}, 401)
+    raw = request.get_data(as_text=True) or ""
+    try:
+        body = json.loads(raw) if raw.strip() else {}
+    except Exception:
+        return None, None, "", _json_response({"error": "invalid_json"}, 400)
+    if not isinstance(body, dict):
+        return None, None, "", _json_response({"error": "invalid_json"}, 400)
+    aid = str(body.get("athlete_id") or user["athlete_id"]).strip()
+    if not can_access_athlete(user, aid):
+        return None, None, "", _json_response({"error": "forbidden"}, 403)
+    return user, body, aid, None
+
+
+@routes_api_bp.get("/api/athletes/<athlete_id>/routes/exporters")
+def api_route_exporters(athlete_id: str):
+    """List route exporters available for this athlete (GPX, TCX, optional RunGo)."""
+    user = current_user()
+    if not user:
+        return _json_response({"error": "unauthorized"}, 401)
+    if not can_access_athlete(user, athlete_id):
+        return _json_response({"error": "forbidden"}, 403)
+    svc = get_service()
+    athlete = svc.db.get_athlete(athlete_id)
+    if not athlete:
+        return _json_response({"error": "not_found"}, 404)
+    exps = svc.routing.available_exporters(athlete)
+    return _json_response({
+        "ok": True,
+        "exporters": [
+            {
+                "key": e.key,
+                "label": e.label,
+                "supports_push": e.supports_push,
+                "file_extension": e.file_extension,
+            }
+            for e in exps
+        ],
+    })
+
+
+@routes_api_bp.get("/api/athletes/<athlete_id>/routes/<date_str>")
+def api_list_workout_routes(athlete_id: str, date_str: str):
+    user = current_user()
+    if not user:
+        return _json_response({"error": "unauthorized"}, 401)
+    if not can_access_athlete(user, athlete_id):
+        return _json_response({"error": "forbidden"}, 403)
+    try:
+        d = date.fromisoformat(date_str)
+    except ValueError:
+        return _json_response({"error": "invalid_date"}, 400)
+    svc = get_service()
+    athlete = svc.db.get_athlete(athlete_id)
+    routes = svc.db.list_workout_routes(athlete_id, d)
+    return _json_response({
+        "ok": True,
+        "rungo_enabled": bool(athlete and svc.routing.is_rungo_enabled_for(athlete)),
+        "routes": [serialize_route_for_ui(r) for r in routes],
+    })
+
+
+@routes_api_bp.get("/api/athletes/<athlete_id>/routes/<date_str>/route.<ext>")
+def api_download_route_file(athlete_id: str, date_str: str, ext: str):
+    """Download the selected workout route in GPX 1.1 (`.gpx`) or Garmin Course TCX (`.tcx`)."""
+    user = current_user()
+    if not user:
+        return _json_response({"error": "unauthorized"}, 401)
+    if not can_access_athlete(user, athlete_id):
+        return _json_response({"error": "forbidden"}, 403)
+    fmt = ext.strip().lower()
+    if fmt not in ("gpx", "tcx"):
+        return Response("Unsupported format", status=404, mimetype="text/plain")
+    try:
+        d = date.fromisoformat(date_str)
+    except ValueError:
+        return Response("Invalid date", status=400, mimetype="text/plain")
+    svc = get_service()
+    route_id = (request.args.get("route_id") or "").strip() or None
+    try:
+        data, ctype, fname = svc.routing.export_file(athlete_id, d, fmt, route_id=route_id)
+    except ValueError:
+        return Response("Route not found", status=404, mimetype="text/plain")
+    return Response(
+        data,
+        status=200,
+        content_type=ctype,
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@routes_api_bp.post("/api/routes/generate")
+def api_generate_routes():
+    _user, body, aid, err = _parse_route_post()
+    if err is not None:
+        return err
+    raw_date = str(body.get("date") or "").strip()
+    try:
+        d = date.fromisoformat(raw_date)
+    except ValueError:
+        return _json_response({"error": "invalid_date"}, 400)
+    preset = str(body.get("preset") or "").strip()
+    pref_b = body.get("preferred_bearing")
+    bearing = float(pref_b) if pref_b is not None and str(pref_b).strip() != "" else None
+    dist_ov = body.get("distance_m")
+    dist_m = float(dist_ov) if dist_ov is not None and str(dist_ov).strip() != "" else None
+    svc = get_service()
+    athlete = svc.db.get_athlete(aid)
+    try:
+        routes = svc.routing.generate_for_workout(
+            aid,
+            d,
+            count=3,
+            preset_name=preset,
+            preferred_bearing=bearing,
+            distance_override_m=dist_m,
+        )
+    except Exception as exc:
+        log.warning("Route generation failed for %s on %s: %s", aid, raw_date, exc)
+        return _json_response({"error": str(exc)}, 400)
+    return _json_response({
+        "ok": True,
+        "rungo_enabled": bool(athlete and svc.routing.is_rungo_enabled_for(athlete)),
+        "routes": [serialize_route_for_ui(r) for r in routes],
+    })
+
+
+@routes_api_bp.post("/api/routes/select")
+def api_select_route():
+    _user, body, aid, err = _parse_route_post()
+    if err is not None:
+        return err
+    raw_date = str(body.get("date") or "").strip()
+    route_id = str(body.get("route_id") or "").strip()
+    try:
+        d = date.fromisoformat(raw_date)
+    except ValueError:
+        return _json_response({"error": "invalid_date"}, 400)
+    if not route_id:
+        return _json_response({"error": "missing_route_id"}, 400)
+    svc = get_service()
+    athlete = svc.db.get_athlete(aid)
+    rt = svc.db.select_workout_route(aid, d, route_id)
+    if not rt:
+        return _json_response({"error": "not_found"}, 404)
+    routes = svc.db.list_workout_routes(aid, d)
+    return _json_response({
+        "ok": True,
+        "rungo_enabled": bool(athlete and svc.routing.is_rungo_enabled_for(athlete)),
+        "routes": [serialize_route_for_ui(r) for r in routes],
+    })
+
+
+@routes_api_bp.post("/api/routes/favorite")
+def api_toggle_route_favorite():
+    _user, body, aid, err = _parse_route_post()
+    if err is not None:
+        return err
+    raw_date = str(body.get("date") or "").strip()
+    route_id = str(body.get("route_id") or "").strip()
+    try:
+        d = date.fromisoformat(raw_date)
+    except ValueError:
+        return _json_response({"error": "invalid_date"}, 400)
+    if not route_id:
+        return _json_response({"error": "missing_route_id"}, 400)
+    svc = get_service()
+    athlete = svc.db.get_athlete(aid)
+    rt = svc.db.get_workout_route(route_id)
+    if not rt or rt["athlete_id"] != aid:
+        return _json_response({"error": "not_found"}, 404)
+    is_fav = svc.db.toggle_workout_route_favorite(route_id)
+    routes = svc.db.list_workout_routes(aid, d)
+    return _json_response({
+        "ok": True,
+        "is_favorite": is_fav,
+        "rungo_enabled": bool(athlete and svc.routing.is_rungo_enabled_for(athlete)),
+        "routes": [serialize_route_for_ui(r) for r in routes],
+    })
+
+
+@routes_api_bp.post("/api/routes/push")
+@routes_api_bp.post("/api/routes/push-rungo")
+def api_push_route():
+    """Push the selected route to a pluggable push-capable exporter (default: `rungo`)."""
+    _user, body, aid, err = _parse_route_post()
+    if err is not None:
+        return err
+    raw_date = str(body.get("date") or "").strip()
+    route_id = str(body.get("route_id") or "").strip() or None
+    exporter = str(body.get("exporter") or "rungo").strip().lower()
+    try:
+        d = date.fromisoformat(raw_date)
+    except ValueError:
+        return _json_response({"error": "invalid_date"}, 400)
+    svc = get_service()
+    athlete = svc.db.get_athlete(aid)
+    try:
+        pushed = svc.routing.push_route(aid, d, exporter_key=exporter, route_id=route_id)
+    except Exception as exc:
+        log.warning("Route push (%s) failed for %s on %s: %s", exporter, aid, raw_date, exc)
+        return _json_response({"error": str(exc)}, 400)
+    routes = svc.db.list_workout_routes(aid, d)
+    return _json_response({
+        "ok": True,
+        "exporter": exporter,
+        "rungo_url": pushed.get("rungo_url") or "",
+        "rungo_route_id": pushed.get("rungo_route_id") or "",
+        "rungo_enabled": bool(athlete and svc.routing.is_rungo_enabled_for(athlete)),
+        "routes": [serialize_route_for_ui(r) for r in routes],
+    })

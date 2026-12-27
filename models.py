@@ -229,6 +229,12 @@ class Preferences:
     enable_assessments: bool = True
     goal: Goal = field(default_factory=Goal)
     external_sport: ExternalSportConfig = field(default_factory=ExternalSportConfig)
+    route_start_lat: float | None = None
+    route_start_lon: float | None = None
+    route_start_name: str = ""
+    route_presets: list[dict[str, Any]] = field(default_factory=list)
+    rungo_enabled: bool = False  # Optional per-athlete RunGo push (primarily Apple Watch voice nav)
+    rungo_auto_push: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -250,6 +256,12 @@ class Preferences:
             "enable_assessments": self.enable_assessments,
             "goal": self.goal.to_dict(),
             "external_sport": self.external_sport.to_dict(),
+            "route_start_lat": self.route_start_lat,
+            "route_start_lon": self.route_start_lon,
+            "route_start_name": self.route_start_name,
+            "route_presets": list(self.route_presets),
+            "rungo_enabled": self.rungo_enabled,
+            "rungo_auto_push": self.rungo_auto_push,
         }
 
     @classmethod
@@ -288,6 +300,18 @@ class Preferences:
             enable_assessments=bool(data.get("enable_assessments", True)),
             goal=Goal.from_dict(data.get("goal")),
             external_sport=ExternalSportConfig.from_dict(data.get("external_sport")),
+            route_start_lat=(
+                float(data["route_start_lat"]) if data.get("route_start_lat") is not None else None
+            ),
+            route_start_lon=(
+                float(data["route_start_lon"]) if data.get("route_start_lon") is not None else None
+            ),
+            route_start_name=str(data.get("route_start_name") or "").strip(),
+            route_presets=[
+                p for p in (data.get("route_presets") or []) if isinstance(p, dict) and "lat" in p and "lon" in p
+            ],
+            rungo_enabled=bool(data.get("rungo_enabled", False)),
+            rungo_auto_push=bool(data.get("rungo_auto_push", False)),
         )
 
 

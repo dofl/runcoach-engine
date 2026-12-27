@@ -239,6 +239,37 @@ CREATE TABLE IF NOT EXISTS app_notifications (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (athlete_id) REFERENCES athletes(athlete_id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS workout_routes (
+    route_id TEXT PRIMARY KEY,
+    athlete_id TEXT NOT NULL,
+    scheduled_date TEXT NOT NULL,
+    option_index INTEGER NOT NULL DEFAULT 0,
+    label TEXT NOT NULL,
+    compass_dir TEXT NOT NULL DEFAULT '',
+    bearing_deg REAL NOT NULL DEFAULT 0,
+    costing TEXT NOT NULL DEFAULT 'pedestrian',
+    distance_m REAL NOT NULL,
+    target_distance_m REAL NOT NULL,
+    elevation_gain_m REAL NOT NULL DEFAULT 0,
+    quality_score REAL NOT NULL DEFAULT 0,
+    start_lat REAL NOT NULL,
+    start_lon REAL NOT NULL,
+    start_name TEXT NOT NULL DEFAULT '',
+    track_json TEXT NOT NULL,
+    waypoints_json TEXT NOT NULL,
+    encoded_path TEXT NOT NULL DEFAULT '',
+    metrics_json TEXT NOT NULL DEFAULT '{}',
+    rungo_route_id TEXT NOT NULL DEFAULT '',
+    rungo_url TEXT NOT NULL DEFAULT '',
+    is_selected INTEGER NOT NULL DEFAULT 0,
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (athlete_id) REFERENCES athletes(athlete_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_workout_routes_athlete_date
+    ON workout_routes(athlete_id, scheduled_date);
 """
 
 _COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (

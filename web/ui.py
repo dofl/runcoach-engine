@@ -98,6 +98,11 @@ def build_calendar_window_json(
     partner = next((a for a in all_active if a.athlete_id != athlete.athlete_id), None)
     joint_map = service.db.list_joint_run_days(win_start, win_end)
     joint_dates = {d for d, pair in joint_map.items() if athlete.athlete_id in pair}
+    routes_by_date = {
+        w.scheduled_date: service.db.list_workout_routes(athlete.athlete_id, w.scheduled_date)
+        for w in workouts
+        if w.scheduled_date >= today and w.status not in ("skipped", "missed")
+    }
 
     return render_calendar_window_payload(
         athlete=athlete,
@@ -110,6 +115,8 @@ def build_calendar_window_json(
         selected_date=selected_date,
         joint_partner_name=partner.name if partner else None,
         joint_dates=joint_dates,
+        routes_by_date=routes_by_date,
+        rungo_enabled=service.routing.is_rungo_enabled_for(athlete),
     )
 
 
@@ -218,9 +225,17 @@ def render_dashboard(
     else:
         goal_sub = f"Doorlopend · {athlete.preferences.runs_per_week}× per week"
 
+    routes_by_date = {
+        w.scheduled_date: service.db.list_workout_routes(athlete.athlete_id, w.scheduled_date)
+        for w in future_workouts
+    }
+    rungo_ok = service.routing.is_rungo_enabled_for(athlete)
+
     overview_html, sheet_templates_html = render_overview_view(
         athlete, snap, today, week_start, workouts, future_workouts, activities, existing_overrides, goal_title, goal_sub,
         latest_adherence=latest_adherence,
+        routes_by_date=routes_by_date,
+        rungo_enabled=rungo_ok,
     )
     all_active = service.db.list_athletes(active_only=True)
     partner = next((a for a in all_active if a.athlete_id != athlete.athlete_id), None)
@@ -236,6 +251,8 @@ def render_dashboard(
         earliest_date=earliest_date,
         joint_partner_name=partner.name if partner else None,
         joint_dates=joint_dates,
+        routes_by_date=routes_by_date,
+        rungo_enabled=rungo_ok,
     )
     analytics_html = render_analytics_view(
         athlete, snap, series, weekly_bars=weekly_bars, wellness_days=wellness_days

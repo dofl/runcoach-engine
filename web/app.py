@@ -9,6 +9,7 @@ from web.routes.api import api_bp
 from web.routes.auth import auth_bp
 from web.routes.integrations import integrations_bp
 from web.routes.plan import plan_bp
+from web.routes.routes_api import routes_api_bp
 from web.routes.views import views_bp
 from web.state import WebAppState, check_csrf_origin, is_https
 
@@ -59,4 +60,5 @@ def create_app(service: RunCoachService | None = None) -> Flask:
     app.register_blueprint(plan_bp)
     app.register_blueprint(integrations_bp)
     app.register_blueprint(api_bp)
+    app.register_blueprint(routes_api_bp)
     return app

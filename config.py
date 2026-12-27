@@ -112,6 +112,9 @@ class Settings:
     default_athlete: str = "runner_b"
     login_quick_users: tuple[tuple[str, str], ...] = ()
     tg_notify_bin: str = ""
+    valhalla_base_url: str = "https://valhalla1.openstreetmap.de"
+    rungo_email: str = ""
+    rungo_password: str = ""
 
     def token_for_athlete(self, athlete_id: str) -> str:
         """Return the athlete-specific Telegram bot token if configured, else default token."""
@@ -187,4 +190,9 @@ def get_settings() -> Settings:
         tg_notify_bin=os.environ.get(
             "RUNCOACH_TG_NOTIFY_BIN", str(Path.home() / ".local" / "bin" / "tg-notify")
         ).strip(),
+        valhalla_base_url=os.environ.get(
+            "RUNCOACH_VALHALLA_URL", "https://valhalla1.openstreetmap.de"
+        ).strip().rstrip("/"),
+        rungo_email=os.environ.get("RUNCOACH_RUNGO_EMAIL", "").strip(),
+        rungo_password=os.environ.get("RUNCOACH_RUNGO_PASSWORD", "").strip(),
     )

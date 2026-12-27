@@ -1205,3 +1205,379 @@ document.addEventListener('click', (e) => {
     window.copyById(cBtn.dataset.copyTarget, cBtn.dataset.copyMsg || 'Gekopieerd');
   }
 });
+
+
+/* === Automated Running Routes & RunGo Map Widget === */
+(function initRunCoachRoutes() {
+  const mapStore = new WeakMap();
+
+  const SVG = {
+    dist: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 6H3"/><path d="M21 18H3"/><path d="M7 6v4"/><path d="M12 6v6"/><path d="M17 6v4"/></svg>',
+    shield: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    road: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 8 5"/><path d="M16 5l4 14"/><path d="M12 6v2"/><path d="M12 11v2"/><path d="M12 16v2"/></svg>',
+    turn: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>',
+    elev: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></svg>',
+    ext: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+    cloud: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 13v8"/><path d="m8 17 4-4 4 4"/><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/></svg>',
+    dl: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+    star: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+    starFill: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+  };
+
+  function escHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function fmtCueDist(m) {
+    if (m >= 1000) return (m / 1000).toFixed(2).replace('.', ',') + ' km';
+    return Math.round(m) + ' m';
+  }
+
+  function bearingDeg(p1, p2) {
+    const la1 = (p1[0] * Math.PI) / 180;
+    const la2 = (p2[0] * Math.PI) / 180;
+    const dlo = ((p2[1] - p1[1]) * Math.PI) / 180;
+    const y = Math.sin(dlo) * Math.cos(la2);
+    const x = Math.cos(la1) * Math.sin(la2) - Math.sin(la1) * Math.cos(la2) * Math.cos(dlo);
+    return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+  }
+
+  function renderBox(box, routes) {
+    box._rcRoutes = routes || [];
+    const body = box.querySelector('.rc-route-body');
+    const pillsEl = box.querySelector('.rc-route-pills');
+    const mapEl = box.querySelector('.rc-route-map');
+    const badgesEl = box.querySelector('.rc-route-badges');
+    const actionsEl = box.querySelector('.rc-route-actions');
+    const cueDrawer = box.querySelector('.rc-cue-drawer');
+    const cueSummary = box.querySelector('.rc-cue-summary');
+    const cueList = box.querySelector('.rc-cue-list');
+    const genSpan = box.querySelector('.rc-btn-gen span');
+
+    if (!routes || !routes.length) {
+      if (body) body.style.display = 'none';
+      if (genSpan) genSpan.textContent = 'Maak route';
+      return;
+    }
+
+    if (body) body.style.display = 'flex';
+    if (genSpan) genSpan.textContent = 'Nieuwe routes';
+
+    const active = routes.find((r) => r.is_selected) || routes[0];
+    const aid = box.dataset.athleteId || '';
+    const dateIso = box.dataset.date || '';
+    const rungoEnabled = box.dataset.rungo === '1';
+
+    // 1. Option pills
+    if (pillsEl) {
+      pillsEl.innerHTML = routes
+        .map((r) => {
+          const isAct = r.route_id === active.route_id;
+          const rgDot = r.rungo_url ? ' · RunGo' : '';
+          const favMark = r.is_favorite ? ' ★' : '';
+          return (
+            `<button type="button" class="rc-route-pill tnum ${isAct ? 'is-active' : ''}" data-rc-select="${escHtml(r.route_id)}">` +
+            `<span>${escHtml(r.label)}${favMark}${rgDot}</span>` +
+            `<span class="rc-score-tag">${Math.round(r.quality_score)}</span>` +
+            `</button>`
+          );
+        })
+        .join('');
+    }
+
+    // 2. Quality badges (crisp inline SVGs, zero broken emojis)
+    if (badgesEl) {
+      const m = active.metrics || {};
+      const km = (active.distance_m / 1000).toFixed(2).replace('.', ',');
+      const diff = Number(m.diff_pct || 0);
+      const diffTxt = (diff >= 0 ? '+' : '') + diff.toFixed(1).replace('.', ',') + '%';
+      const distCls = diff >= 0 && diff <= 7 ? 'is-good' : (diff < 0 ? 'is-warn' : '');
+      const busy = Number(m.busy_road_pct || 0);
+      const busyCls = busy <= 1.0 ? 'is-good' : 'is-warn';
+      const paved = Math.round(Number(m.paved_pct || 100));
+      const turns = Number(m.n_turns || 0);
+      const tpk = Number(m.turns_per_km || 0).toFixed(1).replace('.', ',');
+      const gain = Math.round(Number(active.elevation_gain_m || 0));
+
+      badgesEl.innerHTML = [
+        `<span class="rc-route-badge ${distCls}">${SVG.dist} ${km} km (${diffTxt})</span>`,
+        `<span class="rc-route-badge ${busyCls}">${SVG.shield} ${busy.toFixed(1).replace('.', ',')}% drukke weg</span>`,
+        `<span class="rc-route-badge">${SVG.road} ${paved}% verhard</span>`,
+        `<span class="rc-route-badge">${SVG.turn} ${turns} cues (${tpk}/km)</span>`,
+        gain > 0 ? `<span class="rc-route-badge">${SVG.elev} +${gain}m</span>` : '',
+      ].join('');
+    }
+
+    // 3. Action buttons (optional RunGo Push / Open in RunGo + GPX + TCX Course + Favorite star)
+    if (actionsEl) {
+      const baseExp = `/api/athletes/${encodeURIComponent(aid)}/routes/${encodeURIComponent(dateIso)}`;
+      const q = `?route_id=${encodeURIComponent(active.route_id)}`;
+      const gpxHref = `${baseExp}/route.gpx${q}`;
+      const tcxHref = `${baseExp}/route.tcx${q}`;
+      let primaryBtn = '';
+      if (rungoEnabled && active.rungo_url) {
+        primaryBtn = `<a class="btn btn-primary btn-sm" href="${escHtml(active.rungo_url)}" target="_blank" rel="noopener noreferrer">${SVG.ext} <span>Open in RunGo</span></a>`;
+      } else if (rungoEnabled) {
+        primaryBtn = `<button type="button" class="btn btn-primary btn-sm rc-btn-push-rungo" data-route-id="${escHtml(active.route_id)}">${SVG.cloud} <span>Zet in RunGo</span></button>`;
+      }
+      const favCls = active.is_favorite ? 'is-fav' : '';
+      const favIco = active.is_favorite ? SVG.starFill : SVG.star;
+      const favTitle = active.is_favorite ? 'Verwijder uit favorieten' : 'Bewaar als favoriet';
+      const gpxCls = primaryBtn ? 'btn btn-subtle btn-sm' : 'btn btn-primary btn-sm';
+      actionsEl.innerHTML =
+        primaryBtn +
+        `<a class="${gpxCls}" href="${escHtml(gpxHref)}" download>${SVG.dl} <span>GPX</span></a>` +
+        `<a class="btn btn-subtle btn-sm" href="${escHtml(tcxHref)}" download title="Garmin Course / WorkOutDoors met ingebedde afslagen">${SVG.dl} <span>TCX</span></a>` +
+        `<button type="button" class="btn btn-subtle btn-sm rc-btn-fav ${favCls}" data-route-id="${escHtml(active.route_id)}" title="${favTitle}" aria-label="${favTitle}">${favIco}</button>`;
+    }
+
+    // 4. Collapsible turn-by-turn cue list
+    if (cueDrawer && cueSummary && cueList) {
+      const cues = active.cues || [];
+      if (cues.length) {
+        cueDrawer.style.display = 'block';
+        cueSummary.textContent = `Bekijk ${cues.length} afslagen & spraakinstructies`;
+        cueList.innerHTML = cues
+          .map((c) => {
+            const st = c.street ? `<span>${escHtml(c.street)}</span>` : '<span style="opacity:.65">fietspad / pad</span>';
+            return `<li><span class="rc-cue-dist">${escHtml(fmtCueDist(c.dist_m))}</span><span class="rc-cue-turn">${escHtml(c.turn)}</span>${st}</li>`;
+          })
+          .join('');
+      } else {
+        cueDrawer.style.display = 'none';
+      }
+    }
+
+    // 5. Leaflet map with zoom, start pin & loop direction arrow
+    if (mapEl && typeof window.L !== 'undefined' && active.coords && active.coords.length >= 2) {
+      let entry = mapStore.get(mapEl);
+      if (!entry) {
+        const map = window.L.map(mapEl, {
+          zoomControl: true,
+          attributionControl: false,
+          dragging: true,
+          scrollWheelZoom: false,
+        });
+        window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 18,
+        }).addTo(map);
+        const layerGroup = window.L.layerGroup().addTo(map);
+        entry = { map, layerGroup };
+        mapStore.set(mapEl, entry);
+      }
+      entry.layerGroup.clearLayers();
+      // Subtle white halo behind orange route line for razor-sharp contrast on OSM maps
+      window.L.polyline(active.coords, {
+        color: '#ffffff',
+        weight: 6.5,
+        opacity: 0.78,
+      }).addTo(entry.layerGroup);
+      const poly = window.L.polyline(active.coords, {
+        color: '#e55317',
+        weight: 4,
+        opacity: 0.96,
+      }).addTo(entry.layerGroup);
+
+      // Start / Finish green pin
+      const startPt = active.coords[0];
+      window.L.circleMarker(startPt, {
+        radius: 6.5,
+        color: '#ffffff',
+        weight: 2.5,
+        fillColor: '#16a34a',
+        fillOpacity: 1,
+      }).bindTooltip('Start / Finish', { direction: 'top' }).addTo(entry.layerGroup);
+
+      // Directional arrow markers at 25% and 65% along loop so runner sees loop direction
+      [0.25, 0.65].forEach((frac) => {
+        const i = Math.min(active.coords.length - 2, Math.max(1, Math.floor(active.coords.length * frac)));
+        const brg = bearingDeg(active.coords[i], active.coords[i + 1]);
+        const arrowIcon = window.L.divIcon({
+          className: 'rc-dir-arrow',
+          html: `<div style="transform:rotate(${Math.round(brg)}deg);width:16px;height:16px;display:flex;align-items:center;justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="#e55317" stroke="#ffffff" stroke-width="2.5"><polygon points="12 2 20 20 12 15 4 20 12 2"/></svg></div>`,
+          iconSize: [16, 16],
+          iconAnchor: [8, 8],
+        });
+        window.L.marker(active.coords[i], { icon: arrowIcon, interactive: false }).addTo(entry.layerGroup);
+      });
+
+      const fit = () => {
+        try {
+          entry.map.invalidateSize();
+          entry.map.fitBounds(poly.getBounds(), { padding: [20, 20] });
+        } catch (_e) {}
+      };
+      fit();
+      setTimeout(fit, 180);
+    }
+  }
+
+  function hydrateAll(root) {
+    const scope = root || document;
+    scope.querySelectorAll('.rc-route-box').forEach((box) => {
+      if (box.dataset.rcHydrated === '1') {
+        const mapEl = box.querySelector('.rc-route-map');
+        const entry = mapEl ? mapStore.get(mapEl) : null;
+        if (entry) {
+          setTimeout(() => {
+            try { entry.map.invalidateSize(); } catch (_e) {}
+          }, 120);
+        }
+        return;
+      }
+      box.dataset.rcHydrated = '1';
+      let initial = [];
+      try {
+        initial = JSON.parse(box.dataset.routes || '[]');
+      } catch (_e) {
+        initial = [];
+      }
+      renderBox(box, initial);
+    });
+  }
+
+  // Event delegation for Generate / Select / Push to RunGo / Favorite
+  document.addEventListener('click', async (ev) => {
+    const genBtn = ev.target.closest('.rc-btn-gen');
+    if (genBtn) {
+      const box = genBtn.closest('.rc-route-box');
+      if (!box) return;
+      const statusEl = box.querySelector('.rc-route-status');
+      const presetSel = box.querySelector('.rc-route-preset');
+      const dirSel = box.querySelector('.rc-route-dir');
+      const origHtml = genBtn.innerHTML;
+      genBtn.disabled = true;
+      genBtn.innerHTML = '<span class="rc-spinner" aria-hidden="true"></span> Zoeken...';
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.textContent = '3 hardlooplussen berekenen & controleren op drukke wegen (~10-15 sec)...';
+      }
+      try {
+        const payload = {
+          athlete_id: box.dataset.athleteId,
+          date: box.dataset.date,
+          preset: presetSel ? presetSel.value : '',
+        };
+        if (dirSel && dirSel.value !== '') {
+          payload.preferred_bearing = Number(dirSel.value);
+        }
+        const resp = await fetch('/api/routes/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || 'Genereren mislukt');
+        box.dataset.rungo = data.rungo_enabled ? '1' : '0';
+        renderBox(box, data.routes || []);
+        if (statusEl) statusEl.style.display = 'none';
+        if (window.showToast) window.showToast('3 nieuwe hardlooproutes klaar!');
+      } catch (err) {
+        if (statusEl) {
+          statusEl.style.display = 'block';
+          statusEl.textContent = 'Fout: ' + err.message;
+        }
+        if (window.showToast) window.showToast('Route fout: ' + err.message, true);
+      } finally {
+        genBtn.disabled = false;
+        genBtn.innerHTML = origHtml;
+        const sp = genBtn.querySelector('span');
+        if (sp && box._rcRoutes && box._rcRoutes.length) sp.textContent = 'Nieuwe routes';
+      }
+      return;
+    }
+
+    const selPill = ev.target.closest('[data-rc-select]');
+    if (selPill) {
+      const box = selPill.closest('.rc-route-box');
+      if (!box) return;
+      const routeId = selPill.dataset.rcSelect;
+      if (box._rcRoutes) {
+        const updated = box._rcRoutes.map((r) => ({ ...r, is_selected: r.route_id === routeId }));
+        renderBox(box, updated);
+      }
+      try {
+        const resp = await fetch('/api/routes/select', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            athlete_id: box.dataset.athleteId,
+            date: box.dataset.date,
+            route_id: routeId,
+          }),
+        });
+        const data = await resp.json();
+        if (resp.ok && data.ok) renderBox(box, data.routes || []);
+      } catch (_e) {}
+      return;
+    }
+
+    const pushBtn = ev.target.closest('.rc-btn-push-rungo');
+    if (pushBtn) {
+      const box = pushBtn.closest('.rc-route-box');
+      if (!box) return;
+      const routeId = pushBtn.dataset.routeId || '';
+      const origHtml = pushBtn.innerHTML;
+      pushBtn.disabled = true;
+      pushBtn.innerHTML = '<span class="rc-spinner" aria-hidden="true"></span> Uploaden...';
+      try {
+        const resp = await fetch('/api/routes/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            athlete_id: box.dataset.athleteId,
+            date: box.dataset.date,
+            route_id: routeId,
+            exporter: 'rungo',
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || 'RunGo upload mislukt');
+        renderBox(box, data.routes || []);
+        if (window.showToast) window.showToast('Route staat in RunGo! Tik op Open in RunGo -> Send to Watch.');
+      } catch (err) {
+        pushBtn.disabled = false;
+        pushBtn.innerHTML = origHtml;
+        if (window.showToast) window.showToast('RunGo upload mislukt: ' + err.message, true);
+      }
+      return;
+    }
+
+    const favBtn = ev.target.closest('.rc-btn-fav');
+    if (favBtn) {
+      const box = favBtn.closest('.rc-route-box');
+      if (!box) return;
+      const routeId = favBtn.dataset.routeId || '';
+      try {
+        const resp = await fetch('/api/routes/favorite', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            athlete_id: box.dataset.athleteId,
+            date: box.dataset.date,
+            route_id: routeId,
+          }),
+        });
+        const data = await resp.json();
+        if (resp.ok && data.ok) {
+          renderBox(box, data.routes || []);
+          if (window.showToast) window.showToast(data.is_favorite ? 'Opgeslagen als favoriet!' : 'Favoriet verwijderd.');
+        }
+      } catch (_e) {}
+    }
+  });
+
+  hydrateAll(document);
+  document.addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-view-target], [data-open-sheet], [data-tcal-date]')) {
+      setTimeout(() => hydrateAll(document), 120);
+    }
+  });
+  const obs = new MutationObserver(() => hydrateAll(document));
+  const watchTargets = [document.getElementById('sheet-body'), document.getElementById('tao-day-stage')].filter(Boolean);
+  watchTargets.forEach((el) => obs.observe(el, { childList: true, subtree: true }));
+})();

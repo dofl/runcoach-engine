@@ -14,9 +14,11 @@
   <meta name="apple-mobile-web-app-title" content="RunCoach">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/leaflet.css?v={{ asset_version }}">
 </head>
 <body>
   {% block body %}{% endblock %}
+  <script src="/static/leaflet.js?v={{ asset_version }}"></script>
   <script src="/static/app.js?v={{ asset_version }}"></script>
 </body>
 </html>

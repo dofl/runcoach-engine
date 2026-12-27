@@ -1,8 +1,10 @@
 // RunCoach Service Worker: Offline-first PWA Cache + Web Push (Android/Chrome/Firefox + iOS 16.4+ PWA)
-const CACHE_NAME = 'runcoach-pwa-v3';
+const CACHE_NAME = 'runcoach-pwa-v4';
 const STATIC_ASSETS = [
   '/static/app.css',
   '/static/app.js',
+  '/static/leaflet.css',
+  '/static/leaflet.js',
   '/static/manifest.json',
   '/static/apple-touch-icon.jpg',
   '/static/icon-192.png',
@@ -31,10 +33,21 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // 1. Static assets: stale-while-revalidate
+  // 1. Static assets: network-first for JS/CSS (prevents stale UI on iOS PWA updates), cache fallback offline
   if (url.pathname.startsWith('/static/')) {
+    const isCode = url.pathname.endsWith('.js') || url.pathname.endsWith('.css');
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
+        if (isCode) {
+          try {
+            const resp = await fetch(req);
+            if (resp && resp.ok) cache.put(req, resp.clone());
+            return resp;
+          } catch (e) {
+            const cached = await cache.match(req);
+            return cached || new Response('Offline', { status: 503 });
+          }
+        }
         const cached = await cache.match(req);
         const netPromise = fetch(req).then((resp) => {
           if (resp && resp.ok) cache.put(req, resp.clone());

@@ -492,9 +492,20 @@ class TelegramCoachBot:
                 w = self.service.db.get_workout_for_date(athlete.athlete_id, today)
                 if not w or w.status != "planned":
                     continue
+                route_line_md = ""
+                route_line_plain = ""
+                if athlete.preferences.rungo_auto_push and self.service.routing.is_rungo_enabled_for(athlete):
+                    try:
+                        rt = self.service.routing.ensure_route_for_date(athlete.athlete_id, today)
+                        if rt and rt.get("rungo_url"):
+                            r_km = rt["distance_m"] / 1000.0
+                            route_line_md = f"\n\n🗺️ **Route staat klaar in RunGo ({r_km:.1f} km · {rt.get('compass_dir', '')}):**\n{rt['rungo_url']}"
+                            route_line_plain = f"\nRoute in RunGo ({r_km:.1f} km): open RunCoach om direct te starten."
+                    except Exception as r_exc:
+                        self.service.db.log_sync("rungo_auto", "error", str(r_exc), athlete.athlete_id)
                 compact = self._format_workout_compact(w)
-                msg = f"🏃 **Goedemorgen {athlete.name} — vandaag op het programma**\n\n{compact}"
-                plain = re.sub(r"\*\*(.+?)\*\*", r"\1", compact)
+                msg = f"🏃 **Goedemorgen {athlete.name} — vandaag op het programma**\n\n{compact}{route_line_md}"
+                plain = re.sub(r"\*\*(.+?)\*\*", r"\1", compact) + route_line_plain
                 if self._deliver_notification(
                     athlete,
                     title=f"🏃 Vandaag: {w.title}",

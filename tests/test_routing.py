@@ -1,0 +1,339 @@
+"""Unit & API integration tests for the modular `routing/` service and pluggable exporters."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from config import Settings
+from db import Database
+from routing import (
+    GeneratedRoute,
+    RunGoExporter,
+    build_gpx_xml,
+    build_tcx_xml,
+    build_turn_waypoints,
+    compute_geometry_metrics,
+    count_zigzag_clusters,
+    encode_polyline5,
+    offset_latlon,
+    score_candidate,
+)
+from service import RunCoachService
+from web.app import create_app
+
+
+class RoutingCoreTests(unittest.TestCase):
+    def test_polyline5_gpx_and_tcx_serialization(self) -> None:
+        pts = [(52.09070, 5.12140), (52.09220, 5.12450), (52.09070, 5.12140)]
+        enc = encode_polyline5(pts)
+        self.assertIsInstance(enc, str)
+        self.assertGreater(len(enc), 5)
+
+        track = [{"Lat": p[0], "Lon": p[1], "Ele": 6.5} for p in pts]
+        wps = [
+            {"type": "start", "wLat": pts[0][0], "wLon": pts[0][1], "dist": 0, "trackIndex": 0},
+            {"type": "turn", "Turn": "left", "Street1": "Maliebaan", "wLat": pts[1][0], "wLon": pts[1][1], "dist": 240, "trackIndex": 1},
+            {"type": "end", "wLat": pts[2][0], "wLon": pts[2][1], "dist": 480, "trackIndex": 2},
+        ]
+        gpx = build_gpx_xml("Test Ronde", track, wps)
+        self.assertIn("<gpx ", gpx)
+        self.assertIn("left Maliebaan", gpx)
+        self.assertIn("<trkpt ", gpx)
+
+        tcx = build_tcx_xml("Test Ronde", track, wps)
+        self.assertIn("<TrainingCenterDatabase ", tcx)
+        self.assertIn("<CoursePoint>", tcx)
+        self.assertIn("<PointType>Left</PointType>", tcx)
+        self.assertIn("Linksaf Maliebaan", tcx)
+
+    def test_geometry_metrics_clean_loop_vs_spur(self) -> None:
+        center = (52.091, 5.122)
+        circle = [offset_latlon(center[0], center[1], 600.0, deg) for deg in range(0, 360, 10)]
+        circle.append(circle[0])
+        clean = compute_geometry_metrics(circle)
+        self.assertLess(clean["overlap_pct"], 5.0)
+        self.assertEqual(clean["hairpins"], 0.0)
+        self.assertGreater(clean["roundness"], 0.85)
+
+        out_leg = [offset_latlon(center[0], center[1], d, 90.0) for d in range(0, 800, 25)]
+        spur = out_leg + list(reversed(out_leg[:-1]))
+        bad = compute_geometry_metrics(spur)
+        self.assertGreater(bad["overlap_pct"], 30.0)
+        self.assertGreaterEqual(bad["hairpins"], 1.0)
+        self.assertLess(bad["roundness"], 0.05)
+
+    def test_asymmetric_distance_scoring_prefers_slightly_longer_over_short(self) -> None:
+        geom = {"overlap_pct": 0.5, "hairpins": 0.0, "roundness": 0.65}
+        attrs = {"busy_road_pct": 0.0, "paved_pct": 98.0, "cycle_foot_pct": 40.0, "quiet_road_pct": 60.0}
+        s_plus, _ = score_candidate(10300, 10000, geom, attrs, 2.8, "easy", 90.0)
+        s_minus, _ = score_candidate(9700, 10000, geom, attrs, 2.8, "easy", 90.0)
+        self.assertGreater(s_plus, 90.0)
+        self.assertGreater(s_plus - s_minus, 25.0)
+
+    def test_busy_road_unpaved_uturn_and_zigzag_penalties(self) -> None:
+        clean_geom = {"overlap_pct": 0.0, "hairpins": 0.0, "u_turns": 0, "zigzag_clusters": 0, "roundness": 0.60}
+        uturn_geom = {"overlap_pct": 0.0, "hairpins": 0.0, "u_turns": 1, "zigzag_clusters": 0, "roundness": 0.60}
+        clean_attrs = {"busy_road_pct": 0.0, "paved_pct": 98.0, "cycle_foot_pct": 35.0, "quiet_road_pct": 65.0}
+        busy_attrs = {"busy_road_pct": 12.0, "paved_pct": 98.0, "cycle_foot_pct": 35.0, "quiet_road_pct": 50.0}
+        mud_attrs = {"busy_road_pct": 0.0, "paved_pct": 60.0, "cycle_foot_pct": 35.0, "quiet_road_pct": 65.0}
+
+        s_clean, _ = score_candidate(8200, 8000, clean_geom, clean_attrs, 2.6, "hard", 0.0)
+        s_busy, _ = score_candidate(8200, 8000, clean_geom, busy_attrs, 2.6, "hard", 0.0)
+        s_mud, _ = score_candidate(8200, 8000, clean_geom, mud_attrs, 2.6, "hard", 0.0)
+        s_uturn, _ = score_candidate(8200, 8000, uturn_geom, clean_attrs, 2.6, "hard", 0.0)
+        self.assertGreater(s_clean - s_busy, 20.0)
+        self.assertGreater(s_clean - s_mud, 15.0)
+        self.assertGreater(s_clean - s_uturn, 12.0)
+
+    def test_turn_waypoints_filter_noise_and_smooth_chicanes(self) -> None:
+        p0 = (52.09070, 5.12140)
+        p1 = offset_latlon(p0[0], p0[1], 200.0, 0.0)
+        p2 = offset_latlon(p1[0], p1[1], 200.0, 90.0)
+        p3 = offset_latlon(p2[0], p2[1], 200.0, 180.0)
+        pts = [
+            p0,
+            offset_latlon(p0[0], p0[1], 100.0, 0.0),
+            p1,
+            offset_latlon(p1[0], p1[1], 100.0, 90.0),
+            p2,
+            offset_latlon(p2[0], p2[1], 100.0, 180.0),
+            p3,
+        ]
+        maneuvers = [
+            {"type": 1, "begin_shape_index": 0, "street_names": ["Startstraat"]},
+            {"type": 9, "begin_shape_index": 1, "street_names": ["Startstraat"]},
+            {"type": 10, "begin_shape_index": 2, "street_names": ["Middenlaan"]},
+            {"type": 10, "begin_shape_index": 4, "street_names": ["Zuidweg"]},
+            {"type": 4, "begin_shape_index": 6, "street_names": []},
+        ]
+        wps = build_turn_waypoints(pts, maneuvers)
+        self.assertEqual(wps[0]["type"], "start")
+        self.assertEqual(wps[-1]["type"], "end")
+        turns = [w for w in wps if w["type"] == "turn"]
+        self.assertEqual(len(turns), 2)
+        self.assertEqual(turns[0]["Turn"], "right")
+        self.assertEqual(turns[0]["Street1"], "Middenlaan")
+        self.assertGreater(turns[0]["angle"], 0)
+
+        # Split crossing chicane (<55m opposite turns on same street) -> collapsed
+        chicane_pts = [
+            p0,
+            offset_latlon(p0[0], p0[1], 100.0, 0.0),
+            offset_latlon(p0[0], p0[1], 130.0, 12.0),
+            offset_latlon(p0[0], p0[1], 165.0, 4.0),
+            offset_latlon(p0[0], p0[1], 300.0, 2.0),
+        ]
+        chicane_maneuvers = [
+            {"type": 1, "begin_shape_index": 0, "street_names": ["Parklaan"]},
+            {"type": 10, "begin_shape_index": 1, "street_names": ["Parklaan"]},
+            {"type": 15, "begin_shape_index": 2, "street_names": ["Parklaan"]},
+            {"type": 4, "begin_shape_index": 4, "street_names": []},
+        ]
+        c_wps = build_turn_waypoints(chicane_pts, chicane_maneuvers)
+        self.assertEqual(len([w for w in c_wps if w["type"] == "turn"]), 0)
+
+        dense = [
+            {"type": "start", "dist": 0},
+            {"type": "turn", "Turn": "left", "Street1": "Parkeerhof", "dist": 100},
+            {"type": "turn", "Turn": "right", "Street1": "Parkeerhof", "dist": 160},
+            {"type": "turn", "Turn": "left", "Street1": "Parkeerhof", "dist": 220},
+            {"type": "turn", "Turn": "right", "Street1": "Parkeerhof", "dist": 280},
+            {"type": "end", "dist": 1000},
+        ]
+        self.assertGreaterEqual(count_zigzag_clusters(dense), 1)
+
+
+class RouteServiceAndApiTests(unittest.TestCase):
+    def _sample_route(self, label: str = "Noord · 8,2 km", bearing: float = 0.0) -> GeneratedRoute:
+        track = [
+            {"Lat": 52.0907, "Lon": 5.1214, "Ele": 6.0},
+            {"Lat": 52.1007, "Lon": 5.1314, "Ele": 7.0},
+            {"Lat": 52.0907, "Lon": 5.1214, "Ele": 6.0},
+        ]
+        wps = [
+            {"type": "start", "dist": 0.0, "trackIndex": 0, "wLat": 52.0907, "wLon": 5.1214, "angle": 0, "heading": 0, "continue": False},
+            {"type": "turn", "Turn": "right", "Street1": "Singel", "Street2": "Singel", "dist": 4100.0, "trackIndex": 1, "wLat": 52.1007, "wLon": 5.1314, "angle": 90.0, "heading": 180.0, "continue": False},
+            {"type": "end", "dist": 8200.0, "trackIndex": 2, "wLat": 52.0907, "wLon": 5.1214, "angle": 0, "heading": 0, "continue": False},
+        ]
+        return GeneratedRoute(
+            label=label,
+            compass_dir="Noord",
+            bearing_deg=bearing,
+            costing="bicycle",
+            distance_m=8200.0,
+            target_distance_m=8000.0,
+            elevation_gain_m=12.0,
+            quality_score=95.2,
+            track=track,
+            waypoints=wps,
+            encoded_path=encode_polyline5([(p["Lat"], p["Lon"]) for p in track]),
+            metrics={"diff_pct": 2.5, "busy_road_pct": 0.0, "paved_pct": 98.0, "turns_per_km": 2.8},
+        )
+
+    def _make_settings(self, db_path: Path, *, rungo_email: str = "", rungo_password: str = "") -> Settings:
+        return Settings(
+            db_path=db_path,
+            timezone="Europe/Amsterdam",
+            web_host="127.0.0.1",
+            web_port=8765,
+            public_base_url="http://127.0.0.1:8765",
+            default_lat=52.0907,
+            default_lon=5.1214,
+            default_location_name="Utrecht",
+            strava_client_id="",
+            strava_client_secret="",
+            telegram_bot_token="",
+            telegram_allowed_chat_ids=(),
+            sync_interval_minutes=15,
+            agy_enabled=False,
+            agy_bin="",
+            agy_model="",
+            agy_timeout_sec=30,
+            rungo_email=rungo_email,
+            rungo_password=rungo_password,
+        )
+
+    def test_db_workout_routes_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "test.db")
+            db.seed_default_athletes()
+            aid = db.list_athletes()[0].athlete_id
+            d = date(2026, 12, 28)
+
+            saved = db.replace_workout_routes(
+                aid,
+                d,
+                [self._sample_route("Noord · 8,2 km", 0.0), self._sample_route("Oost · 8,3 km", 90.0)],
+                52.0907,
+                5.1214,
+                "Utrecht",
+            )
+            self.assertEqual(len(saved), 2)
+            self.assertTrue(saved[0]["is_selected"])
+            self.assertFalse(saved[1]["is_selected"])
+
+            db.select_workout_route(aid, d, saved[1]["route_id"])
+            sel = db.get_selected_workout_route(aid, d)
+            self.assertIsNotNone(sel)
+            self.assertEqual(sel["route_id"], saved[1]["route_id"])
+
+            db.set_workout_route_rungo(saved[1]["route_id"], "abc123", "https://routes.rungoapp.com/route/abc123")
+            sel2 = db.get_workout_route(saved[1]["route_id"])
+            self.assertEqual(sel2["rungo_route_id"], "abc123")
+            self.assertEqual(db.list_recent_route_bearings(aid), [90.0])
+
+    @patch("routing.exporters.requests.request")
+    @patch("routing.exporters.requests.post")
+    def test_rungo_exporter_push_and_reauth_on_209(self, mock_post: MagicMock, mock_req: MagicMock) -> None:
+        login_resp = MagicMock(status_code=200)
+        login_resp.json.return_value = {"objectId": "u1", "sessionToken": "tok1"}
+        mock_post.return_value = login_resp
+
+        r_209 = MagicMock(status_code=400, text='{"code":209,"error":"invalid session token"}')
+        r_jf = MagicMock(status_code=201)
+        r_jf.json.return_value = {"name": "a.json", "url": "https://s3/a.json"}
+        r_gf = MagicMock(status_code=201)
+        r_gf.json.return_value = {"name": "a.gpx", "url": "https://s3/a.gpx"}
+        r_cr = MagicMock(status_code=201)
+        r_cr.json.return_value = {"objectId": "rtXYZ"}
+        mock_req.side_effect = [r_209, r_jf, r_gf, r_cr]
+
+        exporter = RunGoExporter(email="test@example.com", password="secret")
+        res = exporter.push(self._sample_route(), name="RC Zo 8,2 km", location="Utrecht")
+        self.assertEqual(res.exporter_key, "rungo")
+        self.assertEqual(res.external_id, "rtXYZ")
+        self.assertEqual(res.url, "https://routes.rungoapp.com/route/rtXYZ")
+        self.assertEqual(mock_post.call_count, 2)
+
+    def test_rungo_is_strictly_optional_per_athlete_and_api_endpoints(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "web_routes.db"
+            settings = self._make_settings(db_path, rungo_email="opt@example.com", rungo_password="pw")
+            svc = RunCoachService(db=Database(db_path), settings=settings)
+            svc.db.upsert_user("runner_a", "runner_a", "pwA", is_admin=True)
+            svc.db.upsert_user("runner_b", "runner_b", "pwB", is_admin=False)
+
+            # runner_b (Garmin) has rungo_enabled=False by default; runner_a (Apple Watch) opts in
+            a_ath = svc.db.get_athlete("runner_a")
+            b_ath = svc.db.get_athlete("runner_b")
+            self.assertFalse(svc.routing.is_rungo_enabled_for(b_ath))
+            self.assertEqual([e.key for e in svc.routing.available_exporters(b_ath)], ["gpx", "tcx"])
+
+            a_ath.preferences.rungo_enabled = True
+            svc.db.upsert_athlete(a_ath)
+            self.assertTrue(svc.routing.is_rungo_enabled_for(a_ath))
+            self.assertEqual([e.key for e in svc.routing.available_exporters(a_ath)], ["gpx", "tcx", "rungo"])
+
+            d = date.today()
+            svc.db.replace_workout_routes(
+                "runner_b",
+                d,
+                [self._sample_route("Noord · 8,2 km", 0.0), self._sample_route("Oost · 8,3 km", 90.0)],
+                52.0907,
+                5.1214,
+                "Utrecht",
+            )
+            app = create_app(service=svc)
+            c = app.test_client()
+
+            # Unauthenticated -> 401
+            self.assertEqual(c.get(f"/api/athletes/runner_b/routes/{d.isoformat()}").status_code, 401)
+
+            # Login as runner_b (Garmin user without RunGo opt-in)
+            self.assertEqual(c.post("/login", data={"username": "runner_b", "password": "pwB"}).status_code, 303)
+
+            # Cross-athlete access -> 403
+            self.assertEqual(c.get(f"/api/athletes/runner_a/routes/{d.isoformat()}").status_code, 403)
+
+            # Exporters endpoint lists ONLY gpx & tcx (RunGo hidden when not opted in!)
+            r_exp = c.get("/api/athletes/runner_b/routes/exporters")
+            self.assertEqual(r_exp.status_code, 200)
+            self.assertEqual([e["key"] for e in r_exp.get_json()["exporters"]], ["gpx", "tcx"])
+
+            # Pushing to RunGo while opted out returns clean 400
+            r_push_denied = c.post(
+                "/api/routes/push",
+                json={"athlete_id": "runner_b", "date": d.isoformat(), "exporter": "rungo"},
+            )
+            self.assertEqual(r_push_denied.status_code, 400)
+
+            # Own routes GET -> 200 with rungo_enabled=False
+            r_list = c.get(f"/api/athletes/runner_b/routes/{d.isoformat()}")
+            self.assertEqual(r_list.status_code, 200)
+            payload = r_list.get_json()
+            self.assertFalse(payload["rungo_enabled"])
+            self.assertEqual(len(payload["routes"]), 2)
+            r2_id = payload["routes"][1]["route_id"]
+
+            # Select route #2
+            r_sel = c.post(
+                "/api/routes/select",
+                json={"athlete_id": "runner_b", "date": d.isoformat(), "route_id": r2_id},
+            )
+            self.assertEqual(r_sel.status_code, 200)
+            self.assertTrue(any(r["route_id"] == r2_id and r["is_selected"] for r in r_sel.get_json()["routes"]))
+
+            # Toggle favorite
+            r_fav = c.post(
+                "/api/routes/favorite",
+                json={"athlete_id": "runner_b", "date": d.isoformat(), "route_id": r2_id},
+            )
+            self.assertEqual(r_fav.status_code, 200)
+            self.assertTrue(r_fav.get_json()["is_favorite"])
+
+            # Download GPX & TCX
+            r_gpx = c.get(f"/api/athletes/runner_b/routes/{d.isoformat()}/route.gpx")
+            self.assertEqual(r_gpx.status_code, 200)
+            self.assertIn(b"<gpx ", r_gpx.data)
+
+            r_tcx = c.get(f"/api/athletes/runner_b/routes/{d.isoformat()}/route.tcx")
+            self.assertEqual(r_tcx.status_code, 200)
+            self.assertIn(b"<CoursePoint>", r_tcx.data)
+
+
+if __name__ == "__main__":
+    unittest.main()

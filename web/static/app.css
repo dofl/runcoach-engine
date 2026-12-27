@@ -2254,3 +2254,284 @@ html[data-theme="dark"] .tcal-joint-tag {
     justify-content: space-between;
   }
 }
+
+/* === Automated Running Route Preview & RunGo Widget === */
+.rc-route-box {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: var(--radius, 12px);
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+.rc-route-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rc-route-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.rc-route-title-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.rc-route-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  flex-shrink: 0;
+}
+.rc-route-goal-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.rc-route-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rc-route-select {
+  width: auto !important;
+  min-width: 0;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+  font-weight: 600;
+  border-radius: 8px !important;
+  border: 1px solid var(--border-strong) !important;
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  cursor: pointer;
+}
+.rc-route-body {
+  margin-top: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rc-route-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rc-route-pill {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+.rc-route-pill:hover {
+  border-color: var(--brand);
+}
+.rc-route-pill.is-active {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #ffffff;
+}
+.rc-route-pill .rc-score-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--text-2);
+}
+.rc-route-pill.is-active .rc-score-tag {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+.rc-route-map-wrap {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.rc-route-map {
+  width: 100%;
+  background: var(--surface-subtle);
+  z-index: 1;
+}
+:root[data-theme="dark"] .rc-route-map .leaflet-tile-pane {
+  filter: brightness(0.84) contrast(1.08) saturate(0.9);
+}
+.rc-route-map .leaflet-control-zoom {
+  border: 1px solid var(--border) !important;
+  box-shadow: var(--shadow-sm) !important;
+  border-radius: 8px !important;
+  overflow: hidden;
+}
+.rc-route-map .leaflet-control-zoom a {
+  width: 26px !important;
+  height: 26px !important;
+  line-height: 24px !important;
+  font-size: 14px !important;
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  border-color: var(--border) !important;
+}
+.rc-route-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.rc-route-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rc-route-badge svg {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.rc-route-badge.is-good {
+  border-color: var(--green-border);
+  color: var(--green-text);
+  background: var(--green-soft);
+}
+.rc-route-badge.is-warn {
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+  background: var(--amber-soft);
+}
+.rc-route-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.rc-route-actions .btn {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: 118px;
+  gap: 6px;
+}
+.rc-route-actions .rc-btn-fav {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 6px 10px;
+}
+.rc-route-actions .rc-btn-fav.is-fav {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+.rc-cue-drawer {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.rc-cue-summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+.rc-cue-summary::-webkit-details-marker {
+  display: none;
+}
+.rc-cue-summary::after {
+  content: '▾';
+  font-size: 12px;
+  transition: transform 0.15s ease;
+}
+.rc-cue-drawer[open] .rc-cue-summary::after {
+  transform: rotate(180deg);
+}
+.rc-cue-list {
+  margin: 8px 0 0;
+  padding: 0 0 0 18px;
+  max-height: 185px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.rc-cue-list li {
+  line-height: 1.4;
+}
+.rc-cue-dist {
+  color: var(--text-muted);
+  font-weight: 600;
+  margin-right: 6px;
+}
+.rc-cue-turn {
+  color: var(--text);
+  font-weight: 700;
+  margin-right: 5px;
+}
+.rc-route-status {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+@media (max-width: 540px) {
+  .rc-route-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .rc-route-title {
+    justify-content: space-between;
+  }
+  .rc-route-controls {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .rc-route-controls .rc-route-select {
+    padding: 5px 6px !important;
+    font-size: 11.5px !important;
+  }
+  .rc-route-controls .rc-btn-gen {
+    margin-left: auto;
+    white-space: nowrap;
+    padding: 5px 9px;
+    font-size: 11.5px;
+  }
+  .rc-route-pill {
+    flex: 1 1 auto;
+    justify-content: space-between;
+  }
+}

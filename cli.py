@@ -279,6 +279,12 @@ def main() -> None:
     p_pw.add_argument("username")
     p_pw.add_argument("password")
 
+    p_rt = sub.add_parser("route", help="Generate automated running routes for a planned workout")
+    p_rt.add_argument("athlete", nargs="?", default=default_athlete)
+    p_rt.add_argument("target_date", nargs="?", default="", help="YYYY-MM-DD (default: next planned run)")
+    p_rt.add_argument("--preset", default="", help="Optional saved start preset name")
+    p_rt.add_argument("--push", action="store_true", help="Push best route directly to RunGo")
+
     sub.add_parser("weekly-plan", help="Sunday-evening fresh plan calculation for the upcoming week")
 
     args = parser.parse_args()
@@ -365,6 +371,28 @@ def main() -> None:
         print(f"OK: wachtwoord bijgewerkt voor gebruiker '{args.username}'")
     elif args.cmd == "weekly-plan":
         cmd_weekly_plan(args)
+    elif args.cmd == "route":
+        svc = RunCoachService()
+        if args.target_date:
+            d_rt = date.fromisoformat(args.target_date)
+        else:
+            ws = svc.db.list_planned_workouts(args.athlete, start_date=date.today())
+            nxt = next((w for w in ws if w.status == "planned"), None)
+            if not nxt:
+                print(f"Geen geplande training gevonden voor {args.athlete}.")
+                return
+            d_rt = nxt.scheduled_date
+        routes = svc.routing.generate_for_workout(args.athlete, d_rt, count=3, preset_name=args.preset)
+        for idx, r in enumerate(routes, 1):
+            m = r.get("metrics") or {}
+            print(
+                f"#{idx} {r['label']:18s} | {r['distance_m']/1000:.2f} km ({m.get('diff_pct', 0):+.1f}%) "
+                f"| score {r['quality_score']:.1f} | verhard {m.get('paved_pct', 100):.0f}% "
+                f"| druk {m.get('busy_road_pct', 0):.1f}% | bochten {m.get('turns_per_km', 0):.1f}/km"
+            )
+        if args.push and routes:
+            pushed = svc.routing.push_route(args.athlete, d_rt, exporter_key="rungo", route_id=routes[0]["route_id"])
+            print(f"RunGo URL: {pushed.get('rungo_url')}")
     else:
         sys.exit(1)
 

@@ -16,6 +16,8 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_FILES: dict[str, str] = {
     "app.css": "text/css; charset=utf-8",
     "app.js": "application/javascript; charset=utf-8",
+    "leaflet.css": "text/css; charset=utf-8",
+    "leaflet.js": "application/javascript; charset=utf-8",
     "sw.js": "application/javascript; charset=utf-8",
     "apple-touch-icon.jpg": "image/jpeg",
     "icon-192.png": "image/png",

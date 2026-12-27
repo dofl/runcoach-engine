@@ -99,6 +99,37 @@ def run_audit():
     return see_other(f"/?athlete={aid}&tab=settings&msg=Algoritme-audit+voltooid:+{st}")
 
 
+@integrations_bp.post("/actions/route_settings")
+def route_settings():
+    _user, aid, _tab, err = _auth_action()
+    if err is not None:
+        return err
+    svc = get_service()
+    athlete = svc.db.get_athlete(aid)
+    if not athlete:
+        return see_other("/?tab=settings&msg=Atleet+niet+gevonden.")
+    name = (request.form.get("route_start_name") or "").strip()[:80]
+    raw_lat = (request.form.get("route_start_lat") or "").strip().replace(",", ".")
+    raw_lon = (request.form.get("route_start_lon") or "").strip().replace(",", ".")
+    try:
+        lat = float(raw_lat)
+        lon = float(raw_lon)
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            raise ValueError("out of range")
+    except ValueError:
+        return see_other(f"/?athlete={aid}&tab=settings&msg=Ongeldige+startco%C3%B6rdinaten.")
+    athlete.preferences.route_start_name = name or athlete.weather_location or "Start"
+    athlete.preferences.route_start_lat = round(lat, 6)
+    athlete.preferences.route_start_lon = round(lon, 6)
+    if svc.routing.rungo_configured:
+        athlete.preferences.rungo_enabled = request.form.get("rungo_enabled") == "1"
+        athlete.preferences.rungo_auto_push = (
+            athlete.preferences.rungo_enabled and request.form.get("rungo_auto_push") == "1"
+        )
+    svc.db.upsert_athlete(athlete)
+    return see_other(f"/?athlete={aid}&tab=settings&msg=Route-instellingen+opgeslagen!")
+
+
 @integrations_bp.post("/actions/weather_location")
 def weather_location():
     _user, aid, _tab, err = _auth_action()

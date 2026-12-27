@@ -240,6 +240,40 @@ def render_settings_view(
         <div class="card" style="margin-bottom:0">
           <div class="card-head">
             <div>
+              <h2 class="card-title">Automatische Hardlooproutes</h2>
+              <p class="card-sub">Genereert vloeiende hardlooplussen vanaf je startpunt (altijd liever ietsjes langer dan te kort) als GPX &amp; Garmin TCX Course. RunGo-koppeling is optioneel (vooral handig bij Apple Watch spraaknavigatie).</p>
+            </div>
+            <span class="pill {'pill-green' if service.routing.is_rungo_enabled_for(athlete) else 'pill-neutral'}">{'GPX · TCX · RunGo' if service.routing.is_rungo_enabled_for(athlete) else 'GPX · TCX'}</span>
+          </div>
+          <form method="post" action="/actions/route_settings">
+            <input type="hidden" name="athlete_id" value="{aid}">
+            <label class="fld">Standaard startlocatie (naam)</label>
+            <input type="text" name="route_start_name" value="{esc(athlete.preferences.route_start_name or athlete.weather_location)}" placeholder="Bijv. Thuis">
+            <div class="grid-2" style="gap:10px;margin-top:8px">
+              <div>
+                <label class="fld">Start Latitude</label>
+                <input type="text" name="route_start_lat" class="tnum" value="{f'{athlete.preferences.route_start_lat:.5f}' if athlete.preferences.route_start_lat is not None else f'{athlete.weather_lat:.5f}'}" placeholder="52.09070">
+              </div>
+              <div>
+                <label class="fld">Start Longitude</label>
+                <input type="text" name="route_start_lon" class="tnum" value="{f'{athlete.preferences.route_start_lon:.5f}' if athlete.preferences.route_start_lon is not None else f'{athlete.weather_lon:.5f}'}" placeholder="5.12140">
+              </div>
+            </div>
+            {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;cursor:pointer">
+              <input type="checkbox" name="rungo_enabled" value="1" {'checked' if athlete.preferences.rungo_enabled else ''}>
+              <span><strong>RunGo inschakelen (optioneel)</strong> · direct pushen voor spraaknavigatie op Apple Watch</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
+              <input type="checkbox" name="rungo_auto_push" value="1" {'checked' if athlete.preferences.rungo_auto_push else ''}>
+              <span>Automatisch beste route klaarzetten in RunGo op loopdagen (07:30)</span>
+            </label>''' if service.routing.rungo_configured else "<p class='muted' style='font-size:12px;margin:10px 0 0'>Optionele RunGo-push is niet geconfigureerd op de server (stel <code>RUNCOACH_RUNGO_EMAIL</code>/<code>PASSWORD</code> in om dit voor Apple Watch te gebruiken). GPX &amp; TCX werken altijd.</p>"}
+            <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Route-instellingen opslaan</button>
+          </form>
+        </div>
+
+        <div class="card" style="margin-bottom:0">
+          <div class="card-head">
+            <div>
               <h2 class="card-title">Weerlocatie</h2>
               <p class="card-sub">Weersverwachting via Open-Meteo (gratis, geen account). Bij warmte of hoge luchtvochtigheid worden je tempo's automatisch aangepast.</p>
             </div>

@@ -33,6 +33,10 @@ See [docs/DOCKER.md](docs/DOCKER.md): `cp .env.example .env && docker compose up
 
 Set `RUNCOACH_COACH_PROVIDER=claude` and `ANTHROPIC_API_KEY` to use Claude (tool use, scoped per athlete) for the coach chat, the Telegram bot and the weekly AI audit. See [docs/COACH_CLAUDE_SETUP.md](docs/COACH_CLAUDE_SETUP.md).
 
+## Automated Running Routes
+
+RunCoach includes a decoupled routing service (`routing/`) powered by OpenStreetMap/Valhalla (zero API keys required, or point `RUNCOACH_VALHALLA_URL` to a self-hosted instance). It generates 3 scored running loops per planned workout (biased slightly longer than target, avoiding busy primary/secondary roads, smoothing turn chicanes) with interactive self-hosted Leaflet maps and pluggable exporters: universal **GPX 1.1**, **Garmin TCX Course** (embedded turn-by-turn `<CoursePoint>` cues for Garmin & WorkOutDoors), and an **optional per-athlete RunGo push** for Apple Watch spoken turn-by-turn navigation. See [docs/ROUTING.md](docs/ROUTING.md).
+
 ## Architecture Overview
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full layer diagram, module responsibilities, and Phase 1 + 2 refactoring map (and [CLAUDE.md](CLAUDE.md) for agent/contributor quick reference).
@@ -54,14 +58,15 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full layer diagram, mod
 
 ### Backend, CLI, AI Coach & Integrations
 - `config.py`, `models.py`, `service.py`, `cli.py` — Environment-driven configuration loader, domain models, orchestration service (`recalculate_plan`, week-lock policy, sync, joint-run alignment), and CLI (`web`, `bot`, `sync`, `plan`, `weekly-plan`, `briefing`, `daily-briefing`, `audit`, `simulate`, `set-password`).
-- `db/` — Modular SQLite (WAL) persistence package with versioned migrations (`schema.py`, `base.py`, `athletes.py`, `activities.py`, `workouts.py`, `auth.py`, `notifications.py`).
+- `db/` — Modular SQLite (WAL) persistence package with versioned migrations (`schema.py`, `base.py`, `athletes.py`, `activities.py`, `workouts.py`, `routes.py`, `auth.py`, `notifications.py`).
+- `routing/` — Decoupled running route service (`service.py`, `valhalla.py`, `scoring.py`, `geometry.py`, `exporters.py`, `models.py`) with GPX/TCX exports and optional per-athlete RunGo push. See [docs/ROUTING.md](docs/ROUTING.md).
 - `coach/` — Transport-agnostic AI running coach service (`service.py`, `guard.py`, `claude.py`, `nl_parser.py`) shared by both the Web UI and Telegram bot.
 - `integrations/intervals_icu.py` — Intervals.icu bi-directional sync: pulls activities, 1 Hz streams (`time, distance, fixed_altitude, velocity_smooth, heartrate, cadence, stance_time, vertical_oscillation, step_length`), FIT laps (`/intervals`), optical cadence-lock filter, wellness (HRV/RHR/sleep), and pushes structured pace-targeted workouts to Garmin & Apple Watch.
 - `integrations/watch_providers.py` — Generic watch layer (Garmin & Apple Watch): every linked connection is read, exactly one push connection per runner. See `docs/WATCHES.md`.
 - `integrations/garmin.py` — Direct Garmin Connect: official Personal API read (activities + FIT streams, HRV, sleep, resting HR) and structured-workout push to the Garmin calendar. See `docs/GARMIN.md`.
 - `integrations/weather.py` — Open-Meteo 16-day forecast + Ely et al. (2007) / Dew-Point heat pace adjustment (`heat_pace_factor`).
 - `integrations/calendar_ics.py`, `integrations/garmin_export.py`, `integrations/strava.py`, `integrations/strava_archive.py`, `integrations/web_push.py` — Outbound/inbound iOS Calendar ICS, Garmin JSON/ZWO export, Strava OAuth & ZIP archive import, VAPID Web Push.
-- `web/` — Flask Blueprints (`app.py`, `state.py`, `routes/auth.py`, `routes/views.py`, `routes/plan.py`, `routes/integrations.py`, `routes/api.py`), Waitress WSGI server (`server.py`), Jinja2 templates (`templates/`), dashboard components (`components/`), and PWA static assets (`static/`).
+- `web/` — Flask Blueprints (`app.py`, `state.py`, `routes/auth.py`, `routes/views.py`, `routes/plan.py`, `routes/integrations.py`, `routes/api.py`, `routes/routes_api.py`), Waitress WSGI server (`server.py`), Jinja2 templates (`templates/`), dashboard components (`components/`), and PWA static assets (`static/`, incl. self-hosted Leaflet).
 - `bot/telegram_coach.py` — Optional Telegram bot transport layer (polling, inline keyboards, notifications) delegating coaching intelligence to `coach/`.
 - `tests/`, `pyproject.toml`, `.github/workflows/ci.yml` — Modular `pytest` test suite and GitHub Actions CI (`ruff` + `pytest`).
 

@@ -22,6 +22,7 @@ from integrations.watch_providers import WatchSync, garmin_connect_provider, int
 from integrations.intervals_icu import IntervalsClient
 from integrations.strava import StravaClient
 from integrations.weather import fetch_weather_forecast
+from routing import RouteService
 from models import (
     WEEKDAY_CODES,
     Activity,
@@ -47,6 +48,7 @@ class RunCoachService:
         self.strava = StravaClient(self.db, self.settings)
         self.intervals = IntervalsClient(self.db)
         self.garmin = GarminClient(self.db, self.settings.db_path.parent)
+        self.routing = RouteService(self.db, self.settings)
         # Generic watch layer: all reads/pushes go through here (see integrations/watch_providers.py)
         self.watch = WatchSync(self.db, [garmin_connect_provider(self.garmin), intervals_provider(self.intervals)])
         self._athlete_locks: dict[str, threading.RLock] = {}
