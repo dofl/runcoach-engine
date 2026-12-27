@@ -198,6 +198,7 @@ def align_joint_workout_pair(
             "THRESHOLD_INTERVALS",
             "VO2MAX_INTERVALS",
         )
+        orig_faster_long_steady = orig_faster_type == "LONG_RUN_STEADY"
         orig_faster_tempo = orig_faster_hard or orig_faster_type == "PROGRESSION_RUN"
 
         # Check if faster runner needs a solo continuation; if so, skip partner's trailing cooldown
@@ -207,7 +208,7 @@ def align_joint_workout_pair(
         target_load_faster = max(0.0, float(faster_w.estimated_load))
         prelim_missing = max(0.0, target_load_faster - prelim_shared_load)
         prelim_dur_extra = max(0, faster_dur - actual_shared_sec)
-        solo_if = 0.85 if orig_faster_hard else (0.81 if orig_faster_tempo else 0.72)
+        solo_if = 0.85 if orig_faster_hard else (0.81 if orig_faster_tempo else (0.76 if orig_faster_long_steady else 0.72))
         load_per_sec = ((solo_if ** 2) * 100.0) / 3600.0
         prelim_load_extra = int(round(prelim_missing / max(1e-6, load_per_sec))) if prelim_missing >= 4.0 else 0
         wants_solo = max(prelim_dur_extra, prelim_load_extra) >= 5 * 60
@@ -298,6 +299,43 @@ def align_joint_workout_pair(
                 faster_w.intensity_bucket = "moderate"
                 faster_w.workout_type = "PROGRESSION_RUN"
                 rpe_solo = "RPE 2–3/10 samen • RPE 4–6/10 solo steady"
+            elif orig_faster_long_steady and solo_work_sec >= 12 * 60:
+                steady_sec = max(8 * 60, min(15 * 60, int(round((solo_work_sec * 0.36) / 60.0)) * 60))
+                easy_solo_sec = max(4 * 60, solo_work_sec - steady_sec)
+                faster_steps.append(
+                    WorkoutStep(
+                        label="Solo vervolg (eigen easy-tempo)",
+                        step_type="active",
+                        duration_sec=easy_solo_sec,
+                        target_type=easy_t,
+                        hr_low=z2_lo,
+                        hr_high=z2_hi,
+                        pace_fast_sec=faster_paces.easy_fast_sec,
+                        pace_slow_sec=faster_paces.easy_slow_sec,
+                        notes=f"Zodra {slower_ath.name} gaat uitlopen, kom jij eerst in je eigen Z2-ritme voor je steady finish.",
+                    )
+                )
+                faster_steps.append(
+                    WorkoutStep(
+                        label="Steady finish (solo · Z3)",
+                        step_type="active",
+                        duration_sec=steady_sec,
+                        target_type=qual_t,
+                        hr_low=z3_lo,
+                        hr_high=z3_hi,
+                        pace_fast_sec=faster_paces.steady_fast_sec,
+                        pace_slow_sec=faster_paces.steady_slow_sec,
+                        notes="Gecontroleerd versnellen naar jouw eigen steady-tempo (Z3) als afsluitend kwaliteitsblok.",
+                    )
+                )
+                solo_load = (
+                    _estimate_load(easy_solo_sec, 0.72)
+                    + _estimate_load(steady_sec, 0.81)
+                    + _estimate_load(solo_cd_sec, 0.65)
+                )
+                faster_w.intensity_bucket = "moderate"
+                faster_w.workout_type = "LONG_RUN_STEADY"
+                rpe_solo = "RPE 2–3/10 samen • RPE 3–4/10 solo easy • RPE 5–6/10 steady finish"
             else:
                 faster_steps.append(
                     WorkoutStep(
