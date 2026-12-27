@@ -39,12 +39,12 @@ web/routes/routes_api.py   cli.py   bot/telegram_coach.py
 
 ## 2. Route Quality Model (0–100 Score)
 
-Every generation request samples 6 compass sectors with outward-stretched oval geometry (plus 2 adaptive rural-sector refinements around the best countryside bearing), runs a damped 2-pass closed-loop distance controller with high `maneuver_penalty`, audits OSM road classes, graph road density (`edge.density`) and surfaces via `trace_attributes`, and ranks candidates on five weighted dimensions:
+Every generation request starts with a fast 16-sector 360° Valhalla `/locate` **buitengebied radar** scan that discovers verified, non-dead-end rural roads (`unclassified`, `cycleway`, `track`, low OSM edge density, excluding `deadend=True` and `culdesac`), routes diverse rural waypoint pairs with loop-tangent headings and high `maneuver_penalty`, automatically detects and **prunes mid-route dead-end spurs** (slicing out out-and-back lollipops and re-routing the clean loop body), audits OSM road classes & graph road density (`edge.density`) via `trace_attributes`, deduplicates the top 3 options by core track similarity (`< 55%` shared path), and ranks candidates on five weighted dimensions:
 
 | Dimension | Weight | Design Rule |
 | :--- | :---: | :--- |
 | **Distance Accuracy** | 28 pt | **Asymmetric bias:** ideal band is **`+0.5%` to `+5.5%`** above planned distance (slightly longer is preferred over cutting a workout short); `< 0%` is penalized steeply. |
-| **Loop Cleanliness** | 22 pt | Penalizes backtracking/spurs (`overlap_pct > 2.5%`, ignoring the normal `<= 300 m` home-street entry/exit stem), sharp hairpins (`>= 148°`), explicit U-turns (`-16 pt`), and residential zigzag clusters (`-5 pt`). |
+| **Loop Cleanliness** | 22 pt | Strictly prioritizes spur-free loops: penalizes mid-route backtracking/spurs (`mid_overlap_m > 75 m`, ignoring the normal `<= 275 m` home-street stem), sharp reversals (`>= 146°` multi-scale geometric check, `>= 152°` turn reversal), explicit U-turns (`-20 pt`), hairpins, and residential zigzag clusters (`-5 pt`). |
 | **Buitengebied, Safety & Surface** | 30 pt | Strongly rewards rural country roads (`unclassified`), dedicated cycleways/forest tracks, and low OSM graph density (`edge.density <= 5.6`) while penalizing dense residential neighborhoods (`residential_pct > 26%`, `avg_density > 6.2`) and busy `primary`/`secondary`/`trunk` roads (`-2.8 pt/%`). Fast sessions require `>= 94%` paved surfaces; easy/long runs allow scenic hardened/forest trails. |
 | **Smoothness & Flow** | 15 pt | Targets flowing low-turn loops (`<= 2.7` turns/km, `<= 2.4` for fast sessions), penalizes rapid `< 140 m` short turns and `< 220 m` side-street jogs, and rewards healthy loop roundness. Straight-ahead bends (`< 20°`) and split road-crossing chicanes (`< 75 m`) are automatically filtered/smoothed. |
 | **Novelty** | 5 pt | Gently varies compass direction across good rural sectors relative to recent runs. |

@@ -100,10 +100,13 @@ def score_candidate(
     else:
         dist_score = max(-25.0, 3.0 + (diff_pct + 1.5) * 8.0)
 
-    # 2. Overlap / Spur / Hairpin / U-turn / Zigzag cleanliness (22 pts)
+    # 2. Overlap / Spur / Hairpin / Reversal / U-turn / Zigzag cleanliness (22 pts)
     ov = float(geom.get("overlap_pct", 0.0))
     hp = float(geom.get("hairpins", 0.0))
     u_turns = int(geom.get("u_turns", 0))
+    wp_reversals = int(geom.get("wp_reversals", u_turns))
+    geo_reversals = int(geom.get("geo_reversals", 0))
+    mid_overlap_m = int(geom.get("mid_overlap_m", 0))
     zigzags = int(geom.get("zigzag_clusters", 0))
     if ov <= 2.5:
         spur_score = 22.0
@@ -112,7 +115,10 @@ def score_candidate(
     else:
         spur_score = max(-15.0, 11.5 - (ov - 6.0) * 3.5)
     spur_score -= hp * 5.0
-    spur_score -= u_turns * 16.0
+    spur_score -= max(u_turns, wp_reversals) * 20.0
+    spur_score -= geo_reversals * 10.0
+    if mid_overlap_m > 75:
+        spur_score -= min(28.0, (mid_overlap_m - 75) * 0.12)
     spur_score -= zigzags * 5.0
 
     # 3. Buitengebied preference, road safety & surface match (30 pts)
@@ -188,8 +194,10 @@ def score_candidate(
     breakdown = {
         "diff_pct": round(diff_pct, 1),
         "overlap_pct": ov,
+        "mid_overlap_m": mid_overlap_m,
         "hairpins": int(hp),
-        "u_turns": u_turns,
+        "u_turns": max(u_turns, wp_reversals),
+        "geo_reversals": geo_reversals,
         "zigzag_clusters": zigzags,
         "short_turns": short_turns,
         "micro_jogs": micro_jogs,

@@ -208,3 +208,93 @@ def compute_geometry_metrics(pts: list[tuple[float, float]]) -> dict[str, float]
         "roundness": round(roundness, 3),
         "total_m": round(perim, 1),
     }
+
+
+def detect_spurs_and_reversals(
+    pts: list[tuple[float, float]],
+    waypoints: list[dict[str, object]],
+) -> dict[str, int]:
+    """Detect mid-route U-turns, sharp reversals (>=148 deg), and double-back spur meters.
+
+    Strictly ignores the natural home-street entry/exit stem (<= 275 m from start/finish)
+    so any reported `mid_overlap_m` represents genuine mid-route backtracking/spurs.
+    """
+    wp_reversals = sum(
+        1
+        for w in waypoints
+        if w.get("type") == "turn"
+        and (w.get("Turn") == "around" or abs(float(w.get("angle", 0.0))) >= 152.0)
+    )
+    res = resample_track(pts, step_m=25.0)
+    n = len(res)
+    if n < 12:
+        return {"wp_reversals": wp_reversals, "geo_reversals": 0, "mid_overlap_m": 0}
+
+    geo_reversals = 0
+    for win in (2, 4):
+        last = -10
+        for i in range(win, n - win):
+            if i - last < win + 2:
+                continue
+            b1 = initial_bearing_deg(res[i - win], res[i])
+            b2 = initial_bearing_deg(res[i], res[i + win])
+            if abs(signed_turn_angle_deg(b1, b2)) >= 146.0:
+                geo_reversals += 1
+                last = i
+
+    stem = min(11, max(4, n // 14))
+    mid_ov_pts = 0
+    for i in range(stem, n - stem):
+        for j in range(i + 4, n - stem):
+            if haversine_m(res[i], res[j]) < 34.0:
+                mid_ov_pts += 1
+                break
+
+    return {
+        "wp_reversals": wp_reversals,
+        "geo_reversals": geo_reversals,
+        "mid_overlap_m": mid_ov_pts * 25,
+    }
+
+
+def prune_spurs_from_track(pts: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Iteratively slice out mid-route dead-end spurs/lollipops to recover the clean loop body."""
+    res = resample_track(pts, step_m=25.0)
+    for _ in range(4):
+        n = len(res)
+        if n < 24:
+            break
+        stem = min(10, max(4, n // 14))
+        best_pinch: tuple[int, int] | None = None
+        best_span = 0
+        for i in range(stem, n - stem - 4):
+            max_j = min(n - stem, i + int(n * 0.44))
+            for j in range(max_j - 1, i + 3, -1):
+                if haversine_m(res[i], res[j]) < 62.0:
+                    span = j - i
+                    if span > best_span:
+                        best_span = span
+                        best_pinch = (i, j)
+                    break
+        if not best_pinch:
+            break
+        i, j = best_pinch
+        res = res[: i + 1] + res[j + 1 :]
+    return res
+
+
+def track_similarity(
+    pts_a: list[tuple[float, float]],
+    pts_b: list[tuple[float, float]],
+) -> float:
+    """Return fraction [0..1] of core track A that runs within 50 m of core track B."""
+    ra = resample_track(pts_a, step_m=60.0)
+    rb = resample_track(pts_b, step_m=60.0)
+    if len(ra) < 6 or len(rb) < 6:
+        return 0.0
+    core_a = ra[4:-4] if len(ra) > 10 else ra
+    core_b = rb[4:-4] if len(rb) > 10 else rb
+    if not core_a or not core_b:
+        return 0.0
+    shared = sum(1 for pa in core_a if any(haversine_m(pa, pb) < 50.0 for pb in core_b))
+    return shared / len(core_a)

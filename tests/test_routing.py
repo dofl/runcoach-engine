@@ -22,6 +22,11 @@ from routing import (
     offset_latlon,
     score_candidate,
 )
+from routing.geometry import (
+    detect_spurs_and_reversals,
+    prune_spurs_from_track,
+    track_similarity,
+)
 from service import RunCoachService
 from web.app import create_app
 
@@ -65,6 +70,35 @@ class RoutingCoreTests(unittest.TestCase):
         self.assertGreater(bad["overlap_pct"], 30.0)
         self.assertGreaterEqual(bad["hairpins"], 1.0)
         self.assertLess(bad["roundness"], 0.05)
+
+    def test_spur_detector_pruner_and_track_similarity(self) -> None:
+        center = (52.091, 5.122)
+        loop = [offset_latlon(center[0], center[1], 700.0, deg) for deg in range(0, 360, 6)]
+        loop.append(loop[0])
+        clean_spurs = detect_spurs_and_reversals(loop, [])
+        self.assertEqual(clean_spurs["wp_reversals"], 0)
+        self.assertEqual(clean_spurs["geo_reversals"], 0)
+        self.assertLessEqual(clean_spurs["mid_overlap_m"], 50)
+
+        # Inject a 250 m dead-end spur halfway around the loop
+        mid = len(loop) // 2
+        anchor = loop[mid]
+        out_spur = [offset_latlon(anchor[0], anchor[1], d, 90.0) for d in range(25, 251, 25)]
+        spurred_loop = loop[: mid + 1] + out_spur + list(reversed(out_spur[:-1])) + loop[mid:]
+        bad_spurs = detect_spurs_and_reversals(spurred_loop, [])
+        self.assertGreaterEqual(bad_spurs["geo_reversals"], 1)
+        self.assertGreaterEqual(bad_spurs["mid_overlap_m"], 150)
+
+        pruned = prune_spurs_from_track(spurred_loop)
+        healed_spurs = detect_spurs_and_reversals(pruned, [])
+        self.assertEqual(healed_spurs["geo_reversals"], 0)
+        self.assertLessEqual(healed_spurs["mid_overlap_m"], 50)
+
+        # Similarity: identical loop ~1.0, opposite-direction shifted loop ~0.0
+        other_center = offset_latlon(center[0], center[1], 1800.0, 180.0)
+        other_loop = [offset_latlon(other_center[0], other_center[1], 700.0, deg) for deg in range(0, 360, 6)]
+        self.assertGreater(track_similarity(loop, loop), 0.9)
+        self.assertLess(track_similarity(loop, other_loop), 0.15)
 
     def test_asymmetric_distance_scoring_prefers_slightly_longer_over_short(self) -> None:
         geom = {"overlap_pct": 0.5, "hairpins": 0.0, "roundness": 0.65, "short_turns": 1, "micro_jogs": 0, "avg_leg_m": 450.0}

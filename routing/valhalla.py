@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import random
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import requests
@@ -15,11 +15,15 @@ from routing.geometry import (
     compute_geometry_metrics,
     cumulative_distances_m,
     decode_polyline6,
+    detect_spurs_and_reversals,
     encode_polyline5,
     haversine_m,
+    initial_bearing_deg,
     offset_latlon,
+    prune_spurs_from_track,
     signed_turn_angle_deg,
     track_bearing_around,
+    track_similarity,
 )
 from routing.models import GeneratedRoute
 from routing.scoring import analyze_turn_smoothness, count_zigzag_clusters, score_candidate
@@ -297,6 +301,232 @@ class ValhallaRouter:
             }
         }
 
+    @staticmethod
+    def _blend_bearings(b1: float, b2: float) -> float:
+        x = math.cos(math.radians(b1)) + math.cos(math.radians(b2))
+        y = math.sin(math.radians(b1)) + math.sin(math.radians(b2))
+        return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+
+    def _locate_rural_ring(
+        self,
+        session: requests.Session,
+        start: tuple[float, float],
+        ring_dist_m: float,
+        preferred_bearing: float | None = None,
+        n_sectors: int = 16,
+    ) -> list[dict[str, Any]]:
+        """Scan a 360-degree ring via Valhalla /locate to discover non-deadend rural roads.
+
+        Returns verified through-road anchor points ranked by rural quality (low OSM edge
+        density, unclassified/cycleway/track roads, strictly excluding dead-ends, cul-de-sacs,
+        and busy primary/secondary highways).
+        """
+        rad = int(min(380.0, max(160.0, ring_dist_m * 0.25)))
+        locs: list[dict[str, Any]] = []
+        bearings: list[float] = []
+        step_deg = 360.0 / n_sectors
+        for k in range(n_sectors):
+            b = (k * step_deg) % 360.0
+            lat, lon = offset_latlon(start[0], start[1], ring_dist_m, b)
+            locs.append({"lat": lat, "lon": lon, "radius": rad})
+            bearings.append(b)
+        try:
+            resp = session.post(
+                f"{self.base_url}/locate",
+                json={"locations": locs, "costing": "bicycle", "verbose": True},
+                timeout=self.timeout,
+            )
+            if resp.status_code != 200:
+                return []
+            data = resp.json()
+            if not isinstance(data, list) or len(data) != len(bearings):
+                return []
+        except Exception as exc:
+            logger.debug("Valhalla /locate rural ring failed: %s", exc)
+            return []
+
+        sectors: list[dict[str, Any]] = []
+        for b, item in zip(bearings, data):
+            edges = item.get("edges") or []
+            n_edges = len(edges)
+            best_e: dict[str, Any] | None = None
+            best_q = -999.0
+            for e in edges:
+                ec = e.get("edge") or {}
+                cls = ec.get("classification") or {}
+                rc = str(cls.get("classification") or "")
+                use = str(cls.get("use") or "")
+                if ec.get("deadend", False):
+                    continue
+                if rc in ("motorway", "trunk", "primary", "secondary"):
+                    continue
+                if use in (
+                    "driveway",
+                    "parking_aisle",
+                    "alley",
+                    "living_street",
+                    "service_road",
+                    "emergency_access",
+                    "culdesac",
+                ):
+                    continue
+                if int(e.get("outbound_reach") or 0) < 50 or int(e.get("inbound_reach") or 0) < 50:
+                    continue
+                names = (e.get("edge_info") or {}).get("names") or []
+                if rc == "unclassified":
+                    q = 38.0
+                elif use in ("cycleway", "track", "path"):
+                    q = 36.0
+                elif rc == "tertiary":
+                    q = 18.0
+                elif rc == "residential":
+                    q = -28.0
+                else:
+                    q = 0.0
+                if names:
+                    q += 10.0
+                q -= min(38.0, n_edges * 0.11)
+                q -= float(e.get("distance") or 0.0) * 0.015
+                if preferred_bearing is not None:
+                    ang_diff = abs(((b - preferred_bearing + 540.0) % 360.0) - 180.0)
+                    if ang_diff <= 70.0:
+                        q += 28.0 - (ang_diff / 70.0) * 14.0
+                    else:
+                        q -= 25.0
+                if q > best_q:
+                    best_q = q
+                    best_e = e
+            if best_e:
+                sectors.append({
+                    "bearing": b,
+                    "lat": float(best_e["correlated_lat"]),
+                    "lon": float(best_e["correlated_lon"]),
+                    "q": best_q,
+                    "n_edges": n_edges,
+                })
+        sectors.sort(key=lambda x: -x["q"])
+        return sectors
+
+    def _request_loop_via_points(
+        self,
+        session: requests.Session,
+        start: tuple[float, float],
+        via_pts: list[tuple[float, float]],
+        costing: str,
+        intensity_bucket: str,
+        *,
+        via_radius_m: int = 180,
+        heading_tolerance: int = 75,
+        bearing_deg: float = 0.0,
+    ) -> dict[str, Any] | None:
+        """Route a closed loop Start -> via_pts -> Start with loop-tangent headings."""
+        if not via_pts:
+            return None
+        locs: list[dict[str, Any]] = [{"lat": start[0], "lon": start[1], "type": "break"}]
+        chain = [start] + list(via_pts) + [start]
+        for idx in range(1, len(chain) - 1):
+            b_in = initial_bearing_deg(chain[idx - 1], chain[idx])
+            b_out = initial_bearing_deg(chain[idx], chain[idx + 1])
+            tang = self._blend_bearings(b_in, b_out)
+            locs.append({
+                "lat": chain[idx][0],
+                "lon": chain[idx][1],
+                "type": "through",
+                "radius": via_radius_m,
+                "heading": int(round(tang)) % 360,
+                "heading_tolerance": heading_tolerance,
+                "minimum_reachability": 500,
+            })
+        locs.append({"lat": start[0], "lon": start[1], "type": "break"})
+        body = {
+            "locations": locs,
+            "costing": costing,
+            "costing_options": self._costing_options(costing, intensity_bucket),
+            "directions_options": {"units": "kilometers", "language": "nl-NL"},
+        }
+        try:
+            resp = session.post(f"{self.base_url}/route", json=body, timeout=self.timeout)
+            if resp.status_code != 200:
+                return None
+            trip = resp.json().get("trip") or {}
+            legs = trip.get("legs") or []
+            if not legs:
+                return None
+            leg = legs[0]
+            pts = decode_polyline6(leg.get("shape") or "")
+            if len(pts) < 10:
+                return None
+            dist_m = float((trip.get("summary") or {}).get("length", 0.0)) * 1000.0
+            return {
+                "dist_m": dist_m,
+                "pts": pts,
+                "maneuvers": leg.get("maneuvers") or [],
+                "bearing_deg": bearing_deg,
+                "costing": costing,
+            }
+        except Exception as exc:
+            logger.debug("Valhalla via-point route failed: %s", exc)
+            return None
+
+    def _reroute_clean_body(
+        self,
+        session: requests.Session,
+        start: tuple[float, float],
+        clean_res: list[tuple[float, float]],
+        costing: str,
+        intensity_bucket: str,
+        bearing_deg: float,
+        n_via: int = 2,
+    ) -> dict[str, Any] | None:
+        """Re-route Start -> clean loop body -> Start after pruning dead-end spurs."""
+        n = len(clean_res)
+        if n < 16:
+            return None
+        fracs = (0.33, 0.67) if n_via <= 2 else (0.25, 0.50, 0.75)
+        locs: list[dict[str, Any]] = [{"lat": start[0], "lon": start[1], "type": "break"}]
+        for f in fracs:
+            idx = max(2, min(n - 3, int(n * f)))
+            p = clean_res[idx]
+            hdg = initial_bearing_deg(clean_res[idx - 2], clean_res[idx + 2])
+            locs.append({
+                "lat": p[0],
+                "lon": p[1],
+                "type": "through",
+                "radius": 70,
+                "heading": int(round(hdg)) % 360,
+                "heading_tolerance": 60,
+                "minimum_reachability": 500,
+            })
+        locs.append({"lat": start[0], "lon": start[1], "type": "break"})
+        body = {
+            "locations": locs,
+            "costing": costing,
+            "costing_options": self._costing_options(costing, intensity_bucket),
+            "directions_options": {"units": "kilometers", "language": "nl-NL"},
+        }
+        try:
+            resp = session.post(f"{self.base_url}/route", json=body, timeout=self.timeout)
+            if resp.status_code != 200:
+                return None
+            trip = resp.json().get("trip") or {}
+            legs = trip.get("legs") or []
+            if not legs:
+                return None
+            leg = legs[0]
+            pts = decode_polyline6(leg.get("shape") or "")
+            if len(pts) < 10:
+                return None
+            dist_m = float((trip.get("summary") or {}).get("length", 0.0)) * 1000.0
+            return {
+                "dist_m": dist_m,
+                "pts": pts,
+                "maneuvers": leg.get("maneuvers") or [],
+                "bearing_deg": bearing_deg,
+                "costing": costing,
+            }
+        except Exception:
+            return None
+
     def _request_loop(
         self,
         session: requests.Session,
@@ -545,91 +775,66 @@ class ValhallaRouter:
         recent_bearings: list[float] | None = None,
         preferred_bearing: float | None = None,
     ) -> list[GeneratedRoute]:
-        """Generate and rank the top `count` distinct running loops around (start_lat, start_lon)."""
+        """Generate and rank the top `count` distinct, spur-free rural running loops."""
         rng = random.Random(seed)
         start = (float(start_lat), float(start_lon))
         target_m = max(2000.0, float(target_distance_m))
-        is_fast = intensity_bucket in ("hard", "moderate")
 
-        if preferred_bearing is not None:
-            base_bearings = [
-                (preferred_bearing + off) % 360.0
-                for off in (0.0, -24.0, 24.0, -55.0, 55.0, 180.0)
-            ]
-        else:
-            jitter = rng.uniform(-14.0, 14.0)
-            base_bearings = [(d + jitter) % 360.0 for d in (0, 60, 120, 180, 240, 300)]
+        def _dist_loss(d_m: float) -> float:
+            r = d_m / target_m
+            return abs(r - 1.030) + (0.40 if r < 1.0 else 0.0)
 
-        # Smooth low-turn geometry: 2-via ovals for <= 9.5 km, mix of 2-via & 3-via for longer runs
-        tasks: list[tuple[float, str, bool, float, int]] = []
-        for idx_b, b in enumerate(base_bearings):
-            cw = rng.choice([True, False])
-            aspect = rng.uniform(0.92, 1.08)
-            if target_m <= 9500.0:
-                n_via = 2
-            elif target_m <= 16500.0:
-                n_via = 2 if (idx_b % 2 == 0) else 3
-            else:
-                n_via = 3
-            tasks.append((b, "bicycle", cw, aspect, n_via))
-
-        def _route_and_eval(task: tuple[float, str, bool, float, int]) -> dict[str, Any] | None:
-            bearing, costing, cw, aspect, n_via = task
-            sess = requests.Session()
-            sess.headers.update({"User-Agent": USER_AGENT})
-
-            res = self._request_loop(
-                sess, start, target_m, bearing, costing, intensity_bucket, cw, n_via, scale=1.0, aspect=aspect
-            )
-            if not res:
-                return None
-
-            def _dist_loss(d_m: float) -> float:
-                r = d_m / target_m
-                return abs(r - 1.030) + (0.35 if r < 1.0 else 0.0)
-
-            if haversine_m(res["pts"][0], start) > 160.0 or haversine_m(res["pts"][-1], start) > 160.0:
-                return None
-
-            cur_scale = 1.0
-            ratio = res["dist_m"] / target_m
-            # Up to 2 fast damped retries if outside ideal +0.0%..+6.2% band
-            for _ in range(2):
-                if 1.002 <= ratio <= 1.062:
-                    break
-                if ratio < 0.42 or ratio > 2.3:
-                    break
-                aim_ratio = 1.028 if ratio >= 1.0 else 1.036
-                adj = 0.15 + 0.85 * (aim_ratio / ratio)
-                cur_scale = max(0.50, min(1.85, cur_scale * adj))
-                res2 = self._request_loop(
-                    sess, start, target_m, bearing, costing, intensity_bucket, cw, n_via, scale=cur_scale, aspect=aspect
+        def _heal_if_spurred(
+            sess: requests.Session,
+            res: dict[str, Any],
+            costing: str,
+            n_via: int,
+        ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, int]]:
+            wps = build_turn_waypoints(res["pts"], res["maneuvers"])
+            spurs = detect_spurs_and_reversals(res["pts"], wps)
+            if spurs["wp_reversals"] > 0 or spurs["geo_reversals"] > 0 or spurs["mid_overlap_m"] > 75:
+                clean_res = prune_spurs_from_track(res["pts"])
+                healed = self._reroute_clean_body(
+                    sess, start, clean_res, costing, intensity_bucket, res["bearing_deg"], n_via=n_via
                 )
-                if not res2:
-                    break
-                if _dist_loss(res2["dist_m"]) < _dist_loss(res["dist_m"]):
-                    res = res2
-                    ratio = res["dist_m"] / target_m
-                elif 1.000 <= ratio <= 1.075:
-                    break
+                if healed and healed["dist_m"] >= target_m * 0.78:
+                    wps_h = build_turn_waypoints(healed["pts"], healed["maneuvers"])
+                    spurs_h = detect_spurs_and_reversals(healed["pts"], wps_h)
+                    cur_bad = (spurs["wp_reversals"] + spurs["geo_reversals"], spurs["mid_overlap_m"])
+                    new_bad = (spurs_h["wp_reversals"] + spurs_h["geo_reversals"], spurs_h["mid_overlap_m"])
+                    if new_bad < cur_bad:
+                        return healed, wps_h, spurs_h
+            return res, wps, spurs
 
+        def _finalize_candidate(
+            sess: requests.Session,
+            res: dict[str, Any],
+            wps: list[dict[str, Any]],
+            spurs: dict[str, int],
+            costing: str,
+            bearing: float,
+        ) -> dict[str, Any] | None:
             pts = res["pts"]
-            geom = compute_geometry_metrics(pts)
-            if geom["overlap_pct"] > 14.0:
+            if haversine_m(pts[0], start) > 160.0 or haversine_m(pts[-1], start) > 160.0:
                 return None
-            wps = build_turn_waypoints(pts, res["maneuvers"])
+            final_ratio = res["dist_m"] / target_m
+            if final_ratio < 0.88 or final_ratio > 1.18:
+                return None
+            geom = compute_geometry_metrics(pts)
+            if geom["overlap_pct"] > 18.0:
+                return None
             smooth = analyze_turn_smoothness(wps, res["dist_m"])
             n_turns = int(smooth["n_turns"])
             geom["u_turns"] = sum(1 for w in wps if w.get("Turn") == "around")
+            geom["wp_reversals"] = spurs["wp_reversals"]
+            geom["geo_reversals"] = spurs["geo_reversals"]
+            geom["mid_overlap_m"] = spurs["mid_overlap_m"]
             geom["zigzag_clusters"] = count_zigzag_clusters(wps)
             geom["short_turns"] = int(smooth["short_turns"])
             geom["micro_jogs"] = int(smooth["micro_jogs"])
             geom["avg_leg_m"] = float(smooth["avg_leg_m"])
             turns_per_km = n_turns / max(0.5, res["dist_m"] / 1000.0)
 
-            final_ratio = res["dist_m"] / target_m
-            if final_ratio < 0.78 or final_ratio > 1.25:
-                return None
             attrs = self._trace_road_attributes(sess, pts, costing)
             score, metrics = score_candidate(
                 dist_m=res["dist_m"],
@@ -652,71 +857,192 @@ class ValhallaRouter:
                 "metrics": metrics,
                 "bearing": bearing,
                 "costing": costing,
-                "cw": cw,
-                "n_via": n_via,
+                "is_clean": (
+                    spurs["wp_reversals"] == 0
+                    and spurs["geo_reversals"] == 0
+                    and spurs["mid_overlap_m"] <= 75
+                ),
             }
 
-        evaluated: list[dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            futs = [pool.submit(_route_and_eval, t) for t in tasks]
-            for f in as_completed(futs):
-                item = f.result()
-                if item is not None:
-                    evaluated.append(item)
+        # Stage 1: 360-degree /locate buitengebied radar (discovers non-deadend rural roads)
+        sess_loc = requests.Session()
+        sess_loc.headers.update({"User-Agent": USER_AGENT})
+        ring_mult = 0.232 if target_m <= 6200.0 else (0.230 if target_m <= 11500.0 else 0.220)
+        sectors = self._locate_rural_ring(
+            sess_loc,
+            start,
+            ring_dist_m=target_m * ring_mult,
+            preferred_bearing=preferred_bearing,
+            n_sectors=16,
+        )
 
-        # Stage 2: Rural-sector refinement — zoom into the highest-rural sector(s)
-        # with 2 extra variations (+25/-25 deg, flipped direction) when < count strong rural loops.
-        strong_rural = [
-            c for c in evaluated
-            if c["score"] >= 80.0
-            and c["res"]["dist_m"] >= target_m
-            and c["geom"].get("u_turns", 0) == 0
-            and c["metrics"].get("rural_pct", 0.0) >= 48.0
-        ]
-        if len(strong_rural) < count and evaluated:
-            by_rural = sorted(
-                evaluated,
-                key=lambda c: (
-                    c["metrics"].get("rural_pct", 0.0)
-                    - c["metrics"].get("residential_pct", 0.0) * 0.45
-                    - c["metrics"].get("busy_road_pct", 0.0) * 3.0
-                    - c["geom"].get("u_turns", 0) * 20.0
-                ),
-                reverse=True,
-            )
-            best_r = by_rural[0]
-            refinement_tasks: list[tuple[float, str, bool, float, int]] = [
-                ((best_r["bearing"] + 24.0) % 360.0, "bicycle", not best_r["cw"], 1.0, 2 if target_m <= 8000.0 else 3),
-                ((best_r["bearing"] - 24.0) % 360.0, "bicycle", best_r["cw"], 0.96, 2 if target_m <= 8000.0 else 3),
-            ]
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                for item in pool.map(_route_and_eval, refinement_tasks):
+        evaluated: list[dict[str, Any]] = []
+
+        if len(sectors) >= 4:
+            top_s = sectors[:10]
+            raw_pairs: list[tuple[float, float, dict[str, Any], dict[str, Any], bool]] = []
+            for i, s1 in enumerate(top_s):
+                for s2 in top_s[i + 1 :]:
+                    diff = abs(((s2["bearing"] - s1["bearing"] + 540.0) % 360.0) - 180.0)
+                    if 40.0 <= diff <= 115.0:
+                        cw_diff = (s2["bearing"] - s1["bearing"]) % 360.0
+                        a, b_s = (s1, s2) if cw_diff <= 180.0 else (s2, s1)
+                        mid_b = (a["bearing"] + ((b_s["bearing"] - a["bearing"]) % 360.0) / 2.0) % 360.0
+                        span_bonus = 6.0 if 55.0 <= diff <= 95.0 else 0.0
+                        # Small deterministic jitter via rng so "Nieuwe routes" varies within top rural pairs
+                        j_val = rng.uniform(-2.5, 2.5)
+                        raw_pairs.append(((a["q"] + b_s["q"]) / 2.0 + span_bonus + j_val, mid_b, a, b_s, True))
+            raw_pairs.sort(key=lambda x: -x[0])
+
+            # Pick 8 diverse pairs where no single sector dominates
+            chosen_pairs: list[tuple[float, float, dict[str, Any], dict[str, Any], bool]] = []
+            use_cnt: dict[float, int] = {}
+            for p in raw_pairs:
+                if len(chosen_pairs) >= 8:
+                    break
+                ba, bb = p[2]["bearing"], p[3]["bearing"]
+                if use_cnt.get(ba, 0) >= 2 or use_cnt.get(bb, 0) >= 2:
+                    continue
+                chosen_pairs.append(p)
+                use_cnt[ba] = use_cnt.get(ba, 0) + 1
+                use_cnt[bb] = use_cnt.get(bb, 0) + 1
+            for p in raw_pairs:
+                if len(chosen_pairs) >= 8:
+                    break
+                if p not in chosen_pairs:
+                    chosen_pairs.append(p)
+
+            def _eval_rural_pair(
+                pair: tuple[float, float, dict[str, Any], dict[str, Any], bool],
+            ) -> dict[str, Any] | None:
+                _, mid_b, sa, sb, forward = pair
+                s1, s2 = (sa, sb) if forward else (sb, sa)
+                p1 = (s1["lat"], s1["lon"])
+                p2 = (s2["lat"], s2["lon"])
+                sess = requests.Session()
+                sess.headers.update({"User-Agent": USER_AGENT})
+                costing = "bicycle"
+                n_via = 2
+
+                res = self._request_loop_via_points(
+                    sess, start, [p1, p2], costing, intensity_bucket, bearing_deg=mid_b
+                )
+                if not res:
+                    return None
+                res, wps, spurs = _heal_if_spurred(sess, res, costing, n_via)
+
+                # Radial distance adjustment if off ideal [+0.2%, +6.5%] band
+                ratio = res["dist_m"] / target_m
+                if (ratio < 1.000 or ratio > 1.068) and 0.60 <= ratio <= 1.75:
+                    aim = 1.032 if ratio >= 1.0 else 1.045
+                    sc = max(0.65, min(1.55, 0.15 + 0.85 * (aim / ratio)))
+                    q1 = offset_latlon(start[0], start[1], haversine_m(start, p1) * sc, initial_bearing_deg(start, p1))
+                    q2 = offset_latlon(start[0], start[1], haversine_m(start, p2) * sc, initial_bearing_deg(start, p2))
+                    res2 = self._request_loop_via_points(
+                        sess, start, [q1, q2], costing, intensity_bucket, bearing_deg=mid_b
+                    )
+                    if res2:
+                        res2, wps2, spurs2 = _heal_if_spurred(sess, res2, costing, n_via)
+                        cur_clean = (
+                            spurs["wp_reversals"] == 0
+                            and spurs["geo_reversals"] == 0
+                            and spurs["mid_overlap_m"] <= 75
+                        )
+                        new_clean = (
+                            spurs2["wp_reversals"] == 0
+                            and spurs2["geo_reversals"] == 0
+                            and spurs2["mid_overlap_m"] <= 75
+                        )
+                        if (new_clean and not cur_clean) or (
+                            new_clean == cur_clean and _dist_loss(res2["dist_m"]) < _dist_loss(res["dist_m"])
+                        ):
+                            res, wps, spurs = res2, wps2, spurs2
+
+                return _finalize_candidate(sess, res, wps, spurs, costing, mid_b)
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                for item in pool.map(_eval_rural_pair, chosen_pairs):
                     if item is not None:
                         evaluated.append(item)
 
-        # Fallback to pedestrian only if bicycle produced fewer than `count` valid loops
-        if len(evaluated) < count:
-            ped_tasks = [
-                (b, "pedestrian", rng.choice([True, False]), 1.0, 2)
-                for b in base_bearings[:3]
+            # Stage 2: If fewer than `count` distinct clean rural routes in [+0%, +9.5%] qualify,
+            # try counter-clockwise + gently scaled radial variations of the best rural pairs.
+            clean_good = [
+                c for c in evaluated
+                if c["is_clean"]
+                and target_m * 0.995 <= c["res"]["dist_m"] <= target_m * 1.095
+                and c["metrics"].get("rural_pct", 0.0) >= 40.0
             ]
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                for item in pool.map(_route_and_eval, ped_tasks):
+            if len(clean_good) < count and chosen_pairs:
+                stage2_pairs: list[tuple[float, float, dict[str, Any], dict[str, Any], bool]] = [
+                    (q, mb, sa, sb, False) for q, mb, sa, sb, _ in chosen_pairs[:2]
+                ]
+                # Also try 2 slightly wider (1.14x) pairs when short runs dipped under target_m
+                for q, mb, sa, sb, _ in chosen_pairs[:2]:
+                    pa_w = offset_latlon(
+                        start[0], start[1],
+                        haversine_m(start, (sa["lat"], sa["lon"])) * 1.14,
+                        initial_bearing_deg(start, (sa["lat"], sa["lon"])),
+                    )
+                    pb_w = offset_latlon(
+                        start[0], start[1],
+                        haversine_m(start, (sb["lat"], sb["lon"])) * 1.14,
+                        initial_bearing_deg(start, (sb["lat"], sb["lon"])),
+                    )
+                    stage2_pairs.append((
+                        q, mb,
+                        {**sa, "lat": pa_w[0], "lon": pa_w[1]},
+                        {**sb, "lat": pb_w[0], "lon": pb_w[1]},
+                        True,
+                    ))
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    for item in pool.map(_eval_rural_pair, stage2_pairs):
+                        if item is not None:
+                            evaluated.append(item)
+
+        # Fallback to classic oval bearing sweep if /locate failed or yielded too few loops
+        if len(evaluated) < count:
+            if preferred_bearing is not None:
+                base_bearings = [
+                    (preferred_bearing + off) % 360.0
+                    for off in (0.0, -24.0, 24.0, -55.0, 55.0, 180.0)
+                ]
+            else:
+                jitter = rng.uniform(-14.0, 14.0)
+                base_bearings = [(d + jitter) % 360.0 for d in (0, 60, 120, 180, 240, 300)]
+
+            def _eval_oval(bearing: float) -> dict[str, Any] | None:
+                sess = requests.Session()
+                sess.headers.update({"User-Agent": USER_AGENT})
+                costing = "bicycle"
+                cw = rng.choice([True, False])
+                n_via = 2 if target_m <= 9500.0 else 3
+                res = self._request_loop(
+                    sess, start, target_m, bearing, costing, intensity_bucket, cw, n_via, scale=1.0, aspect=1.0
+                )
+                if not res:
+                    return None
+                res, wps, spurs = _heal_if_spurred(sess, res, costing, n_via)
+                return _finalize_candidate(sess, res, wps, spurs, costing, bearing)
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                for item in pool.map(_eval_oval, base_bearings[: max(3, 6 - len(evaluated))]):
                     if item is not None:
                         evaluated.append(item)
 
         if not evaluated:
             return []
 
-        evaluated.sort(key=lambda x: x["score"], reverse=True)
+        # Rank strictly prioritizing clean zero-spur routes, then highest quality score
+        evaluated.sort(key=lambda x: (x["is_clean"], x["score"]), reverse=True)
         selected: list[dict[str, Any]] = []
         for cand in evaluated:
             if len(selected) >= count:
                 break
             if any(
-                abs(((cand["bearing"] - s["bearing"] + 540.0) % 360.0) - 180.0) < 28.0
+                track_similarity(cand["res"]["pts"], s["res"]["pts"]) >= 0.55
                 for s in selected
-            ) and len(evaluated) > count:
+            ):
                 continue
             selected.append(cand)
         for cand in evaluated:
