@@ -279,6 +279,10 @@ def render_settings_view(
               <input type="checkbox" name="rungo_auto_push" value="1" {'checked' if athlete.preferences.rungo_auto_push else ''}>
               <span>Automatisch beste route klaarzetten op loopdagen (07:30) in {'Garmin Connect &amp; RunGo' if (service.routing.is_garmin_enabled_for(athlete) and service.routing.rungo_configured_for(athlete)) else ('Garmin Connect' if service.routing.is_garmin_enabled_for(athlete) else 'RunGo')}</span>
             </label>''' if (service.routing.rungo_configured_for(athlete) or service.routing.is_garmin_enabled_for(athlete)) else "<p class='muted' style='font-size:12px;margin:10px 0 0'>GPX &amp; TCX downloads werken altijd. Koppel Garmin Connect hierboven (of stel optioneel RunGo in) voor 1-klik push.</p>"}
+            {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
+              <input type="checkbox" name="garmin_cleanup_old_courses" value="1" {'checked' if athlete.preferences.garmin_cleanup_old_courses else ''}>
+              <span><strong>Oude RunCoach-koersen opruimen uit Garmin Connect</strong> · verwijdert alleen verlopen RunCoach-routes (nooit favorieten of zelfgemaakte Garmin-koersen)</span>
+            </label>''' if service.routing.is_garmin_enabled_for(athlete) else ''}
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
               <button class="btn btn-primary btn-sm" type="submit" name="op" value="save">Startlocatie opslaan</button>
               <button class="btn btn-subtle btn-sm" type="submit" name="op" value="add_preset">+ Bewaar als extra locatie</button>

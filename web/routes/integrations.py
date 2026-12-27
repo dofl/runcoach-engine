@@ -196,6 +196,8 @@ def route_settings():
         athlete.preferences.rungo_enabled = request.form.get("rungo_enabled") == "1"
     if svc.routing.rungo_configured_for(athlete) or svc.routing.is_garmin_enabled_for(athlete):
         athlete.preferences.rungo_auto_push = request.form.get("rungo_auto_push") == "1"
+    if svc.routing.is_garmin_enabled_for(athlete):
+        athlete.preferences.garmin_cleanup_old_courses = request.form.get("garmin_cleanup_old_courses") == "1"
     svc.db.upsert_athlete(athlete)
     return see_other(
         f"/?athlete={aid}&tab=settings&msg=Startlocatie+ingesteld+op+{quote_plus(athlete.preferences.route_start_name)}!"

@@ -305,6 +305,9 @@ class RouteService:
             self.db.set_workout_route_rungo(rt["route_id"], res.external_id, res.url)
         elif exporter_key == "garmin":
             self.db.set_workout_route_garmin(rt["route_id"], res.external_id, res.url)
+            # Only clean up older past-day RunCoach courses AFTER the new upload succeeded,
+            # and strictly when the athlete explicitly opted in via `garmin_cleanup_old_courses`.
+            self.cleanup_past_garmin_courses(athlete, before_date=scheduled_date)
         self.db.log_sync(
             f"{exporter_key}_push",
             "ok",
@@ -312,6 +315,44 @@ class RouteService:
             athlete_id,
         )
         return self.db.get_workout_route(rt["route_id"]) or rt
+
+    def cleanup_past_garmin_courses(self, athlete: Athlete, before_date: date) -> int:
+        """Delete older non-favorite RunCoach-created Garmin courses from past dates.
+
+        SAFETY INVARIANTS (do not weaken!):
+        1. Strictly OPT-IN: returns 0 immediately unless ``athlete.preferences.garmin_cleanup_old_courses``
+           is explicitly ``True`` (defaults to ``False`` for all athletes so upgrading users
+           never unexpectedly lose courses).
+        2. RunCoach-owned IDs ONLY: iterates exclusively over ``garmin_course_id`` values
+           that RunCoach itself recorded in ``workout_routes``; NEVER enumerates or deletes
+           courses created manually in Garmin Connect.
+        3. Past & non-favorite ONLY: strictly ``scheduled_date < before_date`` and
+           ``is_favorite = 0``. Favorites, today's route, and future routes are never deleted.
+        """
+        if not athlete.preferences.garmin_cleanup_old_courses:
+            return 0
+        gm = self.garmin_exporter
+        if not gm or not gm.is_available_for(athlete):
+            return 0
+        removed = 0
+        for old in self.db.list_past_garmin_courses(athlete.athlete_id, before_date):
+            cid = old.get("garmin_course_id") or ""
+            if not cid or old.get("is_favorite"):
+                continue
+            try:
+                if gm.delete(cid, athlete_id=athlete.athlete_id):
+                    self.db.clear_workout_route_garmin(old["route_id"])
+                    removed += 1
+            except Exception:
+                pass
+        if removed:
+            self.db.log_sync(
+                "garmin_cleanup",
+                "ok",
+                f"{removed} oude RunCoach-koers(en) opgeruimd uit Garmin Connect.",
+                athlete.athlete_id,
+            )
+        return removed
 
     def ensure_route_for_date(self, athlete_id: str, scheduled_date: date) -> dict[str, Any] | None:
         """Ensure a planned run has a route and auto-push to RunGo and/or Garmin Connect."""

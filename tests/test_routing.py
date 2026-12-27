@@ -496,6 +496,55 @@ class RouteServiceAndApiTests(unittest.TestCase):
                 mock_del.assert_called_once()
                 self.assertEqual(mock_del.call_args[0][1], "9001")
 
+    def test_garmin_past_course_cleanup_is_strictly_opt_in_and_preserves_favorites(self) -> None:
+        from datetime import timedelta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "garmin_cleanup.db"
+            settings = self._make_settings(db_path)
+            svc = RunCoachService(db=Database(db_path), settings=settings)
+            ath = svc.db.get_athlete("runner_b")
+            # Default MUST be False so upgrading users never unexpectedly lose courses
+            self.assertFalse(ath.preferences.garmin_cleanup_old_courses)
+
+            today = date.today()
+            yesterday = today - timedelta(days=1)
+            two_days_ago = today - timedelta(days=2)
+            tomorrow = today + timedelta(days=1)
+
+            r_old = svc.db.replace_workout_routes("runner_b", yesterday, [self._sample_route("Oud · 6,0 km")], 52.09, 5.12, "Utrecht")[0]
+            svc.db.set_workout_route_garmin(r_old["route_id"], "7001", "https://connect.garmin.com/modern/course/7001")
+
+            r_fav = svc.db.replace_workout_routes("runner_b", two_days_ago, [self._sample_route("Fav · 7,0 km")], 52.09, 5.12, "Utrecht")[0]
+            svc.db.set_workout_route_garmin(r_fav["route_id"], "7002", "https://connect.garmin.com/modern/course/7002")
+            svc.db.toggle_workout_route_favorite(r_fav["route_id"])
+
+            r_fut = svc.db.replace_workout_routes("runner_b", tomorrow, [self._sample_route("Morgen · 8,0 km")], 52.09, 5.12, "Utrecht")[0]
+            svc.db.set_workout_route_garmin(r_fut["route_id"], "7003", "https://connect.garmin.com/modern/course/7003")
+
+            r_today = svc.db.replace_workout_routes("runner_b", today, [self._sample_route("Vandaag · 8,2 km")], 52.09, 5.12, "Utrecht")[0]
+
+            with (
+                patch.object(svc.garmin, "push_library_available", return_value=True),
+                patch.object(svc.garmin, "push_configured", return_value=True),
+                patch.object(svc.garmin, "upload_course", return_value=("7004", "https://connect.garmin.com/modern/course/7004")),
+                patch.object(svc.garmin, "delete_course", return_value=True) as mock_del,
+            ):
+                # 1. With default False: pushing today's route MUST NOT delete yesterday's course 7001
+                svc.routing.push_route("runner_b", today, exporter_key="garmin", route_id=r_today["route_id"])
+                mock_del.assert_not_called()
+
+                # 2. Opt in: cleanup deletes ONLY past non-favorite 7001; preserves favorite 7002 & future 7003
+                ath.preferences.garmin_cleanup_old_courses = True
+                svc.db.upsert_athlete(ath)
+                removed = svc.routing.cleanup_past_garmin_courses(ath, before_date=today)
+                self.assertEqual(removed, 1)
+                mock_del.assert_called_once()
+                self.assertEqual(mock_del.call_args[0][1], "7001")
+                self.assertEqual(svc.db.get_workout_route(r_old["route_id"])["garmin_course_id"], "")
+                self.assertEqual(svc.db.get_workout_route(r_fav["route_id"])["garmin_course_id"], "7002")
+                self.assertEqual(svc.db.get_workout_route(r_fut["route_id"])["garmin_course_id"], "7003")
+
 
 if __name__ == "__main__":
     unittest.main()

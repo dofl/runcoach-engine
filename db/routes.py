@@ -166,6 +166,39 @@ class RoutesMixin:
                 (garmin_course_id, garmin_course_url, route_id),
             )
 
+    def clear_workout_route_garmin(self, route_id: str) -> None:
+        """Clear stored Garmin course metadata without altering route selection state."""
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE workout_routes
+                SET garmin_course_id = '', garmin_course_url = ''
+                WHERE route_id = ?
+                """,
+                (route_id,),
+            )
+
+    def list_past_garmin_courses(self, athlete_id: str, before_date: date) -> list[dict[str, Any]]:
+        """List non-favorite RunCoach-created Garmin courses strictly older than `before_date`.
+
+        Used exclusively by the opt-in ``garmin_cleanup_old_courses`` preference so only
+        RunCoach-managed courses tracked in SQLite are ever candidates for removal —
+        user-created Garmin Connect courses and favorites are never returned here.
+        """
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM workout_routes
+                WHERE athlete_id = ?
+                  AND scheduled_date < ?
+                  AND garmin_course_id != ''
+                  AND is_favorite = 0
+                ORDER BY scheduled_date ASC
+                """,
+                (athlete_id, before_date.isoformat()),
+            ).fetchall()
+        return [self._row_to_route_dict(r) for r in rows]
+
     def toggle_workout_route_favorite(self, route_id: str) -> bool:
         with self.connect() as conn:
             row = conn.execute(
