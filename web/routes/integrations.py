@@ -99,6 +99,40 @@ def run_audit():
     return see_other(f"/?athlete={aid}&tab=settings&msg=Algoritme-audit+voltooid:+{st}")
 
 
+def _geocode_route_query(query: str) -> tuple[float, float, str] | None:
+    """Resolve a city, street address, or 'lat, lon' string to (lat, lon, label)."""
+    q = query.strip()
+    if not q:
+        return None
+    # 1. Try Open-Meteo / lat,lon parser first (fast, supports "51.45, 5.79" and city names)
+    try:
+        found = resolve_location(q)
+        if found:
+            return found
+    except Exception:
+        pass
+    # 2. Fallback to OSM Nominatim for full street addresses (e.g. "Maliebaan 10, Utrecht")
+    try:
+        resp = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": q, "format": "jsonv2", "limit": 1, "addressdetails": 1},
+            headers={"User-Agent": "RunCoach/1.0 (+self-hosted-adaptive-running-coach)"},
+            timeout=5,
+        )
+        if resp.status_code == 200:
+            rows = resp.json() or []
+            if rows:
+                r = rows[0]
+                addr = r.get("address") or {}
+                town = addr.get("city") or addr.get("town") or addr.get("village") or ""
+                road = addr.get("road") or ""
+                lbl = f"{town} ({road})" if (town and road) else (town or road or q)
+                return float(r["lat"]), float(r["lon"]), str(lbl)[:60]
+    except Exception:
+        pass
+    return None
+
+
 @integrations_bp.post("/actions/route_settings")
 def route_settings():
     _user, aid, _tab, err = _auth_action()
@@ -108,26 +142,64 @@ def route_settings():
     athlete = svc.db.get_athlete(aid)
     if not athlete:
         return see_other("/?tab=settings&msg=Atleet+niet+gevonden.")
+
+    op = (request.form.get("op") or "save").strip()
+    if op == "remove_preset":
+        target_name = (request.form.get("preset_name") or "").strip().lower()
+        athlete.preferences.route_presets = [
+            p for p in (athlete.preferences.route_presets or [])
+            if str(p.get("name") or "").strip().lower() != target_name
+        ]
+        svc.db.upsert_athlete(athlete)
+        return see_other(f"/?athlete={aid}&tab=settings&msg=Startlocatie+verwijderd.")
+
+    query = (request.form.get("route_start_query") or "").strip()[:140]
     name = (request.form.get("route_start_name") or "").strip()[:80]
     raw_lat = (request.form.get("route_start_lat") or "").strip().replace(",", ".")
     raw_lon = (request.form.get("route_start_lon") or "").strip().replace(",", ".")
-    try:
-        lat = float(raw_lat)
-        lon = float(raw_lon)
-        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-            raise ValueError("out of range")
-    except ValueError:
-        return see_other(f"/?athlete={aid}&tab=settings&msg=Ongeldige+startco%C3%B6rdinaten.")
-    athlete.preferences.route_start_name = name or athlete.weather_location or "Start"
+
+    lat: float | None = None
+    lon: float | None = None
+    if query:
+        geo = _geocode_route_query(query)
+        if not geo:
+            return see_other(
+                f"/?athlete={aid}&tab=settings&msg=Locatie+%27{quote_plus(query)}%27+niet+gevonden.+Gebruik+bijv.+plaatsnaam%2C+adres+of+Huidige+locatie."
+            )
+        lat, lon, resolved_name = geo
+        if not name or name.lower() == (athlete.preferences.route_start_name or "").strip().lower():
+            name = resolved_name
+    else:
+        try:
+            lat = float(raw_lat)
+            lon = float(raw_lon)
+            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+                raise ValueError("out of range")
+        except ValueError:
+            return see_other(f"/?athlete={aid}&tab=settings&msg=Ongeldige+startco%C3%B6rdinaten.")
+
+    if op == "add_preset":
+        p_name = name or "Extra locatie"
+        presets = [
+            p for p in (athlete.preferences.route_presets or [])
+            if str(p.get("name") or "").strip().lower() != p_name.lower()
+        ]
+        presets.append({"name": p_name, "lat": round(lat, 6), "lon": round(lon, 6)})
+        athlete.preferences.route_presets = presets[:8]
+        svc.db.upsert_athlete(athlete)
+        return see_other(f"/?athlete={aid}&tab=settings&msg=Extra+startlocatie+%27{quote_plus(p_name)}%27+toegevoegd!")
+
+    athlete.preferences.route_start_name = name or athlete.weather_location or "Thuis"
     athlete.preferences.route_start_lat = round(lat, 6)
     athlete.preferences.route_start_lon = round(lon, 6)
-    if svc.routing.rungo_configured:
+    if svc.routing.rungo_configured_for(athlete):
         athlete.preferences.rungo_enabled = request.form.get("rungo_enabled") == "1"
-        athlete.preferences.rungo_auto_push = (
-            athlete.preferences.rungo_enabled and request.form.get("rungo_auto_push") == "1"
-        )
+    if svc.routing.rungo_configured_for(athlete) or svc.routing.is_garmin_enabled_for(athlete):
+        athlete.preferences.rungo_auto_push = request.form.get("rungo_auto_push") == "1"
     svc.db.upsert_athlete(athlete)
-    return see_other(f"/?athlete={aid}&tab=settings&msg=Route-instellingen+opgeslagen!")
+    return see_other(
+        f"/?athlete={aid}&tab=settings&msg=Startlocatie+ingesteld+op+{quote_plus(athlete.preferences.route_start_name)}!"
+    )
 
 
 @integrations_bp.post("/actions/weather_location")

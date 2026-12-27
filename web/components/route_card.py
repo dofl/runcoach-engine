@@ -95,22 +95,23 @@ def render_route_box(
     km_nl = f"{km_target:.1f}".replace(".", ",")
 
     presets = list(athlete.preferences.route_presets or [])
-    default_start = athlete.preferences.route_start_name or athlete.weather_location or "Start"
-    preset_opts = ""
-    if presets:
-        opts = []
-        for p in presets:
-            pname = str(p.get("name") or "").strip()
-            if not pname:
-                continue
-            sel = " selected" if pname.lower() == default_start.lower() else ""
-            opts.append(f"<option value='{esc(pname)}'{sel}>{esc(pname)}</option>")
-        if opts:
-            preset_opts = (
-                "<select class='rc-route-select rc-route-preset' aria-label='Startlocatie'>"
-                + "".join(opts)
-                + "</select>"
-            )
+    default_start = athlete.preferences.route_start_name or athlete.weather_location or "Thuis"
+    opts = [
+        f"<option value='' selected>{esc(default_start)}</option>",
+        "<option value='__current__'>Huidige locatie (GPS)</option>",
+    ]
+    seen_names = {default_start.strip().lower()}
+    for p in presets:
+        pname = str(p.get("name") or "").strip()
+        if not pname or pname.lower() in seen_names:
+            continue
+        seen_names.add(pname.lower())
+        opts.append(f"<option value='{esc(pname)}'>{esc(pname)}</option>")
+    preset_opts = (
+        "<select class='rc-route-select rc-route-preset' aria-label='Startlocatie'>"
+        + "".join(opts)
+        + "</select>"
+    )
 
     dir_select = (
         "<select class='rc-route-select rc-route-dir' aria-label='Voorkeursrichting'>"

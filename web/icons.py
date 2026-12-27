@@ -143,6 +143,11 @@ _ICONS: dict[str, str] = {
         '<path d="M13.5 8.2c-.8-.3-1.8-.1-2.4.5l-2.6 2.6a1 1 0 0 0 1.4 1.4l1.8-1.8 1.4.6-2.4 4.1-3.3-.6a1.1 1.1 0 0 0-.4 2.2l4.2.8c.5.1 1-.1 1.3-.6l1.7-2.9 2 1.7-.9 3.6a1.1 1.1 0 0 0 2.1.5l1.2-4.6c.1-.5-.1-1-.5-1.3l-2.7-2.2 1.1-1.9 1.7 1.3c.3.2.7.3 1.1.2l2.1-.6a1 1 0 1 0-.6-1.9l-1.5.4-2.1-1.6c-.4-.3-.9-.5-1.4-.6l-1.3-.3z"/>'
         '</svg>'
     ),
+    "map_pin": (
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>'
+    ),
 }
 
 

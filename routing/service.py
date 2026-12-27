@@ -138,6 +138,9 @@ class RouteService:
         preset_name: str = "",
         seed: int | None = None,
         distance_override_m: float | None = None,
+        start_lat: float | None = None,
+        start_lon: float | None = None,
+        start_name: str = "",
     ) -> list[dict[str, Any]]:
         """Generate `count` scored running loops for a planned workout and persist them."""
         athlete = self.db.get_athlete(athlete_id)
@@ -149,7 +152,14 @@ class RouteService:
 
         target_m = float(distance_override_m or (w.estimated_distance_m if w else 7000))
         bucket = w.intensity_bucket if w else "easy"
-        start = self.resolve_start_location(athlete, preset_name=preset_name)
+        if start_lat is not None and start_lon is not None:
+            start = StartLocation(
+                lat=float(start_lat),
+                lon=float(start_lon),
+                name=(start_name or "Huidige locatie").strip()[:80],
+            )
+        else:
+            start = self.resolve_start_location(athlete, preset_name=preset_name)
         recent_bearings = self.db.list_recent_route_bearings(athlete_id, limit=4)
 
         # Clean up any previously pushed (non-favorite) RunGo or Garmin routes for this date

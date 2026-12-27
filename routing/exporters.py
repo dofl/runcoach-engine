@@ -523,10 +523,8 @@ class GarminCourseExporter:
         athlete = self._db.get_athlete(athlete_id) if athlete_id else None
         if not athlete:
             raise RouteExportError(f"Onbekende atleet: {athlete_id}")
-        tcx_bytes = build_tcx_xml(name, route.track, route.waypoints).encode("utf-8")
-        gpx_bytes = build_gpx_xml(name, route.track, route.waypoints).encode("utf-8")
         try:
-            cid, url = self._garmin.upload_course(athlete, name=name, tcx_bytes=tcx_bytes, gpx_bytes=gpx_bytes)
+            cid, url = self._garmin.upload_course(athlete, name=name, track=route.track)
         except Exception as exc:
             raise RouteExportError(str(exc)) from exc
         return RouteExportResult(exporter_key=self.key, external_id=cid, url=url)

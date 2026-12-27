@@ -245,30 +245,56 @@ def render_settings_view(
             </div>
             <span class="pill {'pill-green' if (service.routing.is_rungo_enabled_for(athlete) or service.routing.is_garmin_enabled_for(athlete)) else 'pill-neutral'}">{' · '.join(e.label for e in service.routing.available_exporters(athlete))}</span>
           </div>
-          <form method="post" action="/actions/route_settings">
+          <form method="post" action="/actions/route_settings" id="rc-route-settings-form">
             <input type="hidden" name="athlete_id" value="{aid}">
-            <label class="fld">Standaard startlocatie (naam)</label>
-            <input type="text" name="route_start_name" value="{esc(athlete.preferences.route_start_name or athlete.weather_location)}" placeholder="Bijv. Thuis">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+              <label class="fld" style="margin:0">Adres, plaats of coördinaten zoeken</label>
+              <button type="button" class="btn btn-subtle btn-sm" data-rc-gps-fill="#rc-route-settings-form">
+                {icon('map_pin')} <span>Gebruik huidige locatie</span>
+              </button>
+            </div>
+            <input type="text" name="route_start_query" value="" placeholder="Bijv. straatnaam + plaats, woonplaats of 52.0907, 5.1214">
             <div class="grid-2" style="gap:10px;margin-top:8px">
               <div>
-                <label class="fld">Start Latitude</label>
-                <input type="text" name="route_start_lat" class="tnum" value="{f'{athlete.preferences.route_start_lat:.5f}' if athlete.preferences.route_start_lat is not None else f'{athlete.weather_lat:.5f}'}" placeholder="52.09070">
+                <label class="fld">Naam standaard startpunt</label>
+                <input type="text" name="route_start_name" value="{esc(athlete.preferences.route_start_name or athlete.weather_location or 'Thuis')}" placeholder="Bijv. Thuis">
               </div>
-              <div>
-                <label class="fld">Start Longitude</label>
-                <input type="text" name="route_start_lon" class="tnum" value="{f'{athlete.preferences.route_start_lon:.5f}' if athlete.preferences.route_start_lon is not None else f'{athlete.weather_lon:.5f}'}" placeholder="5.12140">
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                <div>
+                  <label class="fld">Latitude</label>
+                  <input type="text" name="route_start_lat" class="tnum" value="{f'{athlete.preferences.route_start_lat:.5f}' if athlete.preferences.route_start_lat is not None else f'{athlete.weather_lat:.5f}'}" placeholder="52.09070">
+                </div>
+                <div>
+                  <label class="fld">Longitude</label>
+                  <input type="text" name="route_start_lon" class="tnum" value="{f'{athlete.preferences.route_start_lon:.5f}' if athlete.preferences.route_start_lon is not None else f'{athlete.weather_lon:.5f}'}" placeholder="5.12140">
+                </div>
               </div>
             </div>
+            <p class="muted" style="font-size:12px;margin:6px 0 0">Tip: op de routekaart kun je altijd ook direct <strong>Huidige locatie (GPS)</strong> kiezen voor een rondje vanaf waar je op dat moment bent.</p>
             {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;cursor:pointer">
               <input type="checkbox" name="rungo_enabled" value="1" {'checked' if athlete.preferences.rungo_enabled else ''}>
-              <span><strong>RunGo inschakelen (optioneel)</strong> · direct pushen voor spraaknavigatie op Apple Watch</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
+              <span><strong>RunGo inschakelen (optioneel)</strong> · direct pushen voor spraaknavigatie op Apple Watch / iPhone</span>
+            </label>''' if service.routing.rungo_configured_for(athlete) else ''}
+            {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
               <input type="checkbox" name="rungo_auto_push" value="1" {'checked' if athlete.preferences.rungo_auto_push else ''}>
-              <span>Automatisch beste route klaarzetten in RunGo op loopdagen (07:30)</span>
-            </label>''' if service.routing.rungo_configured_for(athlete) else "<p class='muted' style='font-size:12px;margin:10px 0 0'>Optionele RunGo-push is niet geconfigureerd voor dit profiel (stel <code>RUNCOACH_RUNGO_EMAIL</code>/<code>PASSWORD</code> of <code>RUNCOACH_RUNGO_EMAIL_&lt;ATLEET&gt;</code> in). GPX &amp; TCX werken altijd.</p>"}
-            <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Route-instellingen opslaan</button>
+              <span>Automatisch beste route klaarzetten op loopdagen (07:30) in {'Garmin Connect &amp; RunGo' if (service.routing.is_garmin_enabled_for(athlete) and service.routing.rungo_configured_for(athlete)) else ('Garmin Connect' if service.routing.is_garmin_enabled_for(athlete) else 'RunGo')}</span>
+            </label>''' if (service.routing.rungo_configured_for(athlete) or service.routing.is_garmin_enabled_for(athlete)) else "<p class='muted' style='font-size:12px;margin:10px 0 0'>GPX &amp; TCX downloads werken altijd. Koppel Garmin Connect hierboven (of stel optioneel RunGo in) voor 1-klik push.</p>"}
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+              <button class="btn btn-primary btn-sm" type="submit" name="op" value="save">Startlocatie opslaan</button>
+              <button class="btn btn-subtle btn-sm" type="submit" name="op" value="add_preset">+ Bewaar als extra locatie</button>
+            </div>
           </form>
+          {(''.join(
+              f"<form method='post' action='/actions/route_settings' style='display:inline-flex;align-items:center;gap:6px;margin:10px 6px 0 0;padding:4px 10px;border-radius:999px;background:var(--surface-alt);border:1px solid var(--border);font-size:12px'>"
+              f"<input type='hidden' name='athlete_id' value='{aid}'>"
+              f"<input type='hidden' name='op' value='remove_preset'>"
+              f"<input type='hidden' name='preset_name' value='{esc(str(p.get('name') or ''))}'>"
+              f"<span>{esc(str(p.get('name') or ''))}</span>"
+              f"<button type='submit' title='Verwijder' style='background:none;border:none;color:var(--text-3);cursor:pointer;padding:0;font-weight:700;line-height:1'>&times;</button>"
+              f"</form>"
+              for p in (athlete.preferences.route_presets or [])
+              if str(p.get('name') or '').strip()
+          )) if athlete.preferences.route_presets else ''}
         </div>
 
         <div class="card" style="margin-bottom:0">

@@ -6,6 +6,7 @@ import json
 import logging
 from datetime import date
 
+import requests
 from flask import Blueprint, Response, request
 
 from web.components.route_card import serialize_route_for_ui
@@ -133,6 +134,14 @@ def api_generate_routes():
     bearing = float(pref_b) if pref_b is not None and str(pref_b).strip() != "" else None
     dist_ov = body.get("distance_m")
     dist_m = float(dist_ov) if dist_ov is not None and str(dist_ov).strip() != "" else None
+    raw_slat = body.get("start_lat")
+    raw_slon = body.get("start_lon")
+    start_lat = float(raw_slat) if raw_slat is not None and str(raw_slat).strip() != "" else None
+    start_lon = float(raw_slon) if raw_slon is not None and str(raw_slon).strip() != "" else None
+    if start_lat is not None and start_lon is not None:
+        if not (-90.0 <= start_lat <= 90.0 and -180.0 <= start_lon <= 180.0):
+            return _json_response({"error": "invalid_coordinates"}, 400)
+    start_name = str(body.get("start_name") or "").strip()[:80]
     svc = get_service()
     athlete = svc.db.get_athlete(aid)
     try:
@@ -143,6 +152,9 @@ def api_generate_routes():
             preset_name=preset,
             preferred_bearing=bearing,
             distance_override_m=dist_m,
+            start_lat=start_lat,
+            start_lon=start_lon,
+            start_name=start_name,
         )
     except Exception as exc:
         log.warning("Route generation failed for %s on %s: %s", aid, raw_date, exc)
@@ -244,3 +256,46 @@ def api_push_route():
         "garmin_enabled": bool(athlete and svc.routing.is_garmin_enabled_for(athlete)),
         "routes": [serialize_route_for_ui(r) for r in routes],
     })
+
+
+@routes_api_bp.get("/api/routes/reverse-geocode")
+def api_reverse_geocode():
+    """Resolve GPS lat/lon to a friendly Dutch place/street label (best effort)."""
+    user = current_user()
+    if not user:
+        return _json_response({"error": "unauthorized"}, 401)
+    try:
+        lat = float((request.args.get("lat") or "").replace(",", "."))
+        lon = float((request.args.get("lon") or "").replace(",", "."))
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            raise ValueError("out of range")
+    except ValueError:
+        return _json_response({"error": "invalid_coordinates"}, 400)
+    label = "Huidige locatie"
+    try:
+        resp = requests.get(
+            "https://nominatim.openstreetmap.org/reverse",
+            params={"lat": f"{lat:.6f}", "lon": f"{lon:.6f}", "format": "jsonv2", "zoom": 16},
+            headers={"User-Agent": "RunCoach/1.0 (+self-hosted-adaptive-running-coach)"},
+            timeout=4,
+        )
+        if resp.status_code == 200:
+            addr = (resp.json() or {}).get("address") or {}
+            town = (
+                addr.get("city")
+                or addr.get("town")
+                or addr.get("village")
+                or addr.get("municipality")
+                or addr.get("suburb")
+                or ""
+            )
+            road = addr.get("road") or ""
+            if town and road:
+                label = f"{town} ({road})"[:60]
+            elif town:
+                label = str(town)[:60]
+            elif road:
+                label = str(road)[:60]
+    except Exception:
+        pass
+    return _json_response({"ok": True, "name": label, "lat": round(lat, 6), "lon": round(lon, 6)})

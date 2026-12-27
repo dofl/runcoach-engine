@@ -1455,8 +1455,67 @@ document.addEventListener('click', (e) => {
     });
   }
 
-  // Event delegation for Generate / Select / Push to RunGo / Favorite
+  function getCurrentGpsPosition() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error('GPS-locatie wordt niet ondersteund door deze browser.'));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+        (err) => {
+          const msg = err && err.code === 1
+            ? 'Locatietoegang geweigerd — sta locatie toe voor RunCoach in je browser/iPhone.'
+            : 'Kon huidige GPS-locatie niet bepalen. Probeer buiten of opnieuw.';
+          reject(new Error(msg));
+        },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+      );
+    });
+  }
+
+  async function reverseGeocodeLabel(lat, lon) {
+    try {
+      const resp = await fetch(`/api/routes/reverse-geocode?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`);
+      if (resp.ok) {
+        const d = await resp.json();
+        if (d && d.name) return d.name;
+      }
+    } catch (_e) {}
+    return 'Huidige locatie';
+  }
+
+  // Event delegation for Generate / Select / Push / Favorite / Settings GPS fill
   document.addEventListener('click', async (ev) => {
+    const gpsFillBtn = ev.target.closest('[data-rc-gps-fill]');
+    if (gpsFillBtn) {
+      const formSel = gpsFillBtn.getAttribute('data-rc-gps-fill');
+      const form = formSel ? document.querySelector(formSel) : gpsFillBtn.closest('form');
+      if (!form) return;
+      const origHtml = gpsFillBtn.innerHTML;
+      gpsFillBtn.disabled = true;
+      gpsFillBtn.innerHTML = '<span class="rc-spinner" aria-hidden="true"></span> Locatie...';
+      try {
+        const pos = await getCurrentGpsPosition();
+        const label = await reverseGeocodeLabel(pos.lat, pos.lon);
+        const latIn = form.querySelector('input[name="route_start_lat"]');
+        const lonIn = form.querySelector('input[name="route_start_lon"]');
+        const nameIn = form.querySelector('input[name="route_start_name"]');
+        const qIn = form.querySelector('input[name="route_start_query"]');
+        if (latIn) latIn.value = pos.lat.toFixed(5);
+        if (lonIn) lonIn.value = pos.lon.toFixed(5);
+        if (nameIn) nameIn.value = label;
+        if (qIn) qIn.value = '';
+        if (window.showToast) window.showToast(`Huidige locatie ingevuld: ${label}. Klik op Startlocatie opslaan.`);
+      } catch (err) {
+        if (window.showToast) window.showToast(err.message, true);
+      } finally {
+        gpsFillBtn.disabled = false;
+        gpsFillBtn.innerHTML = origHtml;
+      }
+      return;
+    }
+
     const genBtn = ev.target.closest('.rc-btn-gen');
     if (genBtn) {
       const box = genBtn.closest('.rc-route-box');
@@ -1469,14 +1528,24 @@ document.addEventListener('click', (e) => {
       genBtn.innerHTML = '<span class="rc-spinner" aria-hidden="true"></span> Zoeken...';
       if (statusEl) {
         statusEl.style.display = 'block';
-        statusEl.textContent = '3 hardlooplussen berekenen & controleren op drukke wegen (~10-15 sec)...';
+        statusEl.textContent = '3 buitengebied-lussen berekenen (~15-25 sec)...';
       }
       try {
+        const selPreset = presetSel ? presetSel.value : '';
         const payload = {
           athlete_id: box.dataset.athleteId,
           date: box.dataset.date,
-          preset: presetSel ? presetSel.value : '',
+          preset: selPreset === '__current__' ? '' : selPreset,
         };
+        if (selPreset === '__current__') {
+          if (statusEl) statusEl.textContent = 'Huidige GPS-locatie opvragen...';
+          const pos = await getCurrentGpsPosition();
+          const gpsLabel = await reverseGeocodeLabel(pos.lat, pos.lon);
+          payload.start_lat = pos.lat;
+          payload.start_lon = pos.lon;
+          payload.start_name = gpsLabel;
+          if (statusEl) statusEl.textContent = `3 buitengebied-lussen berekenen vanaf ${gpsLabel} (~15-25 sec)...`;
+        }
         if (dirSel && dirSel.value !== '') {
           payload.preferred_bearing = Number(dirSel.value);
         }

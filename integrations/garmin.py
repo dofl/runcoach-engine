@@ -24,7 +24,6 @@ import hashlib
 import json
 import logging
 import os
-import tempfile
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -544,64 +543,79 @@ class GarminClient:
         self,
         athlete: Athlete,
         name: str,
-        tcx_bytes: bytes,
-        gpx_bytes: bytes | None = None,
+        track: list[dict[str, float]],
     ) -> tuple[str, str]:
         """Upload a running route as a Garmin Connect Course and queue it for the watch.
 
-        Prefers TCX (so embedded <CoursePoint> turn cues + street names carry over to Garmin
-        Forerunner / Fenix devices and Garmin Connect iOS audio prompts), falling back to GPX
-        if Garmin rejects the TCX import. Returns ``(course_id, course_url)``.
+        Builds Garmin's native CourseDTO (activityTypePk=1 running, rulePK=2 private,
+        hasTurnDetectionDisabled=False so Garmin generates native turn-by-turn cues in FIT),
+        saves it via ``POST /course-service/course``, and queues it onto the athlete's
+        last-used Garmin device via ``devicemessage-service``.
+        Returns ``(course_id, course_url)``.
         """
         if not self.push_configured(athlete):
             raise GarminError("Garmin Connect is niet gekoppeld voor dit profiel (Instellingen -> Garmin Connect).")
+        if not track or len(track) < 2:
+            raise GarminError("Route heeft te weinig GPS-punten voor Garmin Connect.")
+
+        from routing.geometry import cumulative_distances_m
 
         api = self._push_api(athlete)
         clean_name = (name or "RunCoach Route").strip()[:48]
-        attempts: list[tuple[str, bytes]] = [(".tcx", tcx_bytes)]
-        if gpx_bytes:
-            attempts.append((".gpx", gpx_bytes))
+        pts = [(float(p["Lat"]), float(p["Lon"])) for p in track]
+        cum = cumulative_distances_m(pts)
+        total_m = round(cum[-1], 2)
+        elevs = [float(p.get("Ele", 25.0)) for p in track]
+        gain = sum(max(0.0, elevs[i] - elevs[i - 1]) for i in range(1, len(elevs)))
+        loss = sum(max(0.0, elevs[i - 1] - elevs[i]) for i in range(1, len(elevs)))
 
-        imported: Any = None
-        last_exc: Exception | None = None
-        for ext, payload_bytes in attempts:
-            tmp_path: Path | None = None
-            try:
-                with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tf:
-                    tf.write(payload_bytes)
-                    tmp_path = Path(tf.name)
-                imported = api.import_course(str(tmp_path))
-                if isinstance(imported, dict) and imported:
-                    break
-            except Exception as exc:
-                last_exc = exc
-                logger.info("Garmin import_course (%s) failed: %s", ext, exc)
-            finally:
-                if tmp_path and tmp_path.exists():
-                    try:
-                        tmp_path.unlink()
-                    except OSError:
-                        pass
-
-        if not isinstance(imported, dict) or not imported:
-            raise GarminError(f"Garmin koers importeren mislukt: {last_exc or 'leeg antwoord'}")
-
-        # /course-service/course/import typically returns a parsed draft course without courseId;
-        # persist it permanently via POST /course-service/course (activityTypePk=1 -> running).
-        cid = imported.get("courseId")
+        geo_points = [
+            {
+                "latitude": round(pts[i][0], 6),
+                "longitude": round(pts[i][1], 6),
+                "elevation": round(elevs[i], 1),
+                "distance": round(cum[i], 2),
+                "timestamp": None,
+            }
+            for i in range(len(pts))
+        ]
+        payload = {
+            "courseName": clean_name,
+            "activityTypePk": 1,
+            "rulePK": 2,
+            "sourceTypeId": 3,
+            "elevationSource": 2,
+            "distanceMeter": total_m,
+            "elevationGainMeter": round(gain, 1),
+            "elevationLossMeter": round(loss, 1),
+            "openStreetMap": False,
+            "matchedToSegments": False,
+            "includeLaps": False,
+            "hasTurnDetectionDisabled": False,
+            "favorite": False,
+            "coordinateSystem": "WGS84",
+            "startPoint": geo_points[0],
+            "courseLines": [
+                {
+                    "sortOrder": 1,
+                    "numberOfPoints": len(geo_points),
+                    "distanceInMeters": total_m,
+                    "bearing": 0.0,
+                    "points": None,
+                    "coordinateSystem": None,
+                    "originalCoordinateSystem": None,
+                }
+            ],
+            "geoPoints": geo_points,
+            "coursePoints": [],
+        }
+        created = api.create_course(payload)
+        cid = created.get("courseId") if isinstance(created, dict) else None
         if not cid:
-            draft = dict(imported)
-            draft["courseName"] = clean_name
-            draft.setdefault("activityTypePk", 1)
-            draft.setdefault("rulePK", 2)  # private
-            created = api.create_course(draft)
-            if isinstance(created, dict):
-                cid = created.get("courseId")
-        if not cid:
-            raise GarminError(f"Garmin koers opslaan gaf geen courseId terug: {str(imported)[:200]}")
+            raise GarminError(f"Garmin koers opslaan gaf geen courseId terug: {str(created)[:200]}")
 
         cid_str = str(cid)
-        # Best-effort: queue the new course onto the athlete's last-used Garmin watch
+        # Best-effort: queue the new FIT course directly onto the athlete's last-used Garmin watch
         try:
             dev_info = api.get_device_last_used() or {}
             dev_id = dev_info.get("userDeviceId")
