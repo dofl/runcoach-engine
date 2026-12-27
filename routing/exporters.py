@@ -481,3 +481,60 @@ class RunGoExporter:
             return False
         resp = self._request_with_reauth("DELETE", f"/classes/Route/{external_id}", athlete_id=athlete_id)
         return resp.status_code in (200, 204, 404)
+
+
+class GarminCourseExporter:
+    """Optional Garmin Connect Course exporter (sends routes directly to Garmin watches).
+
+    Active for an athlete when ``athlete.watch_platform == "garmin"``, the optional
+    ``garminconnect`` package is installed, and the athlete has completed the one-time
+    Garmin Connect login under Instellingen -> Garmin Connect.
+    """
+
+    key = "garmin"
+    label = "Garmin Connect"
+    supports_push = True
+    file_extension = "tcx"
+    content_type = "application/vnd.garmin.tcx+xml; charset=utf-8"
+
+    def __init__(self, garmin_client: Any = None, db: Any = None) -> None:
+        self._garmin = garmin_client
+        self._db = db
+
+    def is_available_for(self, athlete: Athlete) -> bool:
+        if not self._garmin or athlete.watch_platform != "garmin":
+            return False
+        return bool(self._garmin.push_library_available() and self._garmin.push_configured(athlete))
+
+    def serialize(self, route: GeneratedRoute, name: str, description: str = "") -> bytes:
+        return build_tcx_xml(name, route.track, route.waypoints).encode("utf-8")
+
+    def push(
+        self,
+        route: GeneratedRoute,
+        name: str,
+        *,
+        location: str = "",
+        description: str = "",
+        athlete_id: str = "",
+    ) -> RouteExportResult:
+        if not self._garmin or not self._db:
+            raise RouteExportError("Garmin Connect exporter is niet geconfigureerd.")
+        athlete = self._db.get_athlete(athlete_id) if athlete_id else None
+        if not athlete:
+            raise RouteExportError(f"Onbekende atleet: {athlete_id}")
+        tcx_bytes = build_tcx_xml(name, route.track, route.waypoints).encode("utf-8")
+        gpx_bytes = build_gpx_xml(name, route.track, route.waypoints).encode("utf-8")
+        try:
+            cid, url = self._garmin.upload_course(athlete, name=name, tcx_bytes=tcx_bytes, gpx_bytes=gpx_bytes)
+        except Exception as exc:
+            raise RouteExportError(str(exc)) from exc
+        return RouteExportResult(exporter_key=self.key, external_id=cid, url=url)
+
+    def delete(self, external_id: str, *, athlete_id: str = "") -> bool:
+        if not external_id or not self._garmin or not self._db or not athlete_id:
+            return False
+        athlete = self._db.get_athlete(athlete_id)
+        if not athlete:
+            return False
+        return bool(self._garmin.delete_course(athlete, external_id))

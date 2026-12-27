@@ -24,6 +24,7 @@ import hashlib
 import json
 import logging
 import os
+import tempfile
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -537,3 +538,107 @@ class GarminClient:
             athlete.athlete_id,
         )
         return pushed
+
+    # ------------------------------------------------------------------ courses: Garmin Connect
+    def upload_course(
+        self,
+        athlete: Athlete,
+        name: str,
+        tcx_bytes: bytes,
+        gpx_bytes: bytes | None = None,
+    ) -> tuple[str, str]:
+        """Upload a running route as a Garmin Connect Course and queue it for the watch.
+
+        Prefers TCX (so embedded <CoursePoint> turn cues + street names carry over to Garmin
+        Forerunner / Fenix devices and Garmin Connect iOS audio prompts), falling back to GPX
+        if Garmin rejects the TCX import. Returns ``(course_id, course_url)``.
+        """
+        if not self.push_configured(athlete):
+            raise GarminError("Garmin Connect is niet gekoppeld voor dit profiel (Instellingen -> Garmin Connect).")
+
+        api = self._push_api(athlete)
+        clean_name = (name or "RunCoach Route").strip()[:48]
+        attempts: list[tuple[str, bytes]] = [(".tcx", tcx_bytes)]
+        if gpx_bytes:
+            attempts.append((".gpx", gpx_bytes))
+
+        imported: Any = None
+        last_exc: Exception | None = None
+        for ext, payload_bytes in attempts:
+            tmp_path: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tf:
+                    tf.write(payload_bytes)
+                    tmp_path = Path(tf.name)
+                imported = api.import_course(str(tmp_path))
+                if isinstance(imported, dict) and imported:
+                    break
+            except Exception as exc:
+                last_exc = exc
+                logger.info("Garmin import_course (%s) failed: %s", ext, exc)
+            finally:
+                if tmp_path and tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
+
+        if not isinstance(imported, dict) or not imported:
+            raise GarminError(f"Garmin koers importeren mislukt: {last_exc or 'leeg antwoord'}")
+
+        # /course-service/course/import typically returns a parsed draft course without courseId;
+        # persist it permanently via POST /course-service/course (activityTypePk=1 -> running).
+        cid = imported.get("courseId")
+        if not cid:
+            draft = dict(imported)
+            draft["courseName"] = clean_name
+            draft.setdefault("activityTypePk", 1)
+            draft.setdefault("rulePK", 2)  # private
+            created = api.create_course(draft)
+            if isinstance(created, dict):
+                cid = created.get("courseId")
+        if not cid:
+            raise GarminError(f"Garmin koers opslaan gaf geen courseId terug: {str(imported)[:200]}")
+
+        cid_str = str(cid)
+        # Best-effort: queue the new course onto the athlete's last-used Garmin watch
+        try:
+            dev_info = api.get_device_last_used() or {}
+            dev_id = dev_info.get("userDeviceId")
+            if dev_id:
+                api.client.post(
+                    "connectapi",
+                    api.garmin_connect_devicemessage_url,
+                    json=[
+                        {
+                            "deviceId": int(dev_id),
+                            "messageUrl": f"course-service/course/fit/{cid_str}/0?elevation=true",
+                            "messageType": "courses",
+                            "groupName": None,
+                            "messageName": clean_name,
+                            "priority": 1,
+                            "fileType": "FIT",
+                            "metaDataId": int(cid_str),
+                        }
+                    ],
+                    api=True,
+                )
+        except Exception as exc:
+            logger.info("Garmin send course %s to device failed (best effort): %s", cid_str, exc)
+
+        self._save_tokens(athlete.athlete_id, api)
+        url = f"https://connect.garmin.com/modern/course/{cid_str}"
+        return cid_str, url
+
+    def delete_course(self, athlete: Athlete, course_id: str) -> bool:
+        """Delete a Garmin Connect course by ID (best effort)."""
+        if not course_id or not self.push_configured(athlete):
+            return False
+        try:
+            api = self._push_api(athlete)
+            api.delete_course(course_id)
+            self._save_tokens(athlete.athlete_id, api)
+            return True
+        except Exception as exc:
+            logger.info("Garmin delete_course %s failed: %s", course_id, exc)
+            return False

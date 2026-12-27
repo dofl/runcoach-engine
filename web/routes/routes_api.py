@@ -84,6 +84,7 @@ def api_list_workout_routes(athlete_id: str, date_str: str):
     return _json_response({
         "ok": True,
         "rungo_enabled": bool(athlete and svc.routing.is_rungo_enabled_for(athlete)),
+        "garmin_enabled": bool(athlete and svc.routing.is_garmin_enabled_for(athlete)),
         "routes": [serialize_route_for_ui(r) for r in routes],
     })
 
@@ -149,6 +150,7 @@ def api_generate_routes():
     return _json_response({
         "ok": True,
         "rungo_enabled": bool(athlete and svc.routing.is_rungo_enabled_for(athlete)),
+        "garmin_enabled": bool(athlete and svc.routing.is_garmin_enabled_for(athlete)),
         "routes": [serialize_route_for_ui(r) for r in routes],
     })
 
@@ -175,6 +177,7 @@ def api_select_route():
     return _json_response({
         "ok": True,
         "rungo_enabled": bool(athlete and svc.routing.is_rungo_enabled_for(athlete)),
+        "garmin_enabled": bool(athlete and svc.routing.is_garmin_enabled_for(athlete)),
         "routes": [serialize_route_for_ui(r) for r in routes],
     })
 
@@ -203,6 +206,7 @@ def api_toggle_route_favorite():
         "ok": True,
         "is_favorite": is_fav,
         "rungo_enabled": bool(athlete and svc.routing.is_rungo_enabled_for(athlete)),
+        "garmin_enabled": bool(athlete and svc.routing.is_garmin_enabled_for(athlete)),
         "routes": [serialize_route_for_ui(r) for r in routes],
     })
 
@@ -234,6 +238,9 @@ def api_push_route():
         "exporter": exporter,
         "rungo_url": pushed.get("rungo_url") or "",
         "rungo_route_id": pushed.get("rungo_route_id") or "",
+        "garmin_course_url": pushed.get("garmin_course_url") or "",
+        "garmin_course_id": pushed.get("garmin_course_id") or "",
         "rungo_enabled": bool(athlete and svc.routing.is_rungo_enabled_for(athlete)),
+        "garmin_enabled": bool(athlete and svc.routing.is_garmin_enabled_for(athlete)),
         "routes": [serialize_route_for_ui(r) for r in routes],
     })

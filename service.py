@@ -48,7 +48,7 @@ class RunCoachService:
         self.strava = StravaClient(self.db, self.settings)
         self.intervals = IntervalsClient(self.db)
         self.garmin = GarminClient(self.db, self.settings.db_path.parent)
-        self.routing = RouteService(self.db, self.settings)
+        self.routing = RouteService(self.db, self.settings, garmin_client=self.garmin)
         # Generic watch layer: all reads/pushes go through here (see integrations/watch_providers.py)
         self.watch = WatchSync(self.db, [garmin_connect_provider(self.garmin), intervals_provider(self.intervals)])
         self._athlete_locks: dict[str, threading.RLock] = {}

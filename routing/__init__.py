@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from routing.exporters import (
+    GarminCourseExporter,
     GpxExporter,
     RouteExportError,
     RunGoExporter,
@@ -29,6 +30,7 @@ from routing.valhalla import DEFAULT_VALHALLA_URL, ValhallaRouter, build_turn_wa
 
 __all__ = [
     "DEFAULT_VALHALLA_URL",
+    "GarminCourseExporter",
     "GeneratedRoute",
     "GpxExporter",
     "RouteExportError",

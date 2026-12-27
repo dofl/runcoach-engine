@@ -8,7 +8,13 @@ from typing import Any
 from config import Settings
 from db import Database
 from models import Athlete
-from routing.exporters import GpxExporter, RouteExportError, RunGoExporter, TcxExporter
+from routing.exporters import (
+    GarminCourseExporter,
+    GpxExporter,
+    RouteExportError,
+    RunGoExporter,
+    TcxExporter,
+)
 from routing.models import GeneratedRoute, RouteExporter, StartLocation
 from routing.valhalla import DEFAULT_VALHALLA_URL, ValhallaRouter
 
@@ -28,6 +34,7 @@ class RouteService:
         *,
         router: ValhallaRouter | None = None,
         exporters: list[RouteExporter] | None = None,
+        garmin_client: Any = None,
     ) -> None:
         self.db = db
         self.settings = settings
@@ -44,6 +51,7 @@ class RouteService:
                 GpxExporter(),
                 TcxExporter(),
                 RunGoExporter(email=rg_email, password=rg_pass, accounts=rg_accounts),
+                GarminCourseExporter(garmin_client=garmin_client, db=db),
             ]
         self._exporters: dict[str, RouteExporter] = {e.key: e for e in exp_list}
 
@@ -51,6 +59,11 @@ class RouteService:
     def rungo(self) -> RunGoExporter | None:
         exp = self._exporters.get("rungo")
         return exp if isinstance(exp, RunGoExporter) else None
+
+    @property
+    def garmin_exporter(self) -> GarminCourseExporter | None:
+        exp = self._exporters.get("garmin")
+        return exp if isinstance(exp, GarminCourseExporter) else None
 
     @property
     def rungo_configured(self) -> bool:
@@ -70,6 +83,10 @@ class RouteService:
     def is_rungo_enabled_for(self, athlete: Athlete) -> bool:
         rg = self.rungo
         return bool(rg and rg.is_available_for(athlete))
+
+    def is_garmin_enabled_for(self, athlete: Athlete) -> bool:
+        gm = self.garmin_exporter
+        return bool(gm and gm.is_available_for(athlete))
 
     def resolve_start_location(self, athlete: Athlete, preset_name: str = "") -> StartLocation:
         """Resolve start (lat, lon, name) from explicit preset, saved preferences, or weather coords."""
@@ -135,13 +152,22 @@ class RouteService:
         start = self.resolve_start_location(athlete, preset_name=preset_name)
         recent_bearings = self.db.list_recent_route_bearings(athlete_id, limit=4)
 
-        # Clean up any previously pushed (non-favorite) RunGo route for this date
+        # Clean up any previously pushed (non-favorite) RunGo or Garmin routes for this date
+        old_routes = self.db.list_workout_routes(athlete_id, scheduled_date)
         rg = self.rungo
         if rg and rg.configured_for(athlete_id):
-            for old in self.db.list_workout_routes(athlete_id, scheduled_date):
+            for old in old_routes:
                 if old.get("rungo_route_id") and not old.get("is_favorite"):
                     try:
                         rg.delete(old["rungo_route_id"], athlete_id=athlete_id)
+                    except Exception:
+                        pass
+        gm = self.garmin_exporter
+        if gm and gm.is_available_for(athlete):
+            for old in old_routes:
+                if old.get("garmin_course_id") and not old.get("is_favorite"):
+                    try:
+                        gm.delete(old["garmin_course_id"], athlete_id=athlete_id)
                     except Exception:
                         pass
 
@@ -228,18 +254,25 @@ class RouteService:
         if not rt or rt["athlete_id"] != athlete_id:
             raise ValueError("Route niet gevonden.")
 
-        # Idempotent return if already pushed to RunGo
+        # Idempotent return if already pushed to this exporter
         if exporter_key == "rungo" and rt.get("rungo_route_id") and rt.get("rungo_url"):
             self.db.select_workout_route(athlete_id, scheduled_date, rt["route_id"])
             return rt
+        if exporter_key == "garmin" and rt.get("garmin_course_id") and rt.get("garmin_course_url"):
+            self.db.select_workout_route(athlete_id, scheduled_date, rt["route_id"])
+            return rt
 
-        # Clean up any previously pushed non-favorite RunGo route for this date
-        if exporter_key == "rungo":
+        # Clean up any previously pushed non-favorite cloud route for this date
+        if exporter_key in ("rungo", "garmin"):
+            id_col = "rungo_route_id" if exporter_key == "rungo" else "garmin_course_id"
             for other in self.db.list_workout_routes(athlete_id, scheduled_date):
-                if other["route_id"] != rt["route_id"] and other.get("rungo_route_id") and not other.get("is_favorite"):
+                if other["route_id"] != rt["route_id"] and other.get(id_col) and not other.get("is_favorite"):
                     try:
-                        exp.delete(other["rungo_route_id"], athlete_id=athlete_id)
-                        self.db.set_workout_route_rungo(other["route_id"], "", "")
+                        exp.delete(other[id_col], athlete_id=athlete_id)
+                        if exporter_key == "rungo":
+                            self.db.set_workout_route_rungo(other["route_id"], "", "")
+                        else:
+                            self.db.set_workout_route_garmin(other["route_id"], "", "")
                     except Exception:
                         pass
 
@@ -260,6 +293,8 @@ class RouteService:
         self.db.select_workout_route(athlete_id, scheduled_date, rt["route_id"])
         if exporter_key == "rungo":
             self.db.set_workout_route_rungo(rt["route_id"], res.external_id, res.url)
+        elif exporter_key == "garmin":
+            self.db.set_workout_route_garmin(rt["route_id"], res.external_id, res.url)
         self.db.log_sync(
             f"{exporter_key}_push",
             "ok",
@@ -269,7 +304,7 @@ class RouteService:
         return self.db.get_workout_route(rt["route_id"]) or rt
 
     def ensure_route_for_date(self, athlete_id: str, scheduled_date: date) -> dict[str, Any] | None:
-        """Ensure a planned run has a route and (if RunGo auto-push is opted in) push it."""
+        """Ensure a planned run has a route and auto-push to RunGo and/or Garmin Connect."""
         athlete = self.db.get_athlete(athlete_id)
         if not athlete:
             return None
@@ -283,11 +318,12 @@ class RouteService:
         ):
             routes = self.generate_for_workout(athlete_id, scheduled_date, count=3)
             existing = routes[0] if routes else None
-        if (
-            existing
-            and athlete.preferences.rungo_auto_push
-            and self.is_rungo_enabled_for(athlete)
-            and not existing.get("rungo_url")
-        ):
-            existing = self.push_route(athlete_id, scheduled_date, exporter_key="rungo", route_id=existing["route_id"])
+        if existing and athlete.preferences.rungo_auto_push:
+            if self.is_rungo_enabled_for(athlete) and not existing.get("rungo_url"):
+                existing = self.push_route(athlete_id, scheduled_date, exporter_key="rungo", route_id=existing["route_id"])
+            if self.is_garmin_enabled_for(athlete) and not existing.get("garmin_course_url"):
+                try:
+                    existing = self.push_route(athlete_id, scheduled_date, exporter_key="garmin", route_id=existing["route_id"])
+                except Exception:
+                    pass
         return existing

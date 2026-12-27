@@ -76,6 +76,7 @@ def _render_inline_day_panel(
     is_joint_day: bool = False,
     routes: list[dict] | None = None,
     rungo_enabled: bool = False,
+    garmin_enabled: bool = False,
 ) -> str:
     """Render the TrainAsONE inline day detail + quick override editor for a single calendar date."""
     aid = esc(athlete.athlete_id)
@@ -135,7 +136,7 @@ def _render_inline_day_panel(
             <p>{esc(workout.reasoning)}</p>
           </div>
 
-          {render_route_box(athlete, workout, routes or [], rungo_enabled=rungo_enabled, compact=True)}
+          {render_route_box(athlete, workout, routes or [], rungo_enabled=rungo_enabled, garmin_enabled=garmin_enabled, compact=True)}
 
           {f'<div style="margin-top:12px">{render_workout_actions(athlete.athlete_id, d_iso)}</div>' if not is_past else ''}
         </div>"""
@@ -351,6 +352,7 @@ def render_calendar_window_payload(
     joint_dates: set[date] | None = None,
     routes_by_date: dict[date, list[dict]] | None = None,
     rungo_enabled: bool = False,
+    garmin_enabled: bool = False,
 ) -> dict:
     """Render any arbitrary N-week calendar window (past, current, or future) for SSR and AJAX."""
     num_weeks = max(1, min(3, int(num_weeks)))
@@ -484,6 +486,7 @@ def render_calendar_window_payload(
                     is_joint_day=(d in joint_dates),
                     routes=(routes_by_date or {}).get(d, []),
                     rungo_enabled=rungo_enabled,
+                    garmin_enabled=garmin_enabled,
                 )
             )
 
@@ -631,6 +634,7 @@ def render_planning_view(
     partner_overrides: dict[date, DayOverride] | None = None,
     routes_by_date: dict[date, list[dict]] | None = None,
     rungo_enabled: bool = False,
+    garmin_enabled: bool = False,
 ) -> str:
     pref_set = set(athlete.preferences.preferred_days)
     unavail_set = set(athlete.preferences.unavailable_weekdays)
@@ -677,6 +681,7 @@ def render_planning_view(
         joint_dates=joint_dates,
         routes_by_date=routes_by_date,
         rungo_enabled=rungo_enabled,
+        garmin_enabled=garmin_enabled,
     )
 
     # Count total active future overrides in the 3-week planning horizon

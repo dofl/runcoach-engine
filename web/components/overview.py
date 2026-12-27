@@ -84,6 +84,7 @@ def render_overview_view(
     latest_adherence: tuple | None = None,
     routes_by_date: dict[date, list[dict]] | None = None,
     rungo_enabled: bool = False,
+    garmin_enabled: bool = False,
 ) -> tuple[str, str]:
     """Returns (section_html, hidden_sheet_templates_html)."""
     _, risk_pill, risk_label = RISK_META.get(snap.risk_band, ("var(--text-2)", "pill-neutral", snap.risk_band))
@@ -322,7 +323,7 @@ def render_overview_view(
             <p>{esc(next_w.reasoning)}</p>
           </div>
 
-          {render_route_box(athlete, next_w, (routes_by_date or {}).get(next_w.scheduled_date, []), rungo_enabled=rungo_enabled)}
+          {render_route_box(athlete, next_w, (routes_by_date or {}).get(next_w.scheduled_date, []), rungo_enabled=rungo_enabled, garmin_enabled=garmin_enabled)}
 
           <div class="tao-run-footer">
             {render_workout_actions(athlete.athlete_id, next_w.scheduled_date.isoformat())}
@@ -556,6 +557,7 @@ def render_overview_view(
                         ov_day,
                         routes=(routes_by_date or {}).get(d, []),
                         rungo_enabled=rungo_enabled,
+                        garmin_enabled=garmin_enabled,
                     )
                 )
 

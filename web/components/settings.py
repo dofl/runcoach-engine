@@ -243,7 +243,7 @@ def render_settings_view(
               <h2 class="card-title">Automatische Hardlooproutes</h2>
               <p class="card-sub">Genereert vloeiende hardlooplussen vanaf je startpunt (altijd liever ietsjes langer dan te kort) als GPX &amp; Garmin TCX Course. RunGo-koppeling is optioneel (vooral handig bij Apple Watch spraaknavigatie).</p>
             </div>
-            <span class="pill {'pill-green' if service.routing.is_rungo_enabled_for(athlete) else 'pill-neutral'}">{'GPX · TCX · RunGo' if service.routing.is_rungo_enabled_for(athlete) else 'GPX · TCX'}</span>
+            <span class="pill {'pill-green' if (service.routing.is_rungo_enabled_for(athlete) or service.routing.is_garmin_enabled_for(athlete)) else 'pill-neutral'}">{' · '.join(e.label for e in service.routing.available_exporters(athlete))}</span>
           </div>
           <form method="post" action="/actions/route_settings">
             <input type="hidden" name="athlete_id" value="{aid}">

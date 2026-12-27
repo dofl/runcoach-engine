@@ -36,6 +36,8 @@ class RoutesMixin:
             "metrics": json.loads(r["metrics_json"]) if r["metrics_json"] else {},
             "rungo_route_id": r["rungo_route_id"] or "",
             "rungo_url": r["rungo_url"] or "",
+            "garmin_course_id": r["garmin_course_id"] or "" if "garmin_course_id" in r.keys() else "",
+            "garmin_course_url": r["garmin_course_url"] or "" if "garmin_course_url" in r.keys() else "",
             "is_selected": bool(r["is_selected"]),
             "is_favorite": bool(r["is_favorite"]),
             "created_at": r["created_at"],
@@ -151,6 +153,17 @@ class RoutesMixin:
                 WHERE route_id = ?
                 """,
                 (rungo_route_id, rungo_url, route_id),
+            )
+
+    def set_workout_route_garmin(self, route_id: str, garmin_course_id: str, garmin_course_url: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE workout_routes
+                SET garmin_course_id = ?, garmin_course_url = ?, is_selected = 1
+                WHERE route_id = ?
+                """,
+                (garmin_course_id, garmin_course_url, route_id),
             )
 
     def toggle_workout_route_favorite(self, route_id: str) -> bool:

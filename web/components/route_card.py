@@ -58,6 +58,8 @@ def serialize_route_for_ui(rt: dict[str, Any]) -> dict[str, Any]:
         "start_name": rt.get("start_name") or "",
         "rungo_route_id": rt.get("rungo_route_id") or "",
         "rungo_url": rt.get("rungo_url") or "",
+        "garmin_course_id": rt.get("garmin_course_id") or "",
+        "garmin_course_url": rt.get("garmin_course_url") or "",
         "is_selected": bool(rt.get("is_selected")),
         "is_favorite": bool(rt.get("is_favorite")),
         "coords": coords,
@@ -83,6 +85,7 @@ def render_route_box(
     routes: list[dict[str, Any]],
     *,
     rungo_enabled: bool = False,
+    garmin_enabled: bool = False,
     compact: bool = False,
 ) -> str:
     """Render an interactive route generator + Leaflet map + RunGo push block."""
@@ -122,10 +125,11 @@ def render_route_box(
     ui_routes = [serialize_route_for_ui(r) for r in routes]
     data_attr = esc(json.dumps(ui_routes, separators=(",", ":")))
     rungo_attr = "1" if rungo_enabled else "0"
+    garmin_attr = "1" if garmin_enabled else "0"
     h_px = 195 if compact else 230
 
     return f"""
-      <div class="rc-route-box" data-athlete-id="{aid}" data-date="{d_iso}" data-target-km="{km_target:.1f}" data-rungo="{rungo_attr}" data-routes="{data_attr}">
+      <div class="rc-route-box" data-athlete-id="{aid}" data-date="{d_iso}" data-target-km="{km_target:.1f}" data-rungo="{rungo_attr}" data-garmin="{garmin_attr}" data-routes="{data_attr}">
         <div class="rc-route-head">
           <div class="rc-route-title">
             <span class="rc-route-title-left"><span class="rc-route-ico">{_ROUTE_SVG}</span><strong>Hardlooproute</strong></span>

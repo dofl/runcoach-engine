@@ -494,13 +494,22 @@ class TelegramCoachBot:
                     continue
                 route_line_md = ""
                 route_line_plain = ""
-                if athlete.preferences.rungo_auto_push and self.service.routing.is_rungo_enabled_for(athlete):
+                if athlete.preferences.rungo_auto_push and (
+                    self.service.routing.is_rungo_enabled_for(athlete)
+                    or self.service.routing.is_garmin_enabled_for(athlete)
+                ):
                     try:
                         rt = self.service.routing.ensure_route_for_date(athlete.athlete_id, today)
-                        if rt and rt.get("rungo_url"):
+                        if rt:
                             r_km = rt["distance_m"] / 1000.0
-                            route_line_md = f"\n\n🗺️ **Route staat klaar in RunGo ({r_km:.1f} km · {rt.get('compass_dir', '')}):**\n{rt['rungo_url']}"
-                            route_line_plain = f"\nRoute in RunGo ({r_km:.1f} km): open RunCoach om direct te starten."
+                            links = []
+                            if rt.get("garmin_course_url"):
+                                links.append(f"Garmin Connect: {rt['garmin_course_url']}")
+                            if rt.get("rungo_url"):
+                                links.append(f"RunGo: {rt['rungo_url']}")
+                            if links:
+                                route_line_md = f"\n\n🗺️ **Route staat klaar ({r_km:.1f} km · {rt.get('compass_dir', '')}):**\n" + "\n".join(links)
+                                route_line_plain = f"\nRoute ({r_km:.1f} km) staat klaar: open RunCoach om direct te starten."
                     except Exception as r_exc:
                         self.service.db.log_sync("rungo_auto", "error", str(r_exc), athlete.athlete_id)
                 compact = self._format_workout_compact(w)

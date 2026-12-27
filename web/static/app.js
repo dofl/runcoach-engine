@@ -1272,17 +1272,22 @@ document.addEventListener('click', (e) => {
     const aid = box.dataset.athleteId || '';
     const dateIso = box.dataset.date || '';
     const rungoEnabled = box.dataset.rungo === '1';
+    const garminEnabled = box.dataset.garmin === '1';
 
     // 1. Option pills
     if (pillsEl) {
       pillsEl.innerHTML = routes
         .map((r) => {
           const isAct = r.route_id === active.route_id;
-          const rgDot = r.rungo_url ? ' · RunGo' : '';
+          const pushTags = [
+            r.rungo_url ? 'RunGo' : '',
+            r.garmin_course_url ? 'Garmin' : '',
+          ].filter(Boolean);
+          const pushDot = pushTags.length ? ' · ' + pushTags.join(' + ') : '';
           const favMark = r.is_favorite ? ' ★' : '';
           return (
             `<button type="button" class="rc-route-pill tnum ${isAct ? 'is-active' : ''}" data-rc-select="${escHtml(r.route_id)}">` +
-            `<span>${escHtml(r.label)}${favMark}${rgDot}</span>` +
+            `<span>${escHtml(r.label)}${favMark}${pushDot}</span>` +
             `<span class="rc-score-tag">${Math.round(r.quality_score)}</span>` +
             `</button>`
           );
@@ -1316,24 +1321,30 @@ document.addEventListener('click', (e) => {
       ].join('');
     }
 
-    // 3. Action buttons (optional RunGo Push / Open in RunGo + GPX + TCX Course + Favorite star)
+    // 3. Action buttons (optional Garmin Connect & RunGo Push + GPX + TCX Course + Favorite star)
     if (actionsEl) {
       const baseExp = `/api/athletes/${encodeURIComponent(aid)}/routes/${encodeURIComponent(dateIso)}`;
       const q = `?route_id=${encodeURIComponent(active.route_id)}`;
       const gpxHref = `${baseExp}/route.gpx${q}`;
       const tcxHref = `${baseExp}/route.tcx${q}`;
-      let primaryBtn = '';
+      let pushBtns = '';
+      if (garminEnabled && active.garmin_course_url) {
+        pushBtns += `<a class="btn btn-primary btn-sm" href="${escHtml(active.garmin_course_url)}" target="_blank" rel="noopener noreferrer">${SVG.ext} <span>Open in Garmin</span></a>`;
+      } else if (garminEnabled) {
+        pushBtns += `<button type="button" class="btn btn-primary btn-sm rc-btn-push-exporter" data-exporter="garmin" data-route-id="${escHtml(active.route_id)}">${SVG.cloud} <span>Zet op Garmin</span></button>`;
+      }
+      const rgCls = pushBtns ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm';
       if (rungoEnabled && active.rungo_url) {
-        primaryBtn = `<a class="btn btn-primary btn-sm" href="${escHtml(active.rungo_url)}" target="_blank" rel="noopener noreferrer">${SVG.ext} <span>Open in RunGo</span></a>`;
+        pushBtns += `<a class="${rgCls}" href="${escHtml(active.rungo_url)}" target="_blank" rel="noopener noreferrer">${SVG.ext} <span>Open in RunGo</span></a>`;
       } else if (rungoEnabled) {
-        primaryBtn = `<button type="button" class="btn btn-primary btn-sm rc-btn-push-rungo" data-route-id="${escHtml(active.route_id)}">${SVG.cloud} <span>Zet in RunGo</span></button>`;
+        pushBtns += `<button type="button" class="${rgCls} rc-btn-push-exporter" data-exporter="rungo" data-route-id="${escHtml(active.route_id)}">${SVG.cloud} <span>Zet in RunGo</span></button>`;
       }
       const favCls = active.is_favorite ? 'is-fav' : '';
       const favIco = active.is_favorite ? SVG.starFill : SVG.star;
       const favTitle = active.is_favorite ? 'Verwijder uit favorieten' : 'Bewaar als favoriet';
-      const gpxCls = primaryBtn ? 'btn btn-subtle btn-sm' : 'btn btn-primary btn-sm';
+      const gpxCls = pushBtns ? 'btn btn-subtle btn-sm' : 'btn btn-primary btn-sm';
       actionsEl.innerHTML =
-        primaryBtn +
+        pushBtns +
         `<a class="${gpxCls}" href="${escHtml(gpxHref)}" download>${SVG.dl} <span>GPX</span></a>` +
         `<a class="btn btn-subtle btn-sm" href="${escHtml(tcxHref)}" download title="Garmin Course / WorkOutDoors met ingebedde afslagen">${SVG.dl} <span>TCX</span></a>` +
         `<button type="button" class="btn btn-subtle btn-sm rc-btn-fav ${favCls}" data-route-id="${escHtml(active.route_id)}" title="${favTitle}" aria-label="${favTitle}">${favIco}</button>`;
@@ -1477,6 +1488,7 @@ document.addEventListener('click', (e) => {
         const data = await resp.json();
         if (!resp.ok || !data.ok) throw new Error(data.error || 'Genereren mislukt');
         box.dataset.rungo = data.rungo_enabled ? '1' : '0';
+        box.dataset.garmin = data.garmin_enabled ? '1' : '0';
         renderBox(box, data.routes || []);
         if (statusEl) statusEl.style.display = 'none';
         if (window.showToast) window.showToast('3 nieuwe hardlooproutes klaar!');
@@ -1520,11 +1532,12 @@ document.addEventListener('click', (e) => {
       return;
     }
 
-    const pushBtn = ev.target.closest('.rc-btn-push-rungo');
+    const pushBtn = ev.target.closest('.rc-btn-push-exporter, .rc-btn-push-rungo');
     if (pushBtn) {
       const box = pushBtn.closest('.rc-route-box');
       if (!box) return;
       const routeId = pushBtn.dataset.routeId || '';
+      const exporter = pushBtn.dataset.exporter || 'rungo';
       const origHtml = pushBtn.innerHTML;
       pushBtn.disabled = true;
       pushBtn.innerHTML = '<span class="rc-spinner" aria-hidden="true"></span> Uploaden...';
@@ -1536,17 +1549,22 @@ document.addEventListener('click', (e) => {
             athlete_id: box.dataset.athleteId,
             date: box.dataset.date,
             route_id: routeId,
-            exporter: 'rungo',
+            exporter: exporter,
           }),
         });
         const data = await resp.json();
-        if (!resp.ok || !data.ok) throw new Error(data.error || 'RunGo upload mislukt');
+        if (!resp.ok || !data.ok) throw new Error(data.error || 'Route upload mislukt');
+        box.dataset.rungo = data.rungo_enabled ? '1' : '0';
+        box.dataset.garmin = data.garmin_enabled ? '1' : '0';
         renderBox(box, data.routes || []);
-        if (window.showToast) window.showToast('Route staat in RunGo! Tik op Open in RunGo -> Send to Watch.');
+        const okMsg = exporter === 'garmin'
+          ? 'Koers staat in Garmin Connect en in de wachtrij voor je horloge!'
+          : 'Route staat in RunGo! Tik op Open in RunGo -> Send to Watch.';
+        if (window.showToast) window.showToast(okMsg);
       } catch (err) {
         pushBtn.disabled = false;
         pushBtn.innerHTML = origHtml;
-        if (window.showToast) window.showToast('RunGo upload mislukt: ' + err.message, true);
+        if (window.showToast) window.showToast('Upload mislukt: ' + err.message, true);
       }
       return;
     }

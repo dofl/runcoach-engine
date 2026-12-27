@@ -43,6 +43,7 @@ def render_day_sheet_template(
     ov_day: DayOverride | None,
     routes: list[dict] | None = None,
     rungo_enabled: bool = False,
+    garmin_enabled: bool = False,
 ) -> str:
     """Render a <template id=...> containing the unified slide-over panel for date `d`."""
     aid = esc(athlete.athlete_id)
@@ -115,7 +116,7 @@ def render_day_sheet_template(
             f"{render_steps_list(workout)}"
             f"<div class='coach-box'><div class='coach-box-title'>Coach uitleg</div><p>{esc(workout.reasoning)}</p></div>"
             f"{f'<div class=\"meta-facts\">{chr(32).join(s_facts)}</div>' if s_facts else ''}"
-            f"{render_route_box(athlete, workout, routes or [], rungo_enabled=rungo_enabled, compact=True)}"
+            f"{render_route_box(athlete, workout, routes or [], rungo_enabled=rungo_enabled, garmin_enabled=garmin_enabled, compact=True)}"
             f"{render_workout_actions(athlete.athlete_id, d_iso)}"
             f"<a class='btn btn-subtle btn-sm' style='width:100%' href='/api/athletes/{aid}/workouts/{d_iso}/garmin.json' target='_blank'>{icon('download')} Garmin JSON downloaden</a>"
         )

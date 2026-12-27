@@ -426,6 +426,76 @@ class RouteServiceAndApiTests(unittest.TestCase):
             self.assertEqual(r_tcx.status_code, 200)
             self.assertIn(b"<CoursePoint>", r_tcx.data)
 
+    def test_garmin_course_exporter_push_and_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "garmin_routes.db"
+            settings = self._make_settings(db_path)
+            svc = RunCoachService(db=Database(db_path), settings=settings)
+            svc.db.upsert_user("runner_b", "runner_b", "pwB", is_admin=False)
+            ath = svc.db.get_athlete("runner_b")
+            self.assertEqual(ath.watch_platform, "garmin")
+
+            # Not available until Garmin Connect push tokens are configured
+            self.assertFalse(svc.routing.is_garmin_enabled_for(ath))
+
+            d = date.today()
+            saved = svc.db.replace_workout_routes(
+                "runner_b",
+                d,
+                [self._sample_route("Zuid · 8,2 km", 180.0), self._sample_route("West · 8,3 km", 270.0)],
+                52.0907,
+                5.1214,
+                "Utrecht",
+            )
+            with (
+                patch.object(svc.garmin, "push_library_available", return_value=True),
+                patch.object(svc.garmin, "push_configured", return_value=True),
+                patch.object(
+                    svc.garmin,
+                    "upload_course",
+                    side_effect=[
+                        ("9001", "https://connect.garmin.com/modern/course/9001"),
+                        ("9002", "https://connect.garmin.com/modern/course/9002"),
+                    ],
+                ) as mock_up,
+                patch.object(svc.garmin, "delete_course", return_value=True) as mock_del,
+            ):
+                self.assertTrue(svc.routing.is_garmin_enabled_for(ath))
+                self.assertEqual([e.key for e in svc.routing.available_exporters(ath)], ["gpx", "tcx", "garmin"])
+
+                # Push route #1 via API
+                app = create_app(service=svc)
+                c = app.test_client()
+                c.post("/login", data={"username": "runner_b", "password": "pwB"})
+                r1 = c.post(
+                    "/api/routes/push",
+                    json={"athlete_id": "runner_b", "date": d.isoformat(), "route_id": saved[0]["route_id"], "exporter": "garmin"},
+                )
+                self.assertEqual(r1.status_code, 200)
+                body1 = r1.get_json()
+                self.assertEqual(body1["garmin_course_id"], "9001")
+                self.assertEqual(body1["garmin_course_url"], "https://connect.garmin.com/modern/course/9001")
+                self.assertTrue(body1["garmin_enabled"])
+                self.assertEqual(mock_up.call_count, 1)
+
+                # Idempotent re-push of route #1 does not re-upload
+                r1_dup = c.post(
+                    "/api/routes/push",
+                    json={"athlete_id": "runner_b", "date": d.isoformat(), "route_id": saved[0]["route_id"], "exporter": "garmin"},
+                )
+                self.assertEqual(r1_dup.status_code, 200)
+                self.assertEqual(mock_up.call_count, 1)
+
+                # Pushing route #2 cleans up non-favorite course 9001 and uploads 9002
+                r2 = c.post(
+                    "/api/routes/push",
+                    json={"athlete_id": "runner_b", "date": d.isoformat(), "route_id": saved[1]["route_id"], "exporter": "garmin"},
+                )
+                self.assertEqual(r2.status_code, 200)
+                self.assertEqual(r2.get_json()["garmin_course_id"], "9002")
+                mock_del.assert_called_once()
+                self.assertEqual(mock_del.call_args[0][1], "9001")
+
 
 if __name__ == "__main__":
     unittest.main()

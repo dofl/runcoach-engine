@@ -117,6 +117,7 @@ def build_calendar_window_json(
         joint_dates=joint_dates,
         routes_by_date=routes_by_date,
         rungo_enabled=service.routing.is_rungo_enabled_for(athlete),
+        garmin_enabled=service.routing.is_garmin_enabled_for(athlete),
     )
 
 
@@ -230,12 +231,14 @@ def render_dashboard(
         for w in future_workouts
     }
     rungo_ok = service.routing.is_rungo_enabled_for(athlete)
+    garmin_ok = service.routing.is_garmin_enabled_for(athlete)
 
     overview_html, sheet_templates_html = render_overview_view(
         athlete, snap, today, week_start, workouts, future_workouts, activities, existing_overrides, goal_title, goal_sub,
         latest_adherence=latest_adherence,
         routes_by_date=routes_by_date,
         rungo_enabled=rungo_ok,
+        garmin_enabled=garmin_ok,
     )
     all_active = service.db.list_athletes(active_only=True)
     partner = next((a for a in all_active if a.athlete_id != athlete.athlete_id), None)
@@ -253,6 +256,7 @@ def render_dashboard(
         joint_dates=joint_dates,
         routes_by_date=routes_by_date,
         rungo_enabled=rungo_ok,
+        garmin_enabled=garmin_ok,
     )
     analytics_html = render_analytics_view(
         athlete, snap, series, weekly_bars=weekly_bars, wellness_days=wellness_days

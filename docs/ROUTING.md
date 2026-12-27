@@ -32,7 +32,8 @@ web/routes/routes_api.py   cli.py   bot/telegram_coach.py
 - **`routing/exporters.py`** — Pluggable `RouteExporter` implementations:
   - **`GpxExporter`** (`key="gpx"`) — Universal GPX 1.1 with trackpoints, elevation, and turn waypoints. Always enabled for every athlete.
   - **`TcxExporter`** (`key="tcx"`) — Garmin TCX Course with embedded `<CoursePoint>` turn-by-turn cues (`Left`/`Right` + street notes). Always enabled; works directly with Garmin Connect and Apple Watch apps such as WorkOutDoors.
-  - **`RunGoExporter`** (`key="rungo"`) — **Strictly optional** Parse REST exporter for [RunGo](https://rungoapp.com), useful for Apple Watch runners who want spoken turn-by-turn navigation via AirPods. Only active when server credentials are configured **and** the individual athlete opts in under *Instellingen → Automatische Hardlooproutes*.
+  - **`RunGoExporter`** (`key="rungo"`) — **Strictly optional** Parse REST exporter for [RunGo](https://rungoapp.com), useful for Apple Watch / iPhone runners who want spoken turn-by-turn navigation via AirPods. Only active when server credentials are configured **and** the individual athlete opts in under *Instellingen → Automatische Hardlooproutes*.
+  - **`GarminCourseExporter`** (`key="garmin"`) — **Optional** Garmin Connect Course exporter for Garmin watch athletes (`watch_platform == "garmin"`). Uploads the route as a TCX Course (with embedded `<CoursePoint>` turn cues & street names) to Garmin Connect and queues it for device sync; automatically enabled once `requirements-garmin.txt` is installed and the athlete completes the one-time login under *Instellingen → Garmin Connect*.
 - **`routing/service.py`** — `RouteService`: start-location & preset resolution, multi-candidate loop generation, SQLite persistence (`workout_routes`), exporter selection, idempotent push, and automatic cleanup of superseded non-favorite cloud routes.
 
 ---

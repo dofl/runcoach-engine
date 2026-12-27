@@ -391,8 +391,13 @@ def main() -> None:
                 f"| druk {m.get('busy_road_pct', 0):.1f}% | bochten {m.get('turns_per_km', 0):.1f}/km"
             )
         if args.push and routes:
-            pushed = svc.routing.push_route(args.athlete, d_rt, exporter_key="rungo", route_id=routes[0]["route_id"])
-            print(f"RunGo URL: {pushed.get('rungo_url')}")
+            ath = svc.db.get_athlete(args.athlete)
+            if ath and svc.routing.is_rungo_enabled_for(ath):
+                pushed = svc.routing.push_route(args.athlete, d_rt, exporter_key="rungo", route_id=routes[0]["route_id"])
+                print(f"RunGo URL: {pushed.get('rungo_url')}")
+            if ath and svc.routing.is_garmin_enabled_for(ath):
+                pushed_g = svc.routing.push_route(args.athlete, d_rt, exporter_key="garmin", route_id=routes[0]["route_id"])
+                print(f"Garmin Course URL: {pushed_g.get('garmin_course_url')}")
     else:
         sys.exit(1)
 
