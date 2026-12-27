@@ -15,6 +15,11 @@ from routing.exporters import (
     RunGoExporter,
     TcxExporter,
 )
+from routing.joint import (
+    MIN_SOLO_EXTENSION_M,
+    build_joint_route_pair,
+    pick_best_solo_extension,
+)
 from routing.models import GeneratedRoute, RouteExporter, StartLocation
 from routing.valhalla import DEFAULT_VALHALLA_URL, ValhallaRouter
 
@@ -128,6 +133,217 @@ class RouteService:
             metrics=rt.get("metrics") or {},
         )
 
+    def _cleanup_cloud_routes_for_date(self, athlete: Athlete, scheduled_date: date) -> None:
+        """Delete previously pushed non-favorite RunGo/Garmin cloud routes for a date."""
+        old_routes = self.db.list_workout_routes(athlete.athlete_id, scheduled_date)
+        rg = self.rungo
+        if rg and rg.configured_for(athlete.athlete_id):
+            for old in old_routes:
+                if old.get("rungo_route_id") and not old.get("is_favorite"):
+                    try:
+                        rg.delete(old["rungo_route_id"], athlete_id=athlete.athlete_id)
+                    except Exception:
+                        pass
+        gm = self.garmin_exporter
+        if gm and gm.is_available_for(athlete):
+            for old in old_routes:
+                if old.get("garmin_course_id") and not old.get("is_favorite"):
+                    try:
+                        gm.delete(old["garmin_course_id"], athlete_id=athlete.athlete_id)
+                    except Exception:
+                        pass
+
+    def clear_routes_for_date(self, athlete_id: str, scheduled_date: date) -> int:
+        """Remove stale non-favorite local & cloud routes for `(athlete_id, scheduled_date)`."""
+        athlete = self.db.get_athlete(athlete_id)
+        if athlete:
+            self._cleanup_cloud_routes_for_date(athlete, scheduled_date)
+        return self.db.delete_non_favorite_workout_routes(athlete_id, scheduled_date)
+
+    def select_route(self, athlete_id: str, scheduled_date: date, route_id: str) -> dict[str, Any] | None:
+        """Select a workout route option and mirror selection to a linked Joint Run partner."""
+        rt = self.db.select_workout_route(athlete_id, scheduled_date, route_id)
+        if not rt:
+            return None
+        joint = (rt.get("metrics") or {}).get("joint") or {}
+        partner_id = str(joint.get("partner_id") or "").strip()
+        partner_route_id = str(joint.get("partner_route_id") or "").strip()
+        if partner_id and partner_route_id:
+            if self.db.get_joint_partner_for_date(athlete_id, scheduled_date) == partner_id:
+                partner_rt = self.db.get_workout_route(partner_route_id)
+                if (
+                    partner_rt
+                    and partner_rt["athlete_id"] == partner_id
+                    and partner_rt["scheduled_date"] == scheduled_date.isoformat()
+                ):
+                    self.db.select_workout_route(partner_id, scheduled_date, partner_route_id)
+        return rt
+
+    def _generate_joint_for_workout(
+        self,
+        requester: Athlete,
+        partner: Athlete,
+        req_w: Any,
+        partner_w: Any,
+        scheduled_date: date,
+        *,
+        start: StartLocation,
+        count: int = 3,
+        preferred_bearing: float | None = None,
+        seed: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Generate synchronized figure-8 routes for a Joint Run day.
+
+        - Shorter runner receives `count` clean shared loops matching their planned distance.
+        - Longer runner receives `count` paired figure-8 routes starting with the EXACT same
+          shared loop followed by a non-overlapping solo continuation loop to hit their full
+          planned distance (or the identical shared loop when distances are within 1.2 km).
+        """
+        req_dist = float(req_w.estimated_distance_m or 5000.0)
+        par_dist = float(partner_w.estimated_distance_m or 5000.0)
+        if abs(req_dist - par_dist) < 50.0:
+            # Tie-breaker: slower runner (lower VDOT) acts as shared-loop owner
+            req_is_short = float(requester.vdot) <= float(partner.vdot)
+        else:
+            req_is_short = req_dist < par_dist
+
+        if req_is_short:
+            short_ath, short_w = requester, req_w
+            long_ath, long_w = partner, partner_w
+        else:
+            short_ath, short_w = partner, partner_w
+            long_ath, long_w = requester, req_w
+
+        short_m = max(1800.0, float(short_w.estimated_distance_m or 5000.0))
+        long_m = max(short_m, float(long_w.estimated_distance_m or short_m))
+
+        # Clean up any previously pushed non-favorite cloud routes for BOTH partners
+        self._cleanup_cloud_routes_for_date(short_ath, scheduled_date)
+        self._cleanup_cloud_routes_for_date(long_ath, scheduled_date)
+
+        recent_bearings = self.db.list_recent_route_bearings(requester.athlete_id, limit=4)
+        needs_solo = (long_m - short_m) >= MIN_SOLO_EXTENSION_M
+
+        # Run shared-loop generation first, then the fast solo-extension pool sequentially
+        # (avoids public Valhalla HTTP 429 bursts while using exact average shared distance).
+        shared_candidates = self.router.generate_candidates(
+            start_lat=start.lat,
+            start_lon=start.lon,
+            target_distance_m=short_m,
+            intensity_bucket=short_w.intensity_bucket or "easy",
+            count=count,
+            seed=seed,
+            recent_bearings=recent_bearings,
+            preferred_bearing=preferred_bearing,
+        )
+        if not shared_candidates:
+            raise RuntimeError("Kon geen geschikte samenlooproutes genereren via OpenStreetMap/Valhalla.")
+
+        solo_pool: list[GeneratedRoute] = []
+        if needs_solo:
+            avg_shared_m = sum(r.distance_m for r in shared_candidates) / len(shared_candidates)
+            solo_target_m = max(1400.0, long_m - avg_shared_m)
+            solo_seed = (seed + 97) if seed is not None else None
+            solo_pool = self.router.generate_candidates(
+                start_lat=start.lat,
+                start_lon=start.lon,
+                target_distance_m=solo_target_m,
+                intensity_bucket=long_w.intensity_bucket or "easy",
+                count=max(4, count + 1),
+                seed=solo_seed,
+                fast_mode=True,
+            )
+
+        # Single targeted fallback only if the solo pool returned nothing at all
+        if needs_solo and not solo_pool:
+            avg_shared_m = sum(r.distance_m for r in shared_candidates) / len(shared_candidates)
+            rem_fallback = max(1400.0, long_m - avg_shared_m)
+            opp_bearing = (shared_candidates[0].bearing_deg + 180.0) % 360.0
+            solo_pool = self.router.generate_candidates(
+                start_lat=start.lat,
+                start_lon=start.lon,
+                target_distance_m=rem_fallback,
+                intensity_bucket=long_w.intensity_bucket or "easy",
+                count=max(2, count),
+                seed=((seed + 211) if seed is not None else None),
+                preferred_bearing=opp_bearing,
+                fast_mode=True,
+            )
+
+        short_routes: list[GeneratedRoute] = []
+        long_routes: list[GeneratedRoute] = []
+        for sh in shared_candidates:
+            solo_choice: GeneratedRoute | None = None
+            rem_m = long_m - sh.distance_m
+            if needs_solo and rem_m >= MIN_SOLO_EXTENSION_M and solo_pool:
+                solo_choice = pick_best_solo_extension(sh, solo_pool, long_m)
+
+            sh_rt, lg_rt = build_joint_route_pair(
+                sh,
+                solo_choice,
+                short_athlete_name=short_ath.name,
+                long_athlete_name=long_ath.name,
+                long_target_distance_m=long_m,
+            )
+            short_routes.append(sh_rt)
+            long_routes.append(lg_rt)
+
+        short_saved = self.db.replace_workout_routes(
+            athlete_id=short_ath.athlete_id,
+            scheduled_date=scheduled_date,
+            routes=short_routes,
+            start_lat=start.lat,
+            start_lon=start.lon,
+            start_name=start.name,
+        )
+        long_saved = self.db.replace_workout_routes(
+            athlete_id=long_ath.athlete_id,
+            scheduled_date=scheduled_date,
+            routes=long_routes,
+            start_lat=start.lat,
+            start_lon=start.lon,
+            start_name=start.name,
+        )
+
+        # Cross-link option_index i between short & long athlete so selecting an option syncs both!
+        short_by_idx = {r["option_index"]: r for r in short_saved if not r.get("is_favorite")}
+        long_by_idx = {r["option_index"]: r for r in long_saved if not r.get("is_favorite")}
+        for opt_idx, s_row in short_by_idx.items():
+            l_row = long_by_idx.get(opt_idx)
+            if not l_row:
+                continue
+            s_m = dict(s_row.get("metrics") or {})
+            s_j = dict(s_m.get("joint") or {})
+            s_j["partner_id"] = long_ath.athlete_id
+            s_j["partner_route_id"] = l_row["route_id"]
+            s_m["joint"] = s_j
+            self.db.update_workout_route_metrics(s_row["route_id"], s_m)
+
+            l_m = dict(l_row.get("metrics") or {})
+            l_j = dict(l_m.get("joint") or {})
+            l_j["partner_id"] = short_ath.athlete_id
+            l_j["partner_route_id"] = s_row["route_id"]
+            l_m["joint"] = l_j
+            self.db.update_workout_route_metrics(l_row["route_id"], l_m)
+
+        short_final = self.db.list_workout_routes(short_ath.athlete_id, scheduled_date)
+        long_final = self.db.list_workout_routes(long_ath.athlete_id, scheduled_date)
+        self.db.log_sync(
+            "routing",
+            "ok",
+            f"{len(short_routes)} samenlooproutes gegenereerd met {long_ath.name} voor "
+            f"{scheduled_date.isoformat()} ({short_m/1000:.1f} km samen)",
+            short_ath.athlete_id,
+        )
+        self.db.log_sync(
+            "routing",
+            "ok",
+            f"{len(long_routes)} samenlooproutes gegenereerd met {short_ath.name} voor "
+            f"{scheduled_date.isoformat()} ({short_m/1000:.1f} km samen + solo tot {long_m/1000:.1f} km)",
+            long_ath.athlete_id,
+        )
+        return short_final if requester.athlete_id == short_ath.athlete_id else long_final
+
     def generate_for_workout(
         self,
         athlete_id: str,
@@ -150,8 +366,6 @@ class RouteService:
         if not w and distance_override_m is None:
             raise ValueError(f"Geen geplande training op {scheduled_date.isoformat()}")
 
-        target_m = float(distance_override_m or (w.estimated_distance_m if w else 7000))
-        bucket = w.intensity_bucket if w else "easy"
         if start_lat is not None and start_lon is not None:
             start = StartLocation(
                 lat=float(start_lat),
@@ -160,26 +374,32 @@ class RouteService:
             )
         else:
             start = self.resolve_start_location(athlete, preset_name=preset_name)
+
+        # Joint Run ("Samenloopdag"): automatically generate synchronized paired routes!
+        if distance_override_m is None and w is not None:
+            partner_id = self.db.get_joint_partner_for_date(athlete_id, scheduled_date)
+            if partner_id:
+                partner = self.db.get_athlete(partner_id)
+                partner_w = self.db.get_workout_for_date(partner_id, scheduled_date) if partner else None
+                if partner and partner_w and partner_w.status in ("planned", "completed"):
+                    return self._generate_joint_for_workout(
+                        requester=athlete,
+                        partner=partner,
+                        req_w=w,
+                        partner_w=partner_w,
+                        scheduled_date=scheduled_date,
+                        start=start,
+                        count=count,
+                        preferred_bearing=preferred_bearing,
+                        seed=seed,
+                    )
+
+        target_m = float(distance_override_m or (w.estimated_distance_m if w else 7000))
+        bucket = w.intensity_bucket if w else "easy"
         recent_bearings = self.db.list_recent_route_bearings(athlete_id, limit=4)
 
         # Clean up any previously pushed (non-favorite) RunGo or Garmin routes for this date
-        old_routes = self.db.list_workout_routes(athlete_id, scheduled_date)
-        rg = self.rungo
-        if rg and rg.configured_for(athlete_id):
-            for old in old_routes:
-                if old.get("rungo_route_id") and not old.get("is_favorite"):
-                    try:
-                        rg.delete(old["rungo_route_id"], athlete_id=athlete_id)
-                    except Exception:
-                        pass
-        gm = self.garmin_exporter
-        if gm and gm.is_available_for(athlete):
-            for old in old_routes:
-                if old.get("garmin_course_id") and not old.get("is_favorite"):
-                    try:
-                        gm.delete(old["garmin_course_id"], athlete_id=athlete_id)
-                    except Exception:
-                        pass
+        self._cleanup_cloud_routes_for_date(athlete, scheduled_date)
 
         candidates = self.router.generate_candidates(
             start_lat=start.lat,
@@ -291,8 +511,20 @@ class RouteService:
         km_txt = f"{rt['distance_m'] / 1000.0:.1f}".replace(".", ",")
         wd_nl = ["Ma", "Di", "Wo", "Do", "Vr", "Za", "Zo"][scheduled_date.weekday()]
         loc = rt.get("start_name") or athlete.weather_location or "Start"
-        route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
-        desc = f"RunCoach · {w.title} ({scheduled_date.isoformat()})" if w else f"RunCoach · {scheduled_date.isoformat()}"
+        joint = (rt.get("metrics") or {}).get("joint") or {}
+        if joint.get("role") == "shared_plus_solo":
+            sh_km = f"{float(joint.get('shared_distance_m') or 0.0) / 1000.0:.1f}".replace(".", ",")
+            so_km = f"{float(joint.get('solo_distance_m') or 0.0) / 1000.0:.1f}".replace(".", ",")
+            p_name = joint.get("partner_name") or "partner"
+            route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
+            desc = f"RunCoach Samenloop · {sh_km} km met {p_name} + {so_km} km solo ({scheduled_date.isoformat()})"
+        elif joint.get("role") == "shared_only":
+            p_name = joint.get("partner_name") or "partner"
+            route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
+            desc = f"RunCoach Samenloop met {p_name} ({scheduled_date.isoformat()})"
+        else:
+            route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
+            desc = f"RunCoach · {w.title} ({scheduled_date.isoformat()})" if w else f"RunCoach · {scheduled_date.isoformat()}"
 
         res = exp.push(
             self._dict_to_generated_route(rt),
@@ -301,7 +533,7 @@ class RouteService:
             description=desc,
             athlete_id=athlete_id,
         )
-        self.db.select_workout_route(athlete_id, scheduled_date, rt["route_id"])
+        self.select_route(athlete_id, scheduled_date, rt["route_id"])
         if exporter_key == "rungo":
             self.db.set_workout_route_rungo(rt["route_id"], res.external_id, res.url)
         elif exporter_key == "garmin":
@@ -364,8 +596,13 @@ class RouteService:
         if not w or w.status != "planned":
             return None
         existing = self.db.get_selected_workout_route(athlete_id, scheduled_date)
+        partner_id = self.db.get_joint_partner_for_date(athlete_id, scheduled_date)
+        partner_w = self.db.get_workout_for_date(partner_id, scheduled_date) if partner_id else None
+        is_joint = bool(partner_id and partner_w and partner_w.status in ("planned", "completed"))
+        existing_is_joint = bool(((existing.get("metrics") or {}).get("joint")) if existing else False)
         if (
             not existing
+            or is_joint != existing_is_joint
             or abs(existing["target_distance_m"] - w.estimated_distance_m) > max(400.0, w.estimated_distance_m * 0.12)
         ):
             routes = self.generate_for_workout(athlete_id, scheduled_date, count=3)

@@ -31,6 +31,7 @@ _TCX_POINT_TYPES = {
     "right": "Right",
     "slight right": "Right",
     "sharp right": "Right",
+    "straight": "Straight",
     "around": "Generic",
 }
 
@@ -41,6 +42,7 @@ _TURN_NL = {
     "slight right": "Flauw rechts",
     "sharp left": "Scherp links",
     "sharp right": "Scherp rechts",
+    "straight": "Rechtdoor",
     "around": "Omkeren",
 }
 

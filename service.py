@@ -347,6 +347,12 @@ class RunCoachService:
             sync_external_calendar=False,
             push_to_watch=push_to_watch,
         )
+        # Invalidate stale non-favorite routes on target_date so solo vs. joint routes never mix
+        for ath_id in (athlete_id, partner_id):
+            try:
+                self.routing.clear_routes_for_date(ath_id, target_date)
+            except Exception:
+                pass
         return (
             self.db.get_workout_for_date(athlete_id, target_date),
             self.db.get_workout_for_date(partner_id, target_date),

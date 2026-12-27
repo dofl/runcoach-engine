@@ -23,6 +23,7 @@ _TURN_NL = {
     "slight right": "Flauw rechts",
     "sharp left": "Scherp links",
     "sharp right": "Scherp rechts",
+    "straight": "Rechtdoor",
     "around": "Omkeren",
 }
 
@@ -30,10 +31,23 @@ _TURN_NL = {
 def serialize_route_for_ui(rt: dict[str, Any]) -> dict[str, Any]:
     """Return a compact JSON-safe route payload for the Leaflet frontend widget."""
     track = rt.get("track") or []
+    m = rt.get("metrics") or {}
+    raw_joint = m.get("joint") if isinstance(m.get("joint"), dict) else None
+    raw_split = (
+        int(raw_joint["split_track_index"])
+        if raw_joint and raw_joint.get("split_track_index") is not None
+        else None
+    )
+
     step = max(1, len(track) // 240)
-    coords = [[round(float(p["Lat"]), 5), round(float(p["Lon"]), 5)] for p in track[::step]]
-    if track and coords and coords[-1] != [round(float(track[-1]["Lat"]), 5), round(float(track[-1]["Lon"]), 5)]:
-        coords.append([round(float(track[-1]["Lat"]), 5), round(float(track[-1]["Lon"]), 5)])
+    idx_set = set(range(0, len(track), step))
+    if track:
+        idx_set.add(len(track) - 1)
+        if raw_split is not None and 0 < raw_split < len(track) - 1:
+            idx_set.add(raw_split)
+    indices = sorted(idx_set)
+    coords = [[round(float(track[i]["Lat"]), 5), round(float(track[i]["Lon"]), 5)] for i in indices]
+    split_coord_index = indices.index(raw_split) if (raw_split is not None and raw_split in idx_set) else None
 
     wps = rt.get("waypoints") or []
     cues = [
@@ -41,11 +55,24 @@ def serialize_route_for_ui(rt: dict[str, Any]) -> dict[str, Any]:
             "turn": _TURN_NL.get(str(w.get("Turn") or "").lower(), str(w.get("Turn") or "Afslag")),
             "street": str(w.get("Street1") or "").strip(),
             "dist_m": int(round(float(w.get("dist") or 0.0))),
+            "joint_split": bool(w.get("joint_split")),
         }
         for w in wps
         if w.get("type") == "turn"
     ]
-    m = rt.get("metrics") or {}
+    joint_ui: dict[str, Any] | None = None
+    if raw_joint:
+        joint_ui = {
+            "role": str(raw_joint.get("role") or ""),
+            "partner_id": str(raw_joint.get("partner_id") or ""),
+            "partner_name": str(raw_joint.get("partner_name") or ""),
+            "partner_route_id": str(raw_joint.get("partner_route_id") or ""),
+            "shared_distance_m": round(float(raw_joint.get("shared_distance_m") or 0.0), 1),
+            "solo_distance_m": round(float(raw_joint.get("solo_distance_m") or 0.0), 1),
+            "shared_compass_dir": str(raw_joint.get("shared_compass_dir") or ""),
+            "solo_compass_dir": str(raw_joint.get("solo_compass_dir") or ""),
+            "split_coord_index": split_coord_index,
+        }
     return {
         "route_id": rt["route_id"],
         "label": rt["label"],
@@ -64,6 +91,7 @@ def serialize_route_for_ui(rt: dict[str, Any]) -> dict[str, Any]:
         "is_favorite": bool(rt.get("is_favorite")),
         "coords": coords,
         "cues": cues,
+        "joint": joint_ui,
         "metrics": {
             "diff_pct": m.get("diff_pct", 0.0),
             "overlap_pct": m.get("overlap_pct", 0.0),
@@ -127,13 +155,19 @@ def render_route_box(
     data_attr = esc(json.dumps(ui_routes, separators=(",", ":")))
     rungo_attr = "1" if rungo_enabled else "0"
     garmin_attr = "1" if garmin_enabled else "0"
+    is_joint_workout = bool(
+        (workout.title or "").strip().lower().startswith("samenloop met ")
+        or any(bool(r.get("joint")) for r in ui_routes)
+    )
+    joint_attr = "1" if is_joint_workout else "0"
+    title_lbl = "Samenlooproute" if is_joint_workout else "Hardlooproute"
     h_px = 195 if compact else 230
 
     return f"""
-      <div class="rc-route-box" data-athlete-id="{aid}" data-date="{d_iso}" data-target-km="{km_target:.1f}" data-rungo="{rungo_attr}" data-garmin="{garmin_attr}" data-routes="{data_attr}">
+      <div class="rc-route-box" data-athlete-id="{aid}" data-date="{d_iso}" data-target-km="{km_target:.1f}" data-rungo="{rungo_attr}" data-garmin="{garmin_attr}" data-joint="{joint_attr}" data-routes="{data_attr}">
         <div class="rc-route-head">
           <div class="rc-route-title">
-            <span class="rc-route-title-left"><span class="rc-route-ico">{_ROUTE_SVG}</span><strong>Hardlooproute</strong></span>
+            <span class="rc-route-title-left"><span class="rc-route-ico">{_ROUTE_SVG}</span><strong>{title_lbl}</strong></span>
             <span class="rc-route-goal-pill tnum">Doel &ge; {km_nl} km</span>
           </div>
           <div class="rc-route-controls">
@@ -148,6 +182,7 @@ def render_route_box(
           <div class="rc-route-pills"></div>
           <div class="rc-route-map-wrap">
             <div class="rc-route-map" style="height:{h_px}px"></div>
+            <div class="rc-joint-legend" style="display:none"></div>
           </div>
           <div class="rc-route-badges tnum"></div>
           <div class="rc-route-actions"></div>

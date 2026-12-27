@@ -545,6 +545,174 @@ class RouteServiceAndApiTests(unittest.TestCase):
                 self.assertEqual(svc.db.get_workout_route(r_fav["route_id"])["garmin_course_id"], "7002")
                 self.assertEqual(svc.db.get_workout_route(r_fut["route_id"])["garmin_course_id"], "7003")
 
+    def test_joint_route_stitching_and_non_overlapping_solo_selection(self) -> None:
+        import math
+
+        from routing.geometry import offset_latlon
+        from routing.joint import build_joint_route_pair, pick_best_solo_extension
+
+        def _make_loop(bearing: float, dist_m: float, compass: str, street: str) -> GeneratedRoute:
+            # Build a realistic 16-point closed loop in direction `bearing`
+            start = (52.0907, 5.1214)
+            r = dist_m / (2.0 * math.pi)
+            center = offset_latlon(start[0], start[1], r, bearing)
+            pts: list[tuple[float, float]] = [start]
+            for k in range(1, 16):
+                ang = (bearing + 180.0 + k * (360.0 / 16.0)) % 360.0
+                pts.append(offset_latlon(center[0], center[1], r, ang))
+            pts.append(start)
+            track = [{"Lat": round(p[0], 6), "Lon": round(p[1], 6), "Ele": 10.0} for p in pts]
+            wps = [
+                {"type": "start", "dist": 0.0, "trackIndex": 0, "wLat": pts[0][0], "wLon": pts[0][1], "angle": 0, "heading": 0, "continue": False},
+                {"type": "turn", "Turn": "right", "Street1": street, "Street2": street, "dist": round(dist_m * 0.25, 1), "trackIndex": 4, "wLat": pts[4][0], "wLon": pts[4][1], "angle": 85.0, "heading": bearing, "continue": False},
+                {"type": "turn", "Turn": "right", "Street1": street, "Street2": street, "dist": round(dist_m * 0.75, 1), "trackIndex": 12, "wLat": pts[12][0], "wLon": pts[12][1], "angle": 85.0, "heading": (bearing + 180) % 360, "continue": False},
+                {"type": "end", "dist": dist_m, "trackIndex": len(pts) - 1, "wLat": pts[-1][0], "wLon": pts[-1][1], "angle": 0, "heading": 0, "continue": False},
+            ]
+            return GeneratedRoute(
+                label=f"{compass} · {dist_m/1000:.1f} km",
+                compass_dir=compass,
+                bearing_deg=bearing,
+                costing="bicycle",
+                distance_m=dist_m,
+                target_distance_m=dist_m,
+                elevation_gain_m=15.0,
+                quality_score=88.0,
+                track=track,
+                waypoints=wps,
+                encoded_path=encode_polyline5(pts),
+                metrics={"diff_pct": 1.0, "busy_road_pct": 0.0, "rural_pct": 75.0, "paved_pct": 95.0, "turns_per_km": 1.5},
+            )
+
+        shared = _make_loop(225.0, 5200.0, "Zuidwest", "Buitenweg")
+        solo_same = _make_loop(225.0, 4100.0, "Zuidwest", "Buitenweg")
+        solo_opp = _make_loop(45.0, 4100.0, "Noordoost", "Boslaan")
+
+        chosen = pick_best_solo_extension(shared, [solo_same, solo_opp], target_total_m=9150.0)
+        self.assertIsNotNone(chosen)
+        self.assertEqual(chosen.compass_dir, "Noordoost")
+
+        short_rt, long_rt = build_joint_route_pair(
+            shared,
+            chosen,
+            short_athlete_name="Partner B",
+            long_athlete_name="Runner A",
+            long_target_distance_m=9150.0,
+        )
+        # Shorter runner gets exact shared loop with joint metadata
+        self.assertEqual(short_rt.metrics["joint"]["role"], "shared_only")
+        self.assertEqual(len(short_rt.track), len(shared.track))
+
+        # Longer runner starts with the EXACT same track points as shorter runner, then continues solo!
+        split_idx = long_rt.metrics["joint"]["split_track_index"]
+        self.assertEqual(long_rt.metrics["joint"]["role"], "shared_plus_solo")
+        self.assertEqual(split_idx, len(short_rt.track) - 1)
+        self.assertEqual(long_rt.track[: split_idx + 1], short_rt.track)
+        self.assertGreater(long_rt.distance_m, 8800.0)
+        self.assertGreater(long_rt.metrics["joint"]["solo_distance_m"], 3500.0)
+
+        # Waypoints must be monotonically ordered and contain a joint_split transition cue
+        dists = [float(w["dist"]) for w in long_rt.waypoints]
+        self.assertEqual(dists, sorted(dists))
+        split_cues = [w for w in long_rt.waypoints if w.get("joint_split")]
+        self.assertEqual(len(split_cues), 1)
+        self.assertEqual(split_cues[0]["trackIndex"], split_idx)
+
+        # GPX & TCX export cleanly on figure-8 stitched route
+        self.assertIn("<gpx ", build_gpx_xml("Joint", long_rt.track, long_rt.waypoints))
+        self.assertIn("<CoursePoint>", build_tcx_xml("Joint", long_rt.track, long_rt.waypoints))
+
+    def test_route_service_joint_run_syncs_generation_and_selection(self) -> None:
+        from models import PlannedWorkout
+        from web.components.route_card import serialize_route_for_ui
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "joint_routes.db"
+            settings = self._make_settings(db_path)
+            svc = RunCoachService(db=Database(db_path), settings=settings)
+            svc.db.upsert_user("runner_a", "runner_a", "pwA", is_admin=True)
+            svc.db.upsert_user("runner_b", "runner_b", "pwB", is_admin=False)
+
+            d = date.today()
+            svc.db.upsert_planned_workout(
+                PlannedWorkout(
+                    workout_id="w-a",
+                    athlete_id="runner_a",
+                    scheduled_date=d,
+                    workout_type="LONG_RUN",
+                    title="Samenloop met Runner B: Easy Duurloop (57 min · +25m solo)",
+                    total_duration_sec=57 * 60,
+                    estimated_distance_m=9200.0,
+                    estimated_load=65.0,
+                    estimated_mech_load=60.0,
+                    intensity_bucket="easy",
+                    phase="build",
+                    steps=[],
+                    reasoning="Samenloopdag test",
+                )
+            )
+            svc.db.upsert_planned_workout(
+                PlannedWorkout(
+                    workout_id="w-b",
+                    athlete_id="runner_b",
+                    scheduled_date=d,
+                    workout_type="EASY_RUN",
+                    title="Samenloop met Runner A: Easy Duurloop",
+                    total_duration_sec=35 * 60,
+                    estimated_distance_m=5000.0,
+                    estimated_load=35.0,
+                    estimated_mech_load=32.0,
+                    intensity_bucket="easy",
+                    phase="build",
+                    steps=[],
+                    reasoning="Samenloopdag test",
+                )
+            )
+            svc.db.set_joint_run_day(d, "runner_a", "runner_b")
+
+            def _fake_gen(start_lat, start_lon, target_distance_m, count=3, **kwargs):
+                out = []
+                bearings = [45.0, 135.0, 225.0, 315.0, 0.0, 180.0]
+                compasses = ["Noordoost", "Zuidoost", "Zuidwest", "Noordwest", "Noord", "Zuid"]
+                for i in range(count):
+                    b = bearings[i % len(bearings)]
+                    c = compasses[i % len(compasses)]
+                    rt = self._sample_route(f"{c} · {target_distance_m/1000:.1f} km", bearing=b)
+                    rt.compass_dir = c
+                    rt.distance_m = round(target_distance_m * 1.02, 1)
+                    rt.target_distance_m = round(target_distance_m, 1)
+                    out.append(rt)
+                return out
+
+            with patch.object(svc.routing.router, "generate_candidates", side_effect=_fake_gen):
+                a_routes = svc.routing.generate_for_workout("runner_a", d, count=3)
+
+            b_routes = svc.db.list_workout_routes("runner_b", d)
+            self.assertEqual(len(a_routes), 3)
+            self.assertEqual(len(b_routes), 3)
+            # Runner A (longer) has figure-8 shared_plus_solo; Runner B (shorter) has shared_only
+            self.assertEqual(a_routes[0]["metrics"]["joint"]["role"], "shared_plus_solo")
+            self.assertEqual(b_routes[0]["metrics"]["joint"]["role"], "shared_only")
+            self.assertEqual(a_routes[0]["metrics"]["joint"]["partner_route_id"], b_routes[0]["route_id"])
+            self.assertEqual(b_routes[0]["metrics"]["joint"]["partner_route_id"], a_routes[0]["route_id"])
+
+            # UI serialization preserves split_coord_index cleanly
+            ui_a = serialize_route_for_ui(a_routes[0])
+            self.assertIsNotNone(ui_a["joint"])
+            self.assertIsInstance(ui_a["joint"]["split_coord_index"], int)
+
+            # Selecting option 2 for Runner A automatically selects option 2 for Runner B!
+            svc.routing.select_route("runner_a", d, a_routes[1]["route_id"])
+            sel_a = svc.db.get_selected_workout_route("runner_a", d)
+            sel_b = svc.db.get_selected_workout_route("runner_b", d)
+            self.assertEqual(sel_a["route_id"], a_routes[1]["route_id"])
+            self.assertEqual(sel_b["route_id"], b_routes[1]["route_id"])
+
+            # ensure_route_for_date for Runner B reuses already-linked joint route without regenerating
+            with patch.object(svc.routing.router, "generate_candidates") as mock_gen:
+                ensured_b = svc.routing.ensure_route_for_date("runner_b", d)
+                mock_gen.assert_not_called()
+                self.assertEqual(ensured_b["route_id"], b_routes[1]["route_id"])
+
 
 if __name__ == "__main__":
     unittest.main()

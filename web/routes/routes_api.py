@@ -182,7 +182,7 @@ def api_select_route():
         return _json_response({"error": "missing_route_id"}, 400)
     svc = get_service()
     athlete = svc.db.get_athlete(aid)
-    rt = svc.db.select_workout_route(aid, d, route_id)
+    rt = svc.routing.select_route(aid, d, route_id)
     if not rt:
         return _json_response({"error": "not_found"}, 404)
     routes = svc.db.list_workout_routes(aid, d)

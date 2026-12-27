@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import random
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -336,6 +337,13 @@ class ValhallaRouter:
                 json={"locations": locs, "costing": "bicycle", "verbose": True},
                 timeout=self.timeout,
             )
+            if resp.status_code == 429:
+                time.sleep(1.5)
+                resp = session.post(
+                    f"{self.base_url}/locate",
+                    json={"locations": locs, "costing": "bicycle", "verbose": True},
+                    timeout=self.timeout,
+                )
             if resp.status_code != 200:
                 return []
             data = resp.json()
@@ -446,6 +454,9 @@ class ValhallaRouter:
         }
         try:
             resp = session.post(f"{self.base_url}/route", json=body, timeout=self.timeout)
+            if resp.status_code == 429:
+                time.sleep(1.2)
+                resp = session.post(f"{self.base_url}/route", json=body, timeout=self.timeout)
             if resp.status_code != 200:
                 return None
             trip = resp.json().get("trip") or {}
@@ -506,6 +517,9 @@ class ValhallaRouter:
         }
         try:
             resp = session.post(f"{self.base_url}/route", json=body, timeout=self.timeout)
+            if resp.status_code == 429:
+                time.sleep(1.2)
+                resp = session.post(f"{self.base_url}/route", json=body, timeout=self.timeout)
             if resp.status_code != 200:
                 return None
             trip = resp.json().get("trip") or {}
@@ -593,6 +607,9 @@ class ValhallaRouter:
         }
         try:
             resp = session.post(f"{self.base_url}/route", json=body, timeout=self.timeout)
+            if resp.status_code == 429:
+                time.sleep(1.2)
+                resp = session.post(f"{self.base_url}/route", json=body, timeout=self.timeout)
             if resp.status_code != 200:
                 return None
             trip = resp.json().get("trip") or {}
@@ -774,11 +791,12 @@ class ValhallaRouter:
         seed: int | None = None,
         recent_bearings: list[float] | None = None,
         preferred_bearing: float | None = None,
+        fast_mode: bool = False,
     ) -> list[GeneratedRoute]:
         """Generate and rank the top `count` distinct, spur-free rural running loops."""
         rng = random.Random(seed)
         start = (float(start_lat), float(start_lon))
-        target_m = max(2000.0, float(target_distance_m))
+        target_m = max(1400.0, float(target_distance_m))
 
         def _dist_loss(d_m: float) -> float:
             r = d_m / target_m
@@ -960,7 +978,8 @@ class ValhallaRouter:
 
                 return _finalize_candidate(sess, res, wps, spurs, costing, mid_b)
 
-            with ThreadPoolExecutor(max_workers=3) as pool:
+            workers = 2 if fast_mode else 3
+            with ThreadPoolExecutor(max_workers=workers) as pool:
                 for item in pool.map(_eval_rural_pair, chosen_pairs):
                     if item is not None:
                         evaluated.append(item)
@@ -973,7 +992,8 @@ class ValhallaRouter:
                 and target_m * 0.995 <= c["res"]["dist_m"] <= target_m * 1.095
                 and c["metrics"].get("rural_pct", 0.0) >= 40.0
             ]
-            if len(clean_good) < count and chosen_pairs:
+            need_stage2 = (len(evaluated) < count) if fast_mode else (len(clean_good) < count)
+            if need_stage2 and chosen_pairs:
                 stage2_pairs: list[tuple[float, float, dict[str, Any], dict[str, Any], bool]] = [
                     (q, mb, sa, sb, False) for q, mb, sa, sb, _ in chosen_pairs[:2]
                 ]
@@ -995,13 +1015,14 @@ class ValhallaRouter:
                         {**sb, "lat": pb_w[0], "lon": pb_w[1]},
                         True,
                     ))
-                with ThreadPoolExecutor(max_workers=3) as pool:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
                     for item in pool.map(_eval_rural_pair, stage2_pairs):
                         if item is not None:
                             evaluated.append(item)
 
         # Fallback to classic oval bearing sweep if /locate failed or yielded too few loops
-        if len(evaluated) < count:
+        min_before_oval = max(2, count - 1) if fast_mode else count
+        if len(evaluated) < min_before_oval:
             if preferred_bearing is not None:
                 base_bearings = [
                     (preferred_bearing + off) % 360.0

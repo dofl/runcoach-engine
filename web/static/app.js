@@ -1223,6 +1223,7 @@ document.addEventListener('click', (e) => {
     dl: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
     star: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
     starFill: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+    joint: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
   };
 
   function escHtml(s) {
@@ -1252,6 +1253,7 @@ document.addEventListener('click', (e) => {
     const body = box.querySelector('.rc-route-body');
     const pillsEl = box.querySelector('.rc-route-pills');
     const mapEl = box.querySelector('.rc-route-map');
+    const legendEl = box.querySelector('.rc-joint-legend');
     const badgesEl = box.querySelector('.rc-route-badges');
     const actionsEl = box.querySelector('.rc-route-actions');
     const cueDrawer = box.querySelector('.rc-cue-drawer');
@@ -1296,6 +1298,7 @@ document.addEventListener('click', (e) => {
     }
 
     // 2. Quality badges (crisp inline SVGs, zero broken emojis)
+    const jt = active.joint || null;
     if (badgesEl) {
       const m = active.metrics || {};
       const km = (active.distance_m / 1000).toFixed(2).replace('.', ',');
@@ -1311,7 +1314,18 @@ document.addEventListener('click', (e) => {
       const tpk = Number(m.turns_per_km || 0).toFixed(1).replace('.', ',');
       const gain = Math.round(Number(active.elevation_gain_m || 0));
 
+      let jointBadge = '';
+      if (jt && jt.role === 'shared_plus_solo') {
+        const shKm = (Number(jt.shared_distance_m || 0) / 1000).toFixed(1).replace('.', ',');
+        const soKm = (Number(jt.solo_distance_m || 0) / 1000).toFixed(1).replace('.', ',');
+        jointBadge = `<span class="rc-route-badge is-joint">${SVG.joint} ${shKm} km samen met ${escHtml(jt.partner_name || 'partner')} + ${soKm} km solo</span>`;
+      } else if (jt && jt.role === 'shared_only') {
+        const shKm = (Number(jt.shared_distance_m || active.distance_m) / 1000).toFixed(1).replace('.', ',');
+        jointBadge = `<span class="rc-route-badge is-joint">${SVG.joint} Samen met ${escHtml(jt.partner_name || 'partner')} (${shKm} km)</span>`;
+      }
+
       badgesEl.innerHTML = [
+        jointBadge,
         `<span class="rc-route-badge ${distCls}">${SVG.dist} ${km} km (${diffTxt})</span>`,
         rural > 0 ? `<span class="rc-route-badge ${ruralCls}">${SVG.rural} ${rural}% buitengebied</span>` : '',
         `<span class="rc-route-badge ${busyCls}">${SVG.shield} ${busy.toFixed(1).replace('.', ',')}% drukke weg</span>`,
@@ -1356,9 +1370,13 @@ document.addEventListener('click', (e) => {
       if (cues.length) {
         cueDrawer.style.display = 'block';
         cueSummary.textContent = `Bekijk ${cues.length} afslagen & spraakinstructies`;
+        const partnerLbl = jt && jt.partner_name ? escHtml(jt.partner_name) : 'partner';
         cueList.innerHTML = cues
           .map((c) => {
             const st = c.street ? `<span>${escHtml(c.street)}</span>` : '<span style="opacity:.65">fietspad / pad</span>';
+            if (c.joint_split) {
+              return `<li class="rc-cue-split"><span class="rc-cue-split-tag">Einde samen met ${partnerLbl} &rarr; Solo</span><span class="rc-cue-dist">${escHtml(fmtCueDist(c.dist_m))}</span><span class="rc-cue-turn">${escHtml(c.turn)}</span>${st}</li>`;
+            }
             return `<li><span class="rc-cue-dist">${escHtml(fmtCueDist(c.dist_m))}</span><span class="rc-cue-turn">${escHtml(c.turn)}</span>${st}</li>`;
           })
           .join('');
@@ -1367,7 +1385,7 @@ document.addEventListener('click', (e) => {
       }
     }
 
-    // 5. Leaflet map with zoom, start pin & loop direction arrow
+    // 5. Leaflet map with zoom, start pin & loop direction arrows (two-color on figure-8 joint runs)
     if (mapEl && typeof window.L !== 'undefined' && active.coords && active.coords.length >= 2) {
       let entry = mapStore.get(mapEl);
       if (!entry) {
@@ -1385,17 +1403,76 @@ document.addEventListener('click', (e) => {
         mapStore.set(mapEl, entry);
       }
       entry.layerGroup.clearLayers();
-      // Subtle white halo behind orange route line for razor-sharp contrast on OSM maps
-      window.L.polyline(active.coords, {
+      // Subtle white halo behind route line for razor-sharp contrast on OSM maps
+      const haloPoly = window.L.polyline(active.coords, {
         color: '#ffffff',
         weight: 6.5,
         opacity: 0.78,
       }).addTo(entry.layerGroup);
-      const poly = window.L.polyline(active.coords, {
-        color: '#e55317',
-        weight: 4,
-        opacity: 0.96,
-      }).addTo(entry.layerGroup);
+
+      const addArrow = (segCoords, frac, color) => {
+        if (!segCoords || segCoords.length < 3) return;
+        const i = Math.min(segCoords.length - 2, Math.max(1, Math.floor(segCoords.length * frac)));
+        const brg = bearingDeg(segCoords[i], segCoords[i + 1]);
+        const arrowIcon = window.L.divIcon({
+          className: 'rc-dir-arrow',
+          html: `<div style="transform:rotate(${Math.round(brg)}deg);width:16px;height:16px;display:flex;align-items:center;justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="${color}" stroke="#ffffff" stroke-width="2.5"><polygon points="12 2 20 20 12 15 4 20 12 2"/></svg></div>`,
+          iconSize: [16, 16],
+          iconAnchor: [8, 8],
+        });
+        window.L.marker(segCoords[i], { icon: arrowIcon, interactive: false }).addTo(entry.layerGroup);
+      };
+
+      const isTwoLoop = Boolean(
+        jt &&
+        jt.role === 'shared_plus_solo' &&
+        Number.isInteger(jt.split_coord_index) &&
+        jt.split_coord_index > 1 &&
+        jt.split_coord_index < active.coords.length - 1
+      );
+      let poly = haloPoly;
+      if (isTwoLoop) {
+        const sharedCoords = active.coords.slice(0, jt.split_coord_index + 1);
+        const soloCoords = active.coords.slice(jt.split_coord_index);
+        window.L.polyline(soloCoords, {
+          color: '#e55317',
+          weight: 4,
+          opacity: 0.96,
+        }).addTo(entry.layerGroup);
+        window.L.polyline(sharedCoords, {
+          color: '#7c3aed',
+          weight: 4.4,
+          opacity: 0.96,
+        }).addTo(entry.layerGroup);
+        addArrow(sharedCoords, 0.42, '#7c3aed');
+        addArrow(soloCoords, 0.50, '#e55317');
+        if (legendEl) {
+          const shKm = (Number(jt.shared_distance_m || 0) / 1000).toFixed(1).replace('.', ',');
+          const soKm = (Number(jt.solo_distance_m || 0) / 1000).toFixed(1).replace('.', ',');
+          legendEl.innerHTML =
+            `<span class="rc-leg-item"><i class="rc-leg-dot is-shared"></i>1. Samen met ${escHtml(jt.partner_name || 'partner')} (${shKm} km)</span>` +
+            `<span class="rc-leg-item"><i class="rc-leg-dot is-solo"></i>2. Solo vervolg (${soKm} km)</span>`;
+          legendEl.style.display = 'flex';
+        }
+      } else {
+        const lineColor = (jt && jt.role === 'shared_only') ? '#7c3aed' : '#e55317';
+        poly = window.L.polyline(active.coords, {
+          color: lineColor,
+          weight: 4,
+          opacity: 0.96,
+        }).addTo(entry.layerGroup);
+        addArrow(active.coords, 0.25, lineColor);
+        addArrow(active.coords, 0.65, lineColor);
+        if (legendEl) {
+          if (jt && jt.role === 'shared_only') {
+            const shKm = (Number(jt.shared_distance_m || active.distance_m) / 1000).toFixed(1).replace('.', ',');
+            legendEl.innerHTML = `<span class="rc-leg-item"><i class="rc-leg-dot is-shared"></i>Gezamenlijke ronde met ${escHtml(jt.partner_name || 'partner')} (${shKm} km)</span>`;
+            legendEl.style.display = 'flex';
+          } else {
+            legendEl.style.display = 'none';
+          }
+        }
+      }
 
       // Start / Finish green pin
       const startPt = active.coords[0];
@@ -1405,25 +1482,12 @@ document.addEventListener('click', (e) => {
         weight: 2.5,
         fillColor: '#16a34a',
         fillOpacity: 1,
-      }).bindTooltip('Start / Finish', { direction: 'top' }).addTo(entry.layerGroup);
-
-      // Directional arrow markers at 25% and 65% along loop so runner sees loop direction
-      [0.25, 0.65].forEach((frac) => {
-        const i = Math.min(active.coords.length - 2, Math.max(1, Math.floor(active.coords.length * frac)));
-        const brg = bearingDeg(active.coords[i], active.coords[i + 1]);
-        const arrowIcon = window.L.divIcon({
-          className: 'rc-dir-arrow',
-          html: `<div style="transform:rotate(${Math.round(brg)}deg);width:16px;height:16px;display:flex;align-items:center;justify-content:center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="#e55317" stroke="#ffffff" stroke-width="2.5"><polygon points="12 2 20 20 12 15 4 20 12 2"/></svg></div>`,
-          iconSize: [16, 16],
-          iconAnchor: [8, 8],
-        });
-        window.L.marker(active.coords[i], { icon: arrowIcon, interactive: false }).addTo(entry.layerGroup);
-      });
+      }).bindTooltip(isTwoLoop ? 'Start / Wissel / Finish' : 'Start / Finish', { direction: 'top' }).addTo(entry.layerGroup);
 
       const fit = () => {
         try {
           entry.map.invalidateSize();
-          entry.map.fitBounds(poly.getBounds(), { padding: [20, 20] });
+          entry.map.fitBounds(haloPoly.getBounds(), { padding: [20, 20] });
         } catch (_e) {}
       };
       fit();
@@ -1526,9 +1590,12 @@ document.addEventListener('click', (e) => {
       const origHtml = genBtn.innerHTML;
       genBtn.disabled = true;
       genBtn.innerHTML = '<span class="rc-spinner" aria-hidden="true"></span> Zoeken...';
+      const isJoint = box.dataset.joint === '1';
       if (statusEl) {
         statusEl.style.display = 'block';
-        statusEl.textContent = '3 buitengebied-lussen berekenen (~15-25 sec)...';
+        statusEl.textContent = isJoint
+          ? 'Samenlooproutes + solo-vervolg berekenen (~20-35 sec)...'
+          : '3 buitengebied-lussen berekenen (~15-25 sec)...';
       }
       try {
         const selPreset = presetSel ? presetSel.value : '';
@@ -1560,7 +1627,13 @@ document.addEventListener('click', (e) => {
         box.dataset.garmin = data.garmin_enabled ? '1' : '0';
         renderBox(box, data.routes || []);
         if (statusEl) statusEl.style.display = 'none';
-        if (window.showToast) window.showToast('3 nieuwe hardlooproutes klaar!');
+        if (window.showToast) {
+          window.showToast(
+            isJoint
+              ? '3 gekoppelde samenlooproutes voor jullie beiden klaar!'
+              : '3 nieuwe hardlooproutes klaar!'
+          );
+        }
       } catch (err) {
         if (statusEl) {
           statusEl.style.display = 'block';

@@ -178,6 +178,26 @@ class RoutesMixin:
                 (route_id,),
             )
 
+    def update_workout_route_metrics(self, route_id: str, metrics: dict[str, Any]) -> None:
+        """Update the stored JSON metrics blob for an existing workout route."""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE workout_routes SET metrics_json = ? WHERE route_id = ?",
+                (json.dumps(metrics, separators=(",", ":")), route_id),
+            )
+
+    def delete_non_favorite_workout_routes(self, athlete_id: str, scheduled_date: date) -> int:
+        """Delete non-favorite generated route candidates for `(athlete_id, scheduled_date)`."""
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM workout_routes
+                WHERE athlete_id = ? AND scheduled_date = ? AND is_favorite = 0
+                """,
+                (athlete_id, scheduled_date.isoformat()),
+            )
+            return int(cur.rowcount or 0)
+
     def list_past_garmin_courses(self, athlete_id: str, before_date: date) -> list[dict[str, Any]]:
         """List non-favorite RunCoach-created Garmin courses strictly older than `before_date`.
 

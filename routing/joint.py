@@ -1,0 +1,380 @@
+"""Joint Run ("Samenloopdag") route stitching & solo-extension matching.
+
+On a Joint Run day, two athletes run together from the same start location:
+- The shorter runner (e.g. 5.3 km) runs the clean shared loop (`shared_route`).
+- The longer runner (e.g. 9.2 km) runs the EXACT same shared loop first (starting
+  and returning together at the start/home point), and then immediately continues
+  into a non-overlapping solo extension loop (`solo_route`) to complete their full
+  planned distance in a single continuous figure-8 route.
+
+Both routes remain 100% compatible with GPX, Garmin TCX/Courses, and RunGo turn-by-turn
+voice navigation (monotonically increasing distances, valid turn waypoints, and an
+explicit transition cue at the shared/solo split point).
+"""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any
+
+from routing.geometry import (
+    cumulative_distances_m,
+    encode_polyline5,
+    haversine_m,
+    initial_bearing_deg,
+    signed_turn_angle_deg,
+    track_bearing_around,
+    track_similarity,
+)
+from routing.models import GeneratedRoute
+
+# Minimum remaining distance required before adding a dedicated second solo loop.
+# Below this threshold both athletes simply share the exact same loop.
+MIN_SOLO_EXTENSION_M = 1200.0
+
+
+def _route_pts(route: GeneratedRoute) -> list[tuple[float, float]]:
+    return [(float(p["Lat"]), float(p["Lon"])) for p in route.track]
+
+
+def _classify_transition_turn(angle_deg: float) -> tuple[str, bool]:
+    """Classify the geometric turn angle at the shared -> solo transition point."""
+    a = abs(angle_deg)
+    if a < 22.0:
+        return "straight", True
+    if a >= 145.0:
+        return "around", False
+    if angle_deg <= -110.0:
+        return "sharp left", False
+    if angle_deg <= -42.0:
+        return "left", False
+    if angle_deg < 0.0:
+        return "slight left", False
+    if angle_deg >= 110.0:
+        return "sharp right", False
+    if angle_deg >= 42.0:
+        return "right", False
+    return "slight right", False
+
+
+def _first_solo_street(solo_route: GeneratedRoute) -> str:
+    """Return the first named street near the start of the solo loop, if any."""
+    for wp in solo_route.waypoints:
+        if wp.get("type") != "turn":
+            continue
+        if float(wp.get("dist") or 0.0) <= 350.0:
+            st = str(wp.get("Street1") or "").strip()
+            if st:
+                return st
+    return ""
+
+
+def score_solo_extension(
+    shared_route: GeneratedRoute,
+    solo_route: GeneratedRoute,
+    target_total_m: float,
+) -> float:
+    """Score how well `solo_route` pairs as a figure-8 continuation after `shared_route`."""
+    total_m = shared_route.distance_m + solo_route.distance_m
+    target = max(1000.0, float(target_total_m))
+    ratio = total_m / target
+
+    # 1. Total distance accuracy (prefer slightly >= target, matching core asymmetric bias)
+    if ratio < 0.94:
+        dist_score = -40.0 - (0.94 - ratio) * 180.0
+    elif ratio < 1.0:
+        dist_score = -14.0 - (1.0 - ratio) * 160.0
+    elif ratio <= 1.065:
+        dist_score = 22.0 - abs(ratio - 1.028) * 140.0
+    elif ratio <= 1.12:
+        dist_score = 12.0 - (ratio - 1.065) * 180.0
+    else:
+        dist_score = -10.0 - (ratio - 1.12) * 200.0
+
+    # 2. Anti-overlap with shared loop (prefer exploring a fresh direction for the solo loop!)
+    sh_pts = _route_pts(shared_route)
+    so_pts = _route_pts(solo_route)
+    sim = track_similarity(sh_pts, so_pts)
+    if sim <= 0.12:
+        overlap_score = 22.0
+    elif sim <= 0.25:
+        overlap_score = 12.0 - (sim - 0.12) * 65.0
+    elif sim <= 0.45:
+        overlap_score = -10.0 - (sim - 0.25) * 125.0
+    else:
+        overlap_score = -50.0 - (sim - 0.45) * 120.0
+
+    # 3. Compass separation bonus (different side of town feels much nicer than repeating direction)
+    ang_sep = abs(((solo_route.bearing_deg - shared_route.bearing_deg + 540.0) % 360.0) - 180.0)
+    if ang_sep >= 90.0:
+        sep_score = 16.0
+    elif ang_sep >= 55.0:
+        sep_score = 8.0
+    elif ang_sep >= 30.0:
+        sep_score = -4.0
+    else:
+        sep_score = -18.0
+
+    # 4. Smooth transition at the start/home junction (gentle tie-breaker against 180° U-turn)
+    join_score = 0.0
+    if len(sh_pts) >= 4 and len(so_pts) >= 4:
+        sh_cum = cumulative_distances_m(sh_pts)
+        b_in, _ = track_bearing_around(sh_pts, sh_cum, len(sh_pts) - 1, window_m=30.0)
+        so_cum = cumulative_distances_m(so_pts)
+        _, b_out = track_bearing_around(so_pts, so_cum, 0, window_m=30.0)
+        join_turn = abs(signed_turn_angle_deg(b_in, b_out))
+        if join_turn >= 155.0:
+            join_score = -5.0
+        elif join_turn <= 105.0:
+            join_score = 3.0
+
+    # 5. Intrinsic route quality of the solo loop (rural %, low busy roads, smooth turns)
+    return round(solo_route.quality_score * 0.65 + dist_score + overlap_score + sep_score + join_score, 2)
+
+
+def pick_best_solo_extension(
+    shared_route: GeneratedRoute,
+    solo_candidates: list[GeneratedRoute],
+    target_total_m: float,
+) -> GeneratedRoute | None:
+    """Choose the best non-overlapping solo continuation loop for `shared_route`."""
+    if not solo_candidates:
+        return None
+    best = max(
+        solo_candidates,
+        key=lambda cand: score_solo_extension(shared_route, cand, target_total_m),
+    )
+    return best
+
+
+def stitch_joint_route(
+    shared_route: GeneratedRoute,
+    solo_route: GeneratedRoute,
+    *,
+    short_athlete_name: str,
+    long_target_distance_m: float,
+) -> GeneratedRoute:
+    """Stitch `shared_route` + `solo_route` into one continuous figure-8 GeneratedRoute."""
+    sh_track = deepcopy(shared_route.track)
+    so_track = deepcopy(solo_route.track)
+    if not sh_track or not so_track:
+        raise ValueError("Kan geen samenlooproute koppelen zonder GPS-track.")
+
+    # Deduplicate exact/near-identical junction point between shared finish & solo start
+    junction_gap = haversine_m(
+        (float(sh_track[-1]["Lat"]), float(sh_track[-1]["Lon"])),
+        (float(so_track[0]["Lat"]), float(so_track[0]["Lon"])),
+    )
+    split_track_index = len(sh_track) - 1
+    if junction_gap <= 6.0:
+        combined_track = sh_track + so_track[1:]
+        solo_index_offset = split_track_index
+    else:
+        combined_track = sh_track + so_track
+        solo_index_offset = len(sh_track)
+
+    combined_pts = [(float(p["Lat"]), float(p["Lon"])) for p in combined_track]
+    combined_cum = cumulative_distances_m(combined_pts)
+    shared_dist_m = float(combined_cum[split_track_index])
+    total_dist_m = float(combined_cum[-1])
+    solo_dist_m = max(0.0, total_dist_m - shared_dist_m)
+
+    # Build stitched turn-by-turn waypoints
+    stitched_wps: list[dict[str, Any]] = []
+    for wp in shared_route.waypoints:
+        if wp.get("type") == "end":
+            continue
+        stitched_wps.append(deepcopy(wp))
+
+    # Ensure start waypoint exists
+    if not stitched_wps:
+        stitched_wps.append({
+            "type": "start",
+            "dist": 0.0,
+            "trackIndex": 0,
+            "wLat": round(combined_pts[0][0], 6),
+            "wLon": round(combined_pts[0][1], 6),
+            "angle": 0,
+            "heading": 0,
+            "continue": False,
+        })
+
+    # Compute transition turn cue right at the shared -> solo junction
+    b_in, _ = track_bearing_around(combined_pts, combined_cum, split_track_index, window_m=30.0)
+    _, b_out = track_bearing_around(combined_pts, combined_cum, split_track_index, window_m=30.0)
+    join_ang = signed_turn_angle_deg(b_in, b_out)
+    turn_str, is_cont = _classify_transition_turn(join_ang)
+    solo_street = _first_solo_street(solo_route)
+    split_street = f"{solo_street} (solo vervolg)" if solo_street else "Solo vervolg"
+    split_pt = combined_pts[split_track_index]
+
+    stitched_wps.append({
+        "type": "turn",
+        "Turn": turn_str,
+        "Street1": split_street,
+        "Street2": split_street,
+        "dist": round(shared_dist_m, 2),
+        "trackIndex": split_track_index,
+        "wLat": round(split_pt[0], 6),
+        "wLon": round(split_pt[1], 6),
+        "angle": round(join_ang, 2),
+        "heading": round(b_out, 2),
+        "continue": is_cont,
+        "joint_split": True,
+    })
+
+    # Append solo-loop turn waypoints shifted by shared_dist_m & solo_index_offset
+    for wp in solo_route.waypoints:
+        if wp.get("type") != "turn":
+            continue
+        local_dist = float(wp.get("dist") or 0.0)
+        if local_dist < 28.0:
+            # Skip redundant micro-cue immediately overlapping the junction cue
+            continue
+        new_wp = deepcopy(wp)
+        new_idx = min(len(combined_track) - 1, int(wp.get("trackIndex", 0)) + solo_index_offset)
+        new_wp["trackIndex"] = new_idx
+        new_wp["dist"] = round(float(combined_cum[new_idx]), 2)
+        stitched_wps.append(new_wp)
+
+    stitched_wps.append({
+        "type": "end",
+        "dist": round(total_dist_m, 2),
+        "trackIndex": len(combined_track) - 1,
+        "wLat": round(combined_pts[-1][0], 6),
+        "wLon": round(combined_pts[-1][1], 6),
+        "angle": 0,
+        "heading": 0,
+        "continue": False,
+    })
+
+    # Combine road/quality metrics weighted by segment length
+    w_sh = max(1.0, shared_dist_m)
+    w_so = max(1.0, solo_dist_m)
+    w_tot = w_sh + w_so
+    m_sh = shared_route.metrics or {}
+    m_so = solo_route.metrics or {}
+
+    def _wavg(key: str, default: float = 0.0) -> float:
+        return round(
+            (float(m_sh.get(key, default)) * w_sh + float(m_so.get(key, default)) * w_so) / w_tot,
+            1,
+        )
+
+    n_turns = sum(1 for w in stitched_wps if w.get("type") == "turn")
+    target_m = max(1000.0, float(long_target_distance_m))
+    diff_pct = round(((total_dist_m - target_m) / target_m) * 100.0, 1)
+    # Re-evaluate total distance score fairly on the stitched total (the solo loop's standalone
+    # score may have been penalized when solo_m differed slightly from solo_target_m even if
+    # shared + solo hits long_target_distance_m cleanly).
+    solo_base_q = float(solo_route.quality_score)
+    solo_diff = abs(float(m_so.get("diff_pct", 0.0)))
+    if solo_diff > 7.0 and -1.0 <= diff_pct <= 8.5:
+        solo_base_q = min(92.0, solo_base_q + min(18.0, (solo_diff - 5.0) * 1.4))
+    combined_score = round(
+        min(99.0, max(10.0, (shared_route.quality_score * w_sh + solo_base_q * w_so) / w_tot)),
+        1,
+    )
+    sh_dir = shared_route.compass_dir or "Start"
+    so_dir = solo_route.compass_dir or "Vervolg"
+    km_str = f"{total_dist_m / 1000.0:.1f}".replace(".", ",")
+    if sh_dir.lower() != so_dir.lower():
+        label = f"{sh_dir} + {so_dir} · {km_str} km"
+        compass = f"{sh_dir}+{so_dir}"
+    else:
+        label = f"{sh_dir} (2 lussen) · {km_str} km"
+        compass = sh_dir
+
+    metrics: dict[str, Any] = {
+        "diff_pct": diff_pct,
+        "overlap_pct": _wavg("overlap_pct", 0.0),
+        "busy_road_pct": _wavg("busy_road_pct", 0.0),
+        "rural_pct": _wavg("rural_pct", 0.0),
+        "residential_pct": _wavg("residential_pct", 0.0),
+        "paved_pct": _wavg("paved_pct", 100.0),
+        "unpaved_pct": _wavg("unpaved_pct", 0.0),
+        "quiet_road_pct": _wavg("quiet_road_pct", 0.0),
+        "avg_leg_m": round(total_dist_m / max(1, n_turns + 1)),
+        "turns_per_km": round(n_turns / max(0.5, total_dist_m / 1000.0), 2),
+        "u_turns": sum(1 for w in stitched_wps if w.get("Turn") == "around"),
+        "n_turns": n_turns,
+        "joint": {
+            "role": "shared_plus_solo",
+            "partner_name": short_athlete_name,
+            "shared_distance_m": round(shared_dist_m, 1),
+            "solo_distance_m": round(solo_dist_m, 1),
+            "split_track_index": split_track_index,
+            "shared_compass_dir": sh_dir,
+            "solo_compass_dir": so_dir,
+        },
+    }
+
+    return GeneratedRoute(
+        label=label,
+        compass_dir=compass,
+        bearing_deg=shared_route.bearing_deg,
+        costing=shared_route.costing,
+        distance_m=round(total_dist_m, 1),
+        target_distance_m=round(target_m, 1),
+        elevation_gain_m=round(shared_route.elevation_gain_m + solo_route.elevation_gain_m, 1),
+        quality_score=combined_score,
+        track=combined_track,
+        waypoints=stitched_wps,
+        encoded_path=encode_polyline5(combined_pts),
+        metrics=metrics,
+    )
+
+
+def build_joint_route_pair(
+    shared_route: GeneratedRoute,
+    solo_route: GeneratedRoute | None,
+    *,
+    short_athlete_name: str,
+    long_athlete_name: str,
+    long_target_distance_m: float,
+) -> tuple[GeneratedRoute, GeneratedRoute]:
+    """Build synchronized `(short_runner_route, long_runner_route)` for a Joint Run day.
+
+    - `short_runner_route` is the clean shared loop annotated with `metrics["joint"]`.
+    - `long_runner_route` is either the stitched figure-8 (`shared + solo`) when
+      `solo_route` is provided, or an identical shared loop if both athletes run the
+      same distance.
+    """
+    short_rt = deepcopy(shared_route)
+    short_rt.metrics = dict(short_rt.metrics or {})
+    short_rt.metrics["joint"] = {
+        "role": "shared_only",
+        "partner_name": long_athlete_name,
+        "shared_distance_m": round(short_rt.distance_m, 1),
+        "solo_distance_m": 0.0,
+        "shared_compass_dir": short_rt.compass_dir,
+        "solo_compass_dir": solo_route.compass_dir if solo_route else "",
+    }
+
+    if solo_route is not None:
+        long_rt = stitch_joint_route(
+            shared_route,
+            solo_route,
+            short_athlete_name=short_athlete_name,
+            long_target_distance_m=long_target_distance_m,
+        )
+    else:
+        long_rt = deepcopy(shared_route)
+        long_rt.target_distance_m = round(float(long_target_distance_m), 1)
+        long_rt.metrics = dict(long_rt.metrics or {})
+        diff_pct = round(
+            ((long_rt.distance_m - max(1000.0, float(long_target_distance_m)))
+             / max(1000.0, float(long_target_distance_m))) * 100.0,
+            1,
+        )
+        long_rt.metrics["diff_pct"] = diff_pct
+        long_rt.metrics["joint"] = {
+            "role": "shared_only",
+            "partner_name": short_athlete_name,
+            "shared_distance_m": round(long_rt.distance_m, 1),
+            "solo_distance_m": 0.0,
+            "shared_compass_dir": long_rt.compass_dir,
+            "solo_compass_dir": "",
+        }
+
+    return short_rt, long_rt

@@ -2429,6 +2429,71 @@ html[data-theme="dark"] .tcal-joint-tag {
   color: var(--amber-text);
   background: var(--amber-soft);
 }
+.rc-route-badge.is-joint {
+  border-color: rgba(124, 58, 237, 0.35);
+  color: #6d28d9;
+  background: rgba(124, 58, 237, 0.09);
+}
+[data-theme="dark"] .rc-route-badge.is-joint {
+  border-color: rgba(167, 139, 250, 0.4);
+  color: #c4b5fd;
+  background: rgba(124, 58, 237, 0.22);
+}
+.rc-joint-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.rc-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rc-leg-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.rc-leg-dot.is-shared {
+  background: #7c3aed;
+}
+.rc-leg-dot.is-solo {
+  background: #e55317;
+}
+.rc-cue-split {
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(124, 58, 237, 0.09);
+  border: 1px solid rgba(124, 58, 237, 0.25);
+  list-style-position: inside;
+}
+[data-theme="dark"] .rc-cue-split {
+  background: rgba(124, 58, 237, 0.22);
+  border-color: rgba(167, 139, 250, 0.35);
+}
+.rc-cue-split-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #6d28d9;
+  background: rgba(124, 58, 237, 0.14);
+}
+[data-theme="dark"] .rc-cue-split-tag {
+  color: #ddd6fe;
+  background: rgba(124, 58, 237, 0.35);
+}
 .rc-route-actions {
   display: flex;
   gap: 8px;
