@@ -266,7 +266,7 @@ def render_settings_view(
             <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
               <input type="checkbox" name="rungo_auto_push" value="1" {'checked' if athlete.preferences.rungo_auto_push else ''}>
               <span>Automatisch beste route klaarzetten in RunGo op loopdagen (07:30)</span>
-            </label>''' if service.routing.rungo_configured else "<p class='muted' style='font-size:12px;margin:10px 0 0'>Optionele RunGo-push is niet geconfigureerd op de server (stel <code>RUNCOACH_RUNGO_EMAIL</code>/<code>PASSWORD</code> in om dit voor Apple Watch te gebruiken). GPX &amp; TCX werken altijd.</p>"}
+            </label>''' if service.routing.rungo_configured_for(athlete) else "<p class='muted' style='font-size:12px;margin:10px 0 0'>Optionele RunGo-push is niet geconfigureerd voor dit profiel (stel <code>RUNCOACH_RUNGO_EMAIL</code>/<code>PASSWORD</code> of <code>RUNCOACH_RUNGO_EMAIL_&lt;ATLEET&gt;</code> in). GPX &amp; TCX werken altijd.</p>"}
             <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Route-instellingen opslaan</button>
           </form>
         </div>

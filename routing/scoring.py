@@ -1,4 +1,4 @@
-"""Multi-factor route quality scoring & dense turn-cluster detection."""
+"""Multi-factor route quality scoring, buitengebied preference & turn-smoothness checks."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Any
 
 
 def count_zigzag_clusters(waypoints: list[dict[str, Any]]) -> int:
-    """Count dense turn clusters (>=4 turns in 380m OR >=3 turns on same street in 450m)."""
+    """Count dense turn clusters (>=4 turns in 380m, or >=3 turns on same street in 450m)."""
     turns = [w for w in waypoints if w.get("type") == "turn"]
     if len(turns) < 3:
         return 0
@@ -33,6 +33,32 @@ def count_zigzag_clusters(waypoints: list[dict[str, Any]]) -> int:
     return clusters
 
 
+def analyze_turn_smoothness(
+    waypoints: list[dict[str, Any]],
+    dist_m: float,
+) -> dict[str, float | int]:
+    """Compute leg length, short-turn count (<140m) and rapid opposite-sign jogs (<220m)."""
+    turns = [w for w in waypoints if w.get("type") == "turn"]
+    n_turns = len(turns)
+    short_turns = 0
+    micro_jogs = 0
+    for i in range(1, n_turns):
+        gap = float(turns[i]["dist"]) - float(turns[i - 1]["dist"])
+        if gap < 140.0:
+            short_turns += 1
+        a1 = float(turns[i - 1].get("angle", 0.0))
+        a2 = float(turns[i].get("angle", 0.0))
+        if gap < 220.0 and (a1 * a2) < 0.0 and abs(a1) >= 40.0 and abs(a2) >= 40.0:
+            micro_jogs += 1
+    avg_leg_m = dist_m / max(1, n_turns) if dist_m > 0 else 0.0
+    return {
+        "n_turns": n_turns,
+        "short_turns": short_turns,
+        "micro_jogs": micro_jogs,
+        "avg_leg_m": round(avg_leg_m, 0),
+    }
+
+
 def score_candidate(
     dist_m: float,
     target_m: float,
@@ -45,93 +71,118 @@ def score_candidate(
 ) -> tuple[float, dict[str, Any]]:
     """Compute a 0-100 quality score for a candidate running loop.
 
-    Scoring breakdown:
-    - Distance accuracy (30 pts): asymmetric bias — slightly longer (+0.5% to +5.5%)
+    Scoring breakdown (100 pts):
+    - Distance accuracy (28 pts): asymmetric bias — slightly longer (+0.5% to +5.5%)
       scores full points; under-distance (< 0%) is penalized sharply.
-    - Cleanliness (25 pts): penalizes backtracking/spurs, hairpins, U-turns, and
+    - Cleanliness (22 pts): penalizes backtracking/spurs, hairpins, U-turns, and
       dense neighborhood zigzag clusters.
-    - Road safety & surface (25 pts): heavily penalizes primary/secondary/trunk roads,
-      rewards cycleways/footpaths/quiet rural roads, and matches paved % to workout type.
-    - Flow (12 pts): rewards natural turn rhythm (1.5-4.2 turns/km) and loop roundness.
-    - Novelty (8 pts): encourages varying compass direction relative to recent runs.
+    - Buitengebied, road safety & surface (30 pts): strongly favors rural country roads,
+      cycleways & low-density areas over dense residential neighborhoods, avoids busy
+      primary/secondary roads, and matches paved % to workout intensity.
+    - Smoothness & flow (15 pts): rewards long flowing straights (<= 2.6 turns/km),
+      penalizes unnecessary short turns (<140m) and side-street jogs, plus loop roundness.
+    - Novelty (5 pts): gently varies compass direction across good rural sectors.
     """
     diff_pct = ((dist_m / max(1.0, target_m)) - 1.0) * 100.0
     is_fast = intensity_bucket in ("hard", "moderate")
 
-    # 1. Distance accuracy (30 pts)
+    # 1. Distance accuracy (28 pts)
     if 0.5 <= diff_pct <= 5.5:
-        dist_score = 30.0
+        dist_score = 28.0
     elif 0.0 <= diff_pct < 0.5:
-        dist_score = 27.0 + (diff_pct / 0.5) * 3.0
+        dist_score = 25.0 + (diff_pct / 0.5) * 3.0
     elif 5.5 < diff_pct <= 9.0:
-        dist_score = max(14.0, 30.0 - (diff_pct - 5.5) * 4.0)
+        dist_score = max(13.0, 28.0 - (diff_pct - 5.5) * 3.8)
     elif diff_pct > 9.0:
-        dist_score = max(0.0, 14.0 - (diff_pct - 9.0) * 2.5)
+        dist_score = max(0.0, 13.0 - (diff_pct - 9.0) * 2.5)
     elif -1.5 <= diff_pct < 0.0:
-        dist_score = max(4.0, 22.0 + diff_pct * 12.0)
+        dist_score = max(3.0, 20.0 + diff_pct * 11.0)
     else:
-        dist_score = max(-25.0, 4.0 + (diff_pct + 1.5) * 8.0)
+        dist_score = max(-25.0, 3.0 + (diff_pct + 1.5) * 8.0)
 
-    # 2. Overlap / Spur / Hairpin / U-turn / Zigzag cleanliness (25 pts)
+    # 2. Overlap / Spur / Hairpin / U-turn / Zigzag cleanliness (22 pts)
     ov = float(geom.get("overlap_pct", 0.0))
     hp = float(geom.get("hairpins", 0.0))
     u_turns = int(geom.get("u_turns", 0))
     zigzags = int(geom.get("zigzag_clusters", 0))
     if ov <= 2.5:
-        spur_score = 25.0
+        spur_score = 22.0
     elif ov <= 6.0:
-        spur_score = 25.0 - (ov - 2.5) * 3.0
+        spur_score = 22.0 - (ov - 2.5) * 3.0
     else:
-        spur_score = max(-15.0, 14.5 - (ov - 6.0) * 3.5)
+        spur_score = max(-15.0, 11.5 - (ov - 6.0) * 3.5)
     spur_score -= hp * 5.0
     spur_score -= u_turns * 16.0
-    spur_score -= zigzags * 4.5
+    spur_score -= zigzags * 5.0
 
-    # 3. Road quality, safety & surface match (25 pts)
+    # 3. Buitengebied preference, road safety & surface match (30 pts)
+    has_attrs = bool(attrs)
     busy = float(attrs.get("busy_road_pct", 0.0))
     paved = float(attrs.get("paved_pct", 95.0))
-    cycle_foot = float(attrs.get("cycle_foot_pct", 25.0))
-    quiet = float(attrs.get("quiet_road_pct", 60.0))
+    cycle_foot = float(attrs.get("cycle_foot_pct", 15.0))
+    rural_pct = float(attrs.get("rural_pct", 20.0 if not has_attrs else 0.0))
+    residential_pct = float(attrs.get("residential_pct", 30.0 if not has_attrs else 0.0))
+    avg_density = float(attrs.get("avg_density", 6.0))
+    high_density_pct = float(attrs.get("high_density_pct", 0.0))
+    quiet = float(attrs.get("quiet_road_pct", rural_pct))
 
-    road_score = 18.0
-    road_score -= busy * 2.6
-    road_score += min(4.0, cycle_foot * 0.10)
-    road_score += min(3.0, quiet * 0.04)
+    road_score = 10.0
+    road_score -= busy * 2.8
+    road_score += min(14.0, rural_pct * 0.19)
+    road_score += min(3.0, cycle_foot * 0.08)
+
+    if has_attrs:
+        if avg_density <= 5.6:
+            road_score += min(3.5, (5.8 - avg_density) * 2.2)
+        elif avg_density > 6.2:
+            road_score -= min(10.0, (avg_density - 6.2) * 4.5)
+        if high_density_pct > 20.0:
+            road_score -= min(5.0, (high_density_pct - 20.0) * 0.15)
+        if residential_pct > 26.0:
+            road_score -= (residential_pct - 26.0) * 0.42
 
     if is_fast:
-        if paved < 95.0:
-            road_score -= (95.0 - paved) * 0.55
+        if paved < 94.0:
+            road_score -= (94.0 - paved) * 0.55
     else:
-        if paved < 65.0:
-            road_score -= (65.0 - paved) * 0.35
-    road_score = max(-10.0, min(25.0, road_score))
+        if paved < 60.0:
+            road_score -= (60.0 - paved) * 0.30
+    road_score = max(-15.0, min(30.0, road_score))
 
-    # 4. Flow: Turn rhythm + Loop roundness (12 pts)
-    ideal_lo = 1.2 if is_fast else 1.5
-    ideal_hi = 3.6 if is_fast else 4.2
-    if ideal_lo <= turns_per_km <= ideal_hi:
-        turn_score = 7.0
-    elif turns_per_km < ideal_lo:
-        turn_score = 6.0
+    # 4. Smoothness & Flow: low turns/km, few short turns/jogs, loop roundness (15 pts)
+    ideal_hi = 2.4 if is_fast else 2.7
+    if turns_per_km <= ideal_hi:
+        turn_score = 7.0 if turns_per_km >= 0.8 else 6.5
     else:
-        turn_score = max(0.0, 7.0 - (turns_per_km - ideal_hi) * 2.2)
+        turn_score = max(-3.0, 7.0 - (turns_per_km - ideal_hi) * 2.8)
+
+    short_turns = int(geom.get("short_turns", 0))
+    micro_jogs = int(geom.get("micro_jogs", 0))
+    avg_leg_m = float(geom.get("avg_leg_m", dist_m / max(1.0, turns_per_km * max(0.5, dist_m / 1000.0))))
+    smooth_score = 4.0
+    if short_turns > 2:
+        smooth_score -= (short_turns - 2) * 1.1
+    smooth_score -= micro_jogs * 1.8
+    if avg_leg_m >= 380.0:
+        smooth_score += 0.5
+    smooth_score = max(-6.0, min(4.5, smooth_score))
 
     rnd = float(geom.get("roundness", 0.5))
     if rnd < 0.24:
         round_score = -4.0 + (rnd / 0.24) * 4.0
     else:
-        round_score = min(5.0, (rnd - 0.24) / 0.42 * 5.0)
-    flow_score = turn_score + round_score
+        round_score = min(4.0, (rnd - 0.24) / 0.42 * 4.0)
+    flow_score = turn_score + smooth_score + round_score
 
-    # 5. Novelty vs recent bearings (8 pts)
-    nov_score = 8.0
+    # 5. Novelty vs recent bearings (5 pts)
+    nov_score = 5.0
     if recent_bearings:
         min_ang_diff = min(
             abs(((bearing_deg - rb + 540.0) % 360.0) - 180.0)
             for rb in recent_bearings[:3]
         )
-        if min_ang_diff < 45.0:
-            nov_score = 2.0 + (min_ang_diff / 45.0) * 6.0
+        if min_ang_diff < 38.0:
+            nov_score = 1.5 + (min_ang_diff / 38.0) * 3.5
 
     total = round(max(0.0, min(100.0, dist_score + spur_score + road_score + flow_score + nov_score)), 1)
     breakdown = {
@@ -140,11 +191,18 @@ def score_candidate(
         "hairpins": int(hp),
         "u_turns": u_turns,
         "zigzag_clusters": zigzags,
+        "short_turns": short_turns,
+        "micro_jogs": micro_jogs,
+        "avg_leg_m": int(round(avg_leg_m)),
         "roundness": rnd,
         "turns_per_km": round(turns_per_km, 2),
         "busy_road_pct": busy,
         "paved_pct": paved,
         "cycle_foot_pct": cycle_foot,
+        "rural_pct": round(rural_pct, 1),
+        "residential_pct": round(residential_pct, 1),
+        "avg_density": round(avg_density, 1),
+        "high_density_pct": round(high_density_pct, 1),
         "quiet_road_pct": quiet,
         "road_classes": attrs.get("road_classes") or {},
         "surfaces": attrs.get("surfaces") or {},

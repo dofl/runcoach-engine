@@ -39,10 +39,11 @@ class RouteService:
         else:
             rg_email = getattr(settings, "rungo_email", "") if settings else ""
             rg_pass = getattr(settings, "rungo_password", "") if settings else ""
+            rg_accounts = getattr(settings, "rungo_accounts", None) if settings else None
             exp_list = [
                 GpxExporter(),
                 TcxExporter(),
-                RunGoExporter(email=rg_email, password=rg_pass),
+                RunGoExporter(email=rg_email, password=rg_pass, accounts=rg_accounts),
             ]
         self._exporters: dict[str, RouteExporter] = {e.key: e for e in exp_list}
 
@@ -55,6 +56,10 @@ class RouteService:
     def rungo_configured(self) -> bool:
         rg = self.rungo
         return bool(rg and rg.configured)
+
+    def rungo_configured_for(self, athlete: Athlete) -> bool:
+        rg = self.rungo
+        return bool(rg and rg.configured_for(athlete.athlete_id))
 
     def get_exporter(self, key: str) -> RouteExporter | None:
         return self._exporters.get((key or "").strip().lower())
@@ -132,11 +137,11 @@ class RouteService:
 
         # Clean up any previously pushed (non-favorite) RunGo route for this date
         rg = self.rungo
-        if rg and rg.configured:
+        if rg and rg.configured_for(athlete_id):
             for old in self.db.list_workout_routes(athlete_id, scheduled_date):
                 if old.get("rungo_route_id") and not old.get("is_favorite"):
                     try:
-                        rg.delete(old["rungo_route_id"])
+                        rg.delete(old["rungo_route_id"], athlete_id=athlete_id)
                     except Exception:
                         pass
 
@@ -233,7 +238,7 @@ class RouteService:
             for other in self.db.list_workout_routes(athlete_id, scheduled_date):
                 if other["route_id"] != rt["route_id"] and other.get("rungo_route_id") and not other.get("is_favorite"):
                     try:
-                        exp.delete(other["rungo_route_id"])
+                        exp.delete(other["rungo_route_id"], athlete_id=athlete_id)
                         self.db.set_workout_route_rungo(other["route_id"], "", "")
                     except Exception:
                         pass
@@ -245,7 +250,13 @@ class RouteService:
         route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
         desc = f"RunCoach · {w.title} ({scheduled_date.isoformat()})" if w else f"RunCoach · {scheduled_date.isoformat()}"
 
-        res = exp.push(self._dict_to_generated_route(rt), name=route_name, location=loc, description=desc)
+        res = exp.push(
+            self._dict_to_generated_route(rt),
+            name=route_name,
+            location=loc,
+            description=desc,
+            athlete_id=athlete_id,
+        )
         self.db.select_workout_route(athlete_id, scheduled_date, rt["route_id"])
         if exporter_key == "rungo":
             self.db.set_workout_route_rungo(rt["route_id"], res.external_id, res.url)

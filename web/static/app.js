@@ -1213,6 +1213,7 @@ document.addEventListener('click', (e) => {
 
   const SVG = {
     dist: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 6H3"/><path d="M21 18H3"/><path d="M7 6v4"/><path d="M12 6v6"/><path d="M17 6v4"/></svg>',
+    rural: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>',
     shield: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
     road: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 8 5"/><path d="M16 5l4 14"/><path d="M12 6v2"/><path d="M12 11v2"/><path d="M12 16v2"/></svg>',
     turn: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>',
@@ -1298,6 +1299,8 @@ document.addEventListener('click', (e) => {
       const distCls = diff >= 0 && diff <= 7 ? 'is-good' : (diff < 0 ? 'is-warn' : '');
       const busy = Number(m.busy_road_pct || 0);
       const busyCls = busy <= 1.0 ? 'is-good' : 'is-warn';
+      const rural = Math.round(Number(m.rural_pct || 0));
+      const ruralCls = rural >= 55 ? 'is-good' : '';
       const paved = Math.round(Number(m.paved_pct || 100));
       const turns = Number(m.n_turns || 0);
       const tpk = Number(m.turns_per_km || 0).toFixed(1).replace('.', ',');
@@ -1305,6 +1308,7 @@ document.addEventListener('click', (e) => {
 
       badgesEl.innerHTML = [
         `<span class="rc-route-badge ${distCls}">${SVG.dist} ${km} km (${diffTxt})</span>`,
+        rural > 0 ? `<span class="rc-route-badge ${ruralCls}">${SVG.rural} ${rural}% buitengebied</span>` : '',
         `<span class="rc-route-badge ${busyCls}">${SVG.shield} ${busy.toFixed(1).replace('.', ',')}% drukke weg</span>`,
         `<span class="rc-route-badge">${SVG.road} ${paved}% verhard</span>`,
         `<span class="rc-route-badge">${SVG.turn} ${turns} cues (${tpk}/km)</span>`,

@@ -115,6 +115,7 @@ class Settings:
     valhalla_base_url: str = "https://valhalla1.openstreetmap.de"
     rungo_email: str = ""
     rungo_password: str = ""
+    rungo_accounts: dict[str, tuple[str, str]] = field(default_factory=dict)
 
     def token_for_athlete(self, athlete_id: str) -> str:
         """Return the athlete-specific Telegram bot token if configured, else default token."""
@@ -122,6 +123,14 @@ class Settings:
             self.telegram_bot_tokens.get(athlete_id.strip().lower(), "")
             or self.telegram_bot_token
         )
+
+    def rungo_credentials_for_athlete(self, athlete_id: str) -> tuple[str, str]:
+        """Return athlete-specific RunGo (email, password) if configured, else default."""
+        aid = athlete_id.strip().lower()
+        if aid and aid in self.rungo_accounts:
+            em, pw = self.rungo_accounts[aid]
+            return (em or self.rungo_email, pw or self.rungo_password)
+        return (self.rungo_email, self.rungo_password)
 
 
 def save_env_values(updates: dict[str, str], target_path: Path | None = None) -> Path:
@@ -145,12 +154,28 @@ def get_settings() -> Settings:
     raw_chats = os.environ.get("RUNCOACH_TELEGRAM_ALLOWED_CHAT_IDS", "").strip()
     allowed = tuple(c.strip() for c in raw_chats.split(",") if c.strip())
     per_athlete_tokens: dict[str, str] = {}
+    rungo_emails: dict[str, str] = {}
+    rungo_passwords: dict[str, str] = {}
     prefix = "RUNCOACH_TELEGRAM_BOT_TOKEN_"
+    rg_email_prefix = "RUNCOACH_RUNGO_EMAIL_"
+    rg_pass_prefix = "RUNCOACH_RUNGO_PASSWORD_"
     for env_k, env_v in os.environ.items():
         if env_k.startswith(prefix) and env_v.strip():
             aid_key = env_k[len(prefix) :].strip().lower()
             if aid_key:
                 per_athlete_tokens[aid_key] = env_v.strip()
+        elif env_k.startswith(rg_email_prefix) and env_v.strip():
+            aid_key = env_k[len(rg_email_prefix) :].strip().lower()
+            if aid_key:
+                rungo_emails[aid_key] = env_v.strip()
+        elif env_k.startswith(rg_pass_prefix) and env_v.strip():
+            aid_key = env_k[len(rg_pass_prefix) :].strip().lower()
+            if aid_key:
+                rungo_passwords[aid_key] = env_v.strip()
+    per_athlete_rungo: dict[str, tuple[str, str]] = {
+        aid_key: (rungo_emails.get(aid_key, ""), rungo_passwords.get(aid_key, ""))
+        for aid_key in (set(rungo_emails) | set(rungo_passwords))
+    }
     quick_users = _parse_quick_users(os.environ.get("RUNCOACH_LOGIN_QUICK_USERS", ""))
     return Settings(
         db_path=Path(os.environ.get("RUNCOACH_DB_PATH", str(DEFAULT_DB_PATH))),
@@ -195,4 +220,5 @@ def get_settings() -> Settings:
         ).strip().rstrip("/"),
         rungo_email=os.environ.get("RUNCOACH_RUNGO_EMAIL", "").strip(),
         rungo_password=os.environ.get("RUNCOACH_RUNGO_PASSWORD", "").strip(),
+        rungo_accounts=per_athlete_rungo,
     )

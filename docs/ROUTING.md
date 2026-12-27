@@ -39,15 +39,15 @@ web/routes/routes_api.py   cli.py   bot/telegram_coach.py
 
 ## 2. Route Quality Model (0–100 Score)
 
-Every generation request samples 6 compass sectors (plus 2 adaptive backups if fewer than 3 strong candidates qualify), runs a damped 2-pass closed-loop distance controller, audits OSM road classes/surfaces via `trace_attributes`, and ranks candidates on five weighted dimensions:
+Every generation request samples 6 compass sectors with outward-stretched oval geometry (plus 2 adaptive rural-sector refinements around the best countryside bearing), runs a damped 2-pass closed-loop distance controller with high `maneuver_penalty`, audits OSM road classes, graph road density (`edge.density`) and surfaces via `trace_attributes`, and ranks candidates on five weighted dimensions:
 
 | Dimension | Weight | Design Rule |
 | :--- | :---: | :--- |
-| **Distance Accuracy** | 30 pt | **Asymmetric bias:** ideal band is **`+0.5%` to `+5.5%`** above planned distance (slightly longer is preferred over cutting a workout short); `< 0%` is penalized steeply. |
-| **Loop Cleanliness** | 25 pt | Penalizes backtracking/spurs (`overlap_pct > 2.5%`), sharp hairpins (`>= 148°`), explicit U-turns (`-16 pt`), and residential zigzag clusters (`-4.5 pt`). |
-| **Road Safety & Surface** | 25 pt | Strongly penalizes `motorway`, `trunk`, `primary`, and `secondary` roads; rewards cycleways, footpaths, and quiet unclassified/residential roads. Fast sessions (`moderate`/`hard`) require `>= 95%` paved surfaces; easy/long runs allow park/forest trails. |
-| **Flow & Turn Rhythm** | 12 pt | Targets `1.5–4.2` turns/km (`1.2–3.6` for intervals) and healthy loop roundness (isoperimetric quotient). Split road-crossing chicanes (`< 55 m` opposite turns on the same street) are automatically smoothed. |
-| **Novelty** | 8 pt | Rewards choosing a different compass sector than the athlete's recent selected routes. |
+| **Distance Accuracy** | 28 pt | **Asymmetric bias:** ideal band is **`+0.5%` to `+5.5%`** above planned distance (slightly longer is preferred over cutting a workout short); `< 0%` is penalized steeply. |
+| **Loop Cleanliness** | 22 pt | Penalizes backtracking/spurs (`overlap_pct > 2.5%`, ignoring the normal `<= 300 m` home-street entry/exit stem), sharp hairpins (`>= 148°`), explicit U-turns (`-16 pt`), and residential zigzag clusters (`-5 pt`). |
+| **Buitengebied, Safety & Surface** | 30 pt | Strongly rewards rural country roads (`unclassified`), dedicated cycleways/forest tracks, and low OSM graph density (`edge.density <= 5.6`) while penalizing dense residential neighborhoods (`residential_pct > 26%`, `avg_density > 6.2`) and busy `primary`/`secondary`/`trunk` roads (`-2.8 pt/%`). Fast sessions require `>= 94%` paved surfaces; easy/long runs allow scenic hardened/forest trails. |
+| **Smoothness & Flow** | 15 pt | Targets flowing low-turn loops (`<= 2.7` turns/km, `<= 2.4` for fast sessions), penalizes rapid `< 140 m` short turns and `< 220 m` side-street jogs, and rewards healthy loop roundness. Straight-ahead bends (`< 20°`) and split road-crossing chicanes (`< 75 m`) are automatically filtered/smoothed. |
+| **Novelty** | 5 pt | Gently varies compass direction across good rural sectors relative to recent runs. |
 
 ---
 
@@ -77,8 +77,13 @@ Routing works **out of the box with zero API keys** using public OSM Valhalla + 
 # RUNCOACH_VALHALLA_URL=http://127.0.0.1:8002
 
 # Optional: enable RunGo push exporter (per-athlete opt-in in Settings; ideal for Apple Watch voice nav)
+# Default account (fallback) and/or independent per-athlete accounts:
 # RUNCOACH_RUNGO_EMAIL=you@example.com
 # RUNCOACH_RUNGO_PASSWORD=your-rungo-password
+# RUNCOACH_RUNGO_EMAIL_RUNNER_A=runner_a@example.com
+# RUNCOACH_RUNGO_PASSWORD_RUNNER_A=runner-a-password
+# RUNCOACH_RUNGO_EMAIL_RUNNER_B=runner_b@example.com
+# RUNCOACH_RUNGO_PASSWORD_RUNNER_B=runner-b-password
 ```
 
 ### CLI Usage

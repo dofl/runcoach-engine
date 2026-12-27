@@ -22,7 +22,7 @@ from routing.geometry import (
     track_bearing_around,
 )
 from routing.models import GeneratedRoute
-from routing.scoring import count_zigzag_clusters, score_candidate
+from routing.scoring import analyze_turn_smoothness, count_zigzag_clusters, score_candidate
 
 logger = logging.getLogger(__name__)
 
@@ -34,18 +34,6 @@ def _classify_turn(valhalla_type: int, angle_deg: float) -> str | None:
     """Map Valhalla maneuver type + geometric turn angle to normalized turn labels."""
     if valhalla_type in (12, 13):
         return "around"
-    if valhalla_type == 11:
-        return "sharp right"
-    if valhalla_type == 14:
-        return "sharp left"
-    if valhalla_type == 10:
-        return "right"
-    if valhalla_type == 15:
-        return "left"
-    if valhalla_type == 9:
-        return "slight right" if abs(angle_deg) < 55.0 else "right"
-    if valhalla_type == 16:
-        return "slight left" if abs(angle_deg) < 55.0 else "left"
     if valhalla_type == 26:
         if angle_deg <= -135.0 or angle_deg >= 135.0:
             return "around"
@@ -53,11 +41,26 @@ def _classify_turn(valhalla_type: int, angle_deg: float) -> str | None:
             return "left"
         if angle_deg >= 40.0:
             return "right"
-        if angle_deg <= -18.0:
+        if angle_deg <= -20.0:
             return "slight left"
-        if angle_deg >= 18.0:
+        if angle_deg >= 20.0:
             return "slight right"
         return None
+    # Non-roundabout straight/near-straight bends (< 20 deg) are road curves, not turns
+    if abs(angle_deg) < 20.0:
+        return None
+    if valhalla_type == 11:
+        return "sharp right" if abs(angle_deg) >= 105.0 else "right"
+    if valhalla_type == 14:
+        return "sharp left" if abs(angle_deg) >= 105.0 else "left"
+    if valhalla_type == 10:
+        return "right" if abs(angle_deg) >= 38.0 else "slight right"
+    if valhalla_type == 15:
+        return "left" if abs(angle_deg) >= 38.0 else "slight left"
+    if valhalla_type == 9:
+        return "slight right" if abs(angle_deg) < 55.0 else "right"
+    if valhalla_type == 16:
+        return "slight left" if abs(angle_deg) < 55.0 else "left"
     return None
 
 
@@ -83,11 +86,11 @@ def _smooth_waypoint_chicanes(
             a1 = float(w1.get("angle", 0.0))
             a2 = float(w2.get("angle", 0.0))
             opposite = (a1 * a2) < 0.0
-            if gap_m <= 55.0 and same_or_unnamed and opposite:
-                b_before, _ = track_bearing_around(pts, cum, int(w1["trackIndex"]), window_m=30.0)
-                _, b_after = track_bearing_around(pts, cum, int(w2["trackIndex"]), window_m=30.0)
+            if gap_m <= 75.0 and same_or_unnamed and opposite:
+                b_before, _ = track_bearing_around(pts, cum, int(w1["trackIndex"]), window_m=32.0)
+                _, b_after = track_bearing_around(pts, cum, int(w2["trackIndex"]), window_m=32.0)
                 net_ang = signed_turn_angle_deg(b_before, b_after)
-                if abs(net_ang) < 32.0:
+                if abs(net_ang) < 35.0:
                     i += 2
                     continue
                 merged = dict(w1)
@@ -204,11 +207,11 @@ def build_turn_waypoints(
         streets = m.get("street_names") or []
         street = str(streets[0]) if streets else ""
 
-        if turn_str in ("slight left", "slight right") and abs(ang) < 24.0 and (not street or street == last_street):
+        if turn_str in ("slight left", "slight right") and abs(ang) < 32.0 and (not street or street == last_street):
             i += 1
             continue
 
-        if (dist_here - last_wp_dist) < 28.0 and abs(ang) < 65.0:
+        if (dist_here - last_wp_dist) < 35.0 and abs(ang) < 68.0:
             i += 1
             continue
 
@@ -266,25 +269,31 @@ class ValhallaRouter:
             return {
                 "bicycle": {
                     "bicycle_type": "Hybrid",
-                    "use_roads": 0.20 if is_fast else 0.15,
-                    "avoid_bad_surfaces": 0.75 if is_fast else 0.45,
-                    "use_hills": 0.15 if is_fast else 0.25,
+                    "use_roads": 0.28 if is_fast else 0.24,
+                    "avoid_bad_surfaces": 0.78 if is_fast else 0.32,
+                    "use_hills": 0.15 if is_fast else 0.22,
                     "use_ferry": 0.0,
-                    "maneuver_penalty": 12 if is_fast else 8,
+                    "maneuver_penalty": 42 if is_fast else 35,
+                    "service_penalty": 65,
+                    "service_factor": 2.8,
+                    "use_living_streets": 0.05,
                 }
             }
         return {
             "pedestrian": {
-                "walkway_factor": 0.72,
-                "sidewalk_factor": 0.88,
-                "alley_factor": 5.0,
-                "driveway_factor": 15.0,
-                "step_penalty": 90,
-                "use_hills": 0.15 if is_fast else 0.28,
+                "walkway_factor": 1.0,
+                "sidewalk_factor": 1.0,
+                "alley_factor": 10.0,
+                "driveway_factor": 25.0,
+                "step_penalty": 120,
+                "service_penalty": 60,
+                "service_factor": 3.0,
+                "use_living_streets": 0.05,
+                "use_hills": 0.15 if is_fast else 0.25,
                 "max_hiking_difficulty": 0 if is_fast else 1,
                 "walking_speed": 5.1,
                 "use_ferry": 0.0,
-                "use_tracks": 0.10 if is_fast else 0.45,
+                "use_tracks": 0.10 if is_fast else 0.65,
             }
         }
 
@@ -302,26 +311,47 @@ class ValhallaRouter:
         aspect: float,
     ) -> dict[str, Any] | None:
         aim_m = target_m * 1.032 * scale
-        tortuosity = 1.27 if costing == "bicycle" else 1.29
-        radius_m = max(250.0, aim_m / (2.0 * math.pi * tortuosity))
+        # Gentle outward-stretched oval reaches buitengebied faster on shorter runs
+        # while staying wide enough to keep outbound & return on separate parallel roads.
+        stretch = 1.18 if target_m <= 9500.0 else 1.10
+        width = (0.84 if target_m <= 9500.0 else 0.92) * aspect
+        p_norm = math.pi * (
+            3.0 * (stretch + width)
+            - math.sqrt((3.0 * stretch + width) * (stretch + 3.0 * width))
+        )
+        tortuosity = (1.38 if n_via <= 2 else 1.44) if costing == "bicycle" else 1.30
+        r_base = max(220.0, aim_m / (p_norm * tortuosity))
+        semi_a = r_base * stretch
+        semi_w = r_base * width
 
-        center = offset_latlon(start[0], start[1], radius_m, bearing_deg)
+        center = offset_latlon(start[0], start[1], semi_a, bearing_deg)
         sign = 1.0 if clockwise else -1.0
-        via_radius_m = int(min(320.0, max(110.0, radius_m * 0.22)))
+        via_radius_m = int(min(300.0, max(120.0, r_base * 0.22)))
         locs: list[dict[str, Any]] = [{"lat": start[0], "lon": start[1], "type": "break"}]
 
-        for k in range(1, n_via + 1):
-            frac = k / (n_via + 1)
-            rel_ang = sign * (360.0 * frac)
-            ang = (bearing_deg + 180.0 + rel_ang) % 360.0
-            r_local = radius_m * (1.0 + (aspect - 1.0) * abs(math.sin(math.radians(rel_ang))))
-            vp = offset_latlon(center[0], center[1], r_local, ang)
+        # Place via-points on the outward half of the oval so loops push deep into buitengebied
+        if n_via == 2:
+            rel_angles = (-62.0 * sign, 62.0 * sign)
+        elif n_via == 3:
+            rel_angles = (-88.0 * sign, 0.0, 88.0 * sign)
+        else:
+            rel_angles = tuple(
+                sign * (-110.0 + (220.0 * k / (n_via - 1))) for k in range(n_via)
+            )
+
+        for rel in rel_angles:
+            rad_rel = math.radians(rel)
+            dx = semi_a * math.cos(rad_rel)
+            dy = semi_w * math.sin(rad_rel)
+            dist_c = math.hypot(dx, dy)
+            ang_c = (bearing_deg + math.degrees(math.atan2(dy, dx))) % 360.0
+            vp = offset_latlon(center[0], center[1], dist_c, ang_c)
             locs.append({
                 "lat": vp[0],
                 "lon": vp[1],
                 "type": "through",
                 "radius": via_radius_m,
-                "minimum_reachability": 120,
+                "minimum_reachability": 500,
             })
         locs.append({"lat": start[0], "lon": start[1], "type": "break"})
 
@@ -370,7 +400,7 @@ class ValhallaRouter:
             "costing": costing,
             "shape_match": "walk_or_snap",
             "filters": {
-                "attributes": ["edge.road_class", "edge.use", "edge.surface", "edge.length"],
+                "attributes": ["edge.road_class", "edge.use", "edge.surface", "edge.length", "edge.density"],
                 "action": "include",
             },
         }
@@ -381,7 +411,8 @@ class ValhallaRouter:
             edges = resp.json().get("edges") or []
             if not edges:
                 return {}
-            tot = busy = cycle_foot = quiet_road = paved = unpaved = 0.0
+            tot = busy = cycle_foot = quiet_road = rural = residential = paved = unpaved = 0.0
+            dens_sum = high_dens = 0.0
             rc_map: dict[str, float] = {}
             surf_map: dict[str, float] = {}
             for e in edges:
@@ -392,13 +423,25 @@ class ValhallaRouter:
                 rc = str(e.get("road_class", "other"))
                 use = str(e.get("use", "road"))
                 sf = str(e.get("surface", "paved"))
+                dens = float(e.get("density", 5.0))
+                dens_sum += dens * seg_len
+                if dens >= 8.0:
+                    high_dens += seg_len
                 rc_map[rc] = rc_map.get(rc, 0.0) + seg_len
                 surf_map[sf] = surf_map.get(sf, 0.0) + seg_len
                 if rc in ("motorway", "trunk", "primary", "secondary"):
                     busy += seg_len
                 if use in ("cycleway", "footway", "path", "pedestrian", "track"):
                     cycle_foot += seg_len
-                if rc in ("unclassified", "residential", "service_other"):
+                if rc == "residential" or use in ("living_street", "parking_aisle", "alley"):
+                    residential += seg_len
+                if (
+                    (rc == "unclassified" and dens <= 6.5)
+                    or (use in ("cycleway", "track", "path", "footway") and dens <= 6.5)
+                    or (rc == "tertiary" and dens <= 4.5)
+                ):
+                    rural += seg_len
+                if rc in ("unclassified", "service_other") or use in ("cycleway", "track", "path", "footway"):
                     quiet_road += seg_len
                 if sf in ("paved_smooth", "paved", "paved_rough"):
                     paved += seg_len
@@ -409,6 +452,10 @@ class ValhallaRouter:
             return {
                 "busy_road_pct": round((busy / tot) * 100.0, 1),
                 "cycle_foot_pct": round((cycle_foot / tot) * 100.0, 1),
+                "rural_pct": round((rural / tot) * 100.0, 1),
+                "residential_pct": round((residential / tot) * 100.0, 1),
+                "avg_density": round(dens_sum / tot, 1),
+                "high_density_pct": round((high_dens / tot) * 100.0, 1),
                 "quiet_road_pct": round((quiet_road / tot) * 100.0, 1),
                 "paved_pct": round((paved / tot) * 100.0, 1),
                 "unpaved_pct": round((unpaved / tot) * 100.0, 1),
@@ -507,25 +554,27 @@ class ValhallaRouter:
         if preferred_bearing is not None:
             base_bearings = [
                 (preferred_bearing + off) % 360.0
-                for off in (0.0, -22.0, 22.0, -50.0, 50.0, 180.0)
+                for off in (0.0, -24.0, 24.0, -55.0, 55.0, 180.0)
             ]
-            backup_bearings = [(preferred_bearing + off) % 360.0 for off in (-85.0, 85.0)]
         else:
-            jitter = rng.uniform(-16.0, 16.0)
+            jitter = rng.uniform(-14.0, 14.0)
             base_bearings = [(d + jitter) % 360.0 for d in (0, 60, 120, 180, 240, 300)]
-            backup_bearings = [((d + jitter + 30.0) % 360.0) for d in (0, 180)]
 
-        n_via = 2 if target_m <= 4800.0 else (3 if target_m <= 18500.0 else 4)
-
-        tasks: list[tuple[float, str, bool, float]] = []
+        # Smooth low-turn geometry: 2-via ovals for <= 9.5 km, mix of 2-via & 3-via for longer runs
+        tasks: list[tuple[float, str, bool, float, int]] = []
         for idx_b, b in enumerate(base_bearings):
             cw = rng.choice([True, False])
-            aspect = rng.uniform(0.84, 1.16)
-            costing = ("bicycle" if (idx_b % 3 != 2) else "pedestrian") if is_fast else ("bicycle" if (idx_b % 2 == 0) else "pedestrian")
-            tasks.append((b, costing, cw, aspect))
+            aspect = rng.uniform(0.92, 1.08)
+            if target_m <= 9500.0:
+                n_via = 2
+            elif target_m <= 16500.0:
+                n_via = 2 if (idx_b % 2 == 0) else 3
+            else:
+                n_via = 3
+            tasks.append((b, "bicycle", cw, aspect, n_via))
 
-        def _route_one(task: tuple[float, str, bool, float]) -> dict[str, Any] | None:
-            bearing, costing, cw, aspect = task
+        def _route_and_eval(task: tuple[float, str, bool, float, int]) -> dict[str, Any] | None:
+            bearing, costing, cw, aspect, n_via = task
             sess = requests.Session()
             sess.headers.update({"User-Agent": USER_AGENT})
 
@@ -537,21 +586,22 @@ class ValhallaRouter:
 
             def _dist_loss(d_m: float) -> float:
                 r = d_m / target_m
-                return abs(r - 1.028) + (0.35 if r < 1.0 else 0.0)
+                return abs(r - 1.030) + (0.35 if r < 1.0 else 0.0)
 
             if haversine_m(res["pts"][0], start) > 160.0 or haversine_m(res["pts"][-1], start) > 160.0:
                 return None
 
             cur_scale = 1.0
+            ratio = res["dist_m"] / target_m
+            # Up to 2 fast damped retries if outside ideal +0.0%..+6.2% band
             for _ in range(2):
-                ratio = res["dist_m"] / target_m
-                if 1.004 <= ratio <= 1.058:
+                if 1.002 <= ratio <= 1.062:
                     break
-                if ratio < 0.35 or ratio > 2.4:
+                if ratio < 0.42 or ratio > 2.3:
                     break
-                aim_ratio = 1.030 if ratio >= 1.0 else 1.038
-                adj = 0.20 + 0.80 * (aim_ratio / ratio)
-                cur_scale = max(0.55, min(1.85, cur_scale * adj))
+                aim_ratio = 1.028 if ratio >= 1.0 else 1.036
+                adj = 0.15 + 0.85 * (aim_ratio / ratio)
+                cur_scale = max(0.50, min(1.85, cur_scale * adj))
                 res2 = self._request_loop(
                     sess, start, target_m, bearing, costing, intensity_bucket, cw, n_via, scale=cur_scale, aspect=aspect
                 )
@@ -559,91 +609,104 @@ class ValhallaRouter:
                     break
                 if _dist_loss(res2["dist_m"]) < _dist_loss(res["dist_m"]):
                     res = res2
-                elif ratio >= 1.0:
+                    ratio = res["dist_m"] / target_m
+                elif 1.000 <= ratio <= 1.075:
                     break
 
             pts = res["pts"]
             geom = compute_geometry_metrics(pts)
-            if geom["overlap_pct"] > 12.0:
+            if geom["overlap_pct"] > 14.0:
                 return None
             wps = build_turn_waypoints(pts, res["maneuvers"])
-            n_turns = max(0, len(wps) - 2)
+            smooth = analyze_turn_smoothness(wps, res["dist_m"])
+            n_turns = int(smooth["n_turns"])
             geom["u_turns"] = sum(1 for w in wps if w.get("Turn") == "around")
             geom["zigzag_clusters"] = count_zigzag_clusters(wps)
+            geom["short_turns"] = int(smooth["short_turns"])
+            geom["micro_jogs"] = int(smooth["micro_jogs"])
+            geom["avg_leg_m"] = float(smooth["avg_leg_m"])
             turns_per_km = n_turns / max(0.5, res["dist_m"] / 1000.0)
 
-            pre_score, _ = score_candidate(
+            final_ratio = res["dist_m"] / target_m
+            if final_ratio < 0.78 or final_ratio > 1.25:
+                return None
+            attrs = self._trace_road_attributes(sess, pts, costing)
+            score, metrics = score_candidate(
                 dist_m=res["dist_m"],
                 target_m=target_m,
                 geom=geom,
-                attrs={},
+                attrs=attrs,
                 turns_per_km=turns_per_km,
                 intensity_bucket=intensity_bucket,
                 bearing_deg=bearing,
                 recent_bearings=recent_bearings,
             )
+            metrics["n_turns"] = n_turns
             return {
                 "res": res,
                 "geom": geom,
                 "wps": wps,
                 "n_turns": n_turns,
                 "turns_per_km": turns_per_km,
-                "pre_score": pre_score,
+                "score": score,
+                "metrics": metrics,
                 "bearing": bearing,
                 "costing": costing,
+                "cw": cw,
+                "n_via": n_via,
             }
-
-        routed: list[dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            futs = [pool.submit(_route_one, t) for t in tasks]
-            for f in as_completed(futs):
-                item = f.result()
-                if item is not None:
-                    routed.append(item)
-
-        strong_cnt = sum(
-            1 for c in routed
-            if c["pre_score"] >= 78.0 and c["res"]["dist_m"] >= target_m and c["geom"].get("u_turns", 0) == 0
-        )
-        if strong_cnt < count and backup_bearings:
-            extra_tasks = [
-                (b, "bicycle" if is_fast else ("pedestrian" if i % 2 else "bicycle"), rng.choice([True, False]), rng.uniform(0.86, 1.14))
-                for i, b in enumerate(backup_bearings)
-            ]
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                for item in pool.map(_route_one, extra_tasks):
-                    if item is not None:
-                        routed.append(item)
-
-        if not routed:
-            return []
-
-        routed.sort(key=lambda x: x["pre_score"], reverse=True)
-        shortlist = routed[: max(count + 2, 4)]
-
-        def _enrich_one(cand: dict[str, Any]) -> dict[str, Any]:
-            sess = requests.Session()
-            sess.headers.update({"User-Agent": USER_AGENT})
-            attrs = self._trace_road_attributes(sess, cand["res"]["pts"], cand["costing"])
-            score, metrics = score_candidate(
-                dist_m=cand["res"]["dist_m"],
-                target_m=target_m,
-                geom=cand["geom"],
-                attrs=attrs,
-                turns_per_km=cand["turns_per_km"],
-                intensity_bucket=intensity_bucket,
-                bearing_deg=cand["bearing"],
-                recent_bearings=recent_bearings,
-            )
-            metrics["n_turns"] = cand["n_turns"]
-            cand["score"] = score
-            cand["metrics"] = metrics
-            return cand
 
         evaluated: list[dict[str, Any]] = []
         with ThreadPoolExecutor(max_workers=3) as pool:
-            for item in pool.map(_enrich_one, shortlist):
-                evaluated.append(item)
+            futs = [pool.submit(_route_and_eval, t) for t in tasks]
+            for f in as_completed(futs):
+                item = f.result()
+                if item is not None:
+                    evaluated.append(item)
+
+        # Stage 2: Rural-sector refinement — zoom into the highest-rural sector(s)
+        # with 2 extra variations (+25/-25 deg, flipped direction) when < count strong rural loops.
+        strong_rural = [
+            c for c in evaluated
+            if c["score"] >= 80.0
+            and c["res"]["dist_m"] >= target_m
+            and c["geom"].get("u_turns", 0) == 0
+            and c["metrics"].get("rural_pct", 0.0) >= 48.0
+        ]
+        if len(strong_rural) < count and evaluated:
+            by_rural = sorted(
+                evaluated,
+                key=lambda c: (
+                    c["metrics"].get("rural_pct", 0.0)
+                    - c["metrics"].get("residential_pct", 0.0) * 0.45
+                    - c["metrics"].get("busy_road_pct", 0.0) * 3.0
+                    - c["geom"].get("u_turns", 0) * 20.0
+                ),
+                reverse=True,
+            )
+            best_r = by_rural[0]
+            refinement_tasks: list[tuple[float, str, bool, float, int]] = [
+                ((best_r["bearing"] + 24.0) % 360.0, "bicycle", not best_r["cw"], 1.0, 2 if target_m <= 8000.0 else 3),
+                ((best_r["bearing"] - 24.0) % 360.0, "bicycle", best_r["cw"], 0.96, 2 if target_m <= 8000.0 else 3),
+            ]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                for item in pool.map(_route_and_eval, refinement_tasks):
+                    if item is not None:
+                        evaluated.append(item)
+
+        # Fallback to pedestrian only if bicycle produced fewer than `count` valid loops
+        if len(evaluated) < count:
+            ped_tasks = [
+                (b, "pedestrian", rng.choice([True, False]), 1.0, 2)
+                for b in base_bearings[:3]
+            ]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                for item in pool.map(_route_and_eval, ped_tasks):
+                    if item is not None:
+                        evaluated.append(item)
+
+        if not evaluated:
+            return []
 
         evaluated.sort(key=lambda x: x["score"], reverse=True)
         selected: list[dict[str, Any]] = []
@@ -651,7 +714,7 @@ class ValhallaRouter:
             if len(selected) >= count:
                 break
             if any(
-                abs(((cand["bearing"] - s["bearing"] + 540.0) % 360.0) - 180.0) < 40.0
+                abs(((cand["bearing"] - s["bearing"] + 540.0) % 360.0) - 180.0) < 28.0
                 for s in selected
             ) and len(evaluated) > count:
                 continue

@@ -175,10 +175,18 @@ class GpxExporter:
     def serialize(self, route: GeneratedRoute, name: str, description: str = "") -> bytes:
         return build_gpx_xml(name, route.track, route.waypoints).encode("utf-8")
 
-    def push(self, route: GeneratedRoute, name: str, *, location: str = "", description: str = "") -> RouteExportResult:
+    def push(
+        self,
+        route: GeneratedRoute,
+        name: str,
+        *,
+        location: str = "",
+        description: str = "",
+        athlete_id: str = "",
+    ) -> RouteExportResult:
         raise RouteExportError("GPX ondersteunt alleen bestandsdownload.")
 
-    def delete(self, external_id: str) -> bool:
+    def delete(self, external_id: str, *, athlete_id: str = "") -> bool:
         return False
 
 
@@ -197,19 +205,28 @@ class TcxExporter:
     def serialize(self, route: GeneratedRoute, name: str, description: str = "") -> bytes:
         return build_tcx_xml(name, route.track, route.waypoints).encode("utf-8")
 
-    def push(self, route: GeneratedRoute, name: str, *, location: str = "", description: str = "") -> RouteExportResult:
+    def push(
+        self,
+        route: GeneratedRoute,
+        name: str,
+        *,
+        location: str = "",
+        description: str = "",
+        athlete_id: str = "",
+    ) -> RouteExportResult:
         raise RouteExportError("TCX ondersteunt alleen bestandsdownload.")
 
-    def delete(self, external_id: str) -> bool:
+    def delete(self, external_id: str, *, athlete_id: str = "") -> bool:
         return False
 
 
 class RunGoExporter:
     """Optional RunGo Parse REST exporter (primarily for Apple Watch voice navigation).
 
-    Only active for an athlete when BOTH server credentials (RUNCOACH_RUNGO_EMAIL &
-    RUNCOACH_RUNGO_PASSWORD) are configured AND the athlete opted in via
-    ``athlete.preferences.rungo_enabled``.
+    Supports both a default account (RUNCOACH_RUNGO_EMAIL / RUNCOACH_RUNGO_PASSWORD)
+    and per-athlete accounts (RUNCOACH_RUNGO_EMAIL_<ATHLETE_ID> /
+    RUNCOACH_RUNGO_PASSWORD_<ATHLETE_ID>). Active for an athlete only when valid
+    credentials exist for that athlete AND ``athlete.preferences.rungo_enabled`` is True.
     """
 
     key = "rungo"
@@ -218,20 +235,46 @@ class RunGoExporter:
     file_extension = "json"
     content_type = "application/json; charset=utf-8"
 
-    def __init__(self, email: str = "", password: str = "", timeout: int = 20) -> None:
+    def __init__(
+        self,
+        email: str = "",
+        password: str = "",
+        timeout: int = 20,
+        accounts: dict[str, tuple[str, str]] | None = None,
+    ) -> None:
         self.email = (email or os.environ.get("RUNCOACH_RUNGO_EMAIL") or "").strip()
         self.password = (password or os.environ.get("RUNCOACH_RUNGO_PASSWORD") or "").strip()
+        self.accounts: dict[str, tuple[str, str]] = {
+            k.strip().lower(): ((v[0] or "").strip(), (v[1] or "").strip())
+            for k, v in (accounts or {}).items()
+            if k.strip()
+        }
         self.timeout = timeout
         self._lock = threading.Lock()
-        self._session_token: str = ""
-        self._user_id: str = ""
+        self._sessions: dict[str, tuple[str, str]] = {}
+
+    def credentials_for(self, athlete_id: str = "") -> tuple[str, str]:
+        aid = (athlete_id or "").strip().lower()
+        if aid and aid in self.accounts:
+            em, pw = self.accounts[aid]
+            return (em or self.email, pw or self.password)
+        return (self.email, self.password)
+
+    def configured_for(self, athlete_id: str = "") -> bool:
+        em, pw = self.credentials_for(athlete_id)
+        return bool(em and pw)
 
     @property
     def configured(self) -> bool:
-        return bool(self.email and self.password)
+        if self.email and self.password:
+            return True
+        return any(
+            bool((em or self.email) and (pw or self.password))
+            for em, pw in self.accounts.values()
+        )
 
     def is_available_for(self, athlete: Athlete) -> bool:
-        return self.configured and bool(athlete.preferences.rungo_enabled)
+        return self.configured_for(athlete.athlete_id) and bool(athlete.preferences.rungo_enabled)
 
     @staticmethod
     def build_native_json(route: GeneratedRoute, name: str, description: str = "") -> dict[str, Any]:
@@ -264,64 +307,73 @@ class RunGoExporter:
     def serialize(self, route: GeneratedRoute, name: str, description: str = "") -> bytes:
         return json.dumps(self.build_native_json(route, name, description), separators=(",", ":")).encode("utf-8")
 
-    def _base_headers(self, content_type: str = "application/json", with_session: bool = True) -> dict[str, str]:
+    def _base_headers(
+        self,
+        content_type: str = "application/json",
+        session_token: str = "",
+    ) -> dict[str, str]:
         h = {
             "X-Parse-Application-Id": RUNGO_APP_ID,
             "X-Parse-Javascript-Key": RUNGO_JS_KEY,
             "Content-Type": content_type,
         }
-        if with_session and self._session_token:
-            h["X-Parse-Session-Token"] = self._session_token
+        if session_token:
+            h["X-Parse-Session-Token"] = session_token
         return h
 
-    def login(self, force: bool = False) -> tuple[str, str]:
-        if not self.configured:
+    def login(self, force: bool = False, athlete_id: str = "") -> tuple[str, str]:
+        email, password = self.credentials_for(athlete_id)
+        if not email or not password:
             raise RouteExportError("RunGo credentials niet geconfigureerd (RUNCOACH_RUNGO_EMAIL/PASSWORD).")
+        cache_key = email.lower()
         with self._lock:
-            if self._session_token and self._user_id and not force:
-                return self._user_id, self._session_token
+            cached = self._sessions.get(cache_key)
+            if cached and not force:
+                return cached
             resp = requests.post(
                 f"{RUNGO_PARSE_URL}/login",
-                headers=self._base_headers(with_session=False),
-                json={"username": self.email, "password": self.password},
+                headers=self._base_headers(),
+                json={"username": email, "password": password},
                 timeout=self.timeout,
             )
             if resp.status_code != 200:
                 raise RouteExportError(f"RunGo login mislukt (HTTP {resp.status_code}): {resp.text[:200]}")
             data = resp.json()
-            self._user_id = str(data.get("objectId") or "")
-            self._session_token = str(data.get("sessionToken") or "")
-            if not self._user_id or not self._session_token:
+            uid = str(data.get("objectId") or "")
+            tok = str(data.get("sessionToken") or "")
+            if not uid or not tok:
                 raise RouteExportError("RunGo login gaf geen geldig userId/sessionToken terug.")
-            return self._user_id, self._session_token
+            self._sessions[cache_key] = (uid, tok)
+            return uid, tok
 
     def _request_with_reauth(
         self,
         method: str,
         path: str,
         *,
+        athlete_id: str = "",
         content_type: str = "application/json",
         json_body: dict[str, Any] | None = None,
         data: bytes | None = None,
         params: dict[str, Any] | None = None,
     ) -> requests.Response:
-        self.login(force=False)
+        _, tok = self.login(force=False, athlete_id=athlete_id)
         url = f"{RUNGO_PARSE_URL}{path}"
         resp = requests.request(
             method,
             url,
-            headers=self._base_headers(content_type=content_type, with_session=True),
+            headers=self._base_headers(content_type=content_type, session_token=tok),
             json=json_body,
             data=data,
             params=params,
             timeout=self.timeout,
         )
         if resp.status_code in (400, 401, 403) and '"code":209' in resp.text:
-            self.login(force=True)
+            _, tok = self.login(force=True, athlete_id=athlete_id)
             resp = requests.request(
                 method,
                 url,
-                headers=self._base_headers(content_type=content_type, with_session=True),
+                headers=self._base_headers(content_type=content_type, session_token=tok),
                 json=json_body,
                 data=data,
                 params=params,
@@ -329,11 +381,12 @@ class RunGoExporter:
             )
         return resp
 
-    def list_routes(self, limit: int = 20) -> list[dict[str, Any]]:
-        uid, _ = self.login()
+    def list_routes(self, limit: int = 20, athlete_id: str = "") -> list[dict[str, Any]]:
+        uid, _ = self.login(athlete_id=athlete_id)
         resp = self._request_with_reauth(
             "GET",
             "/classes/Route",
+            athlete_id=athlete_id,
             params={"where": json.dumps({"creator": uid}), "order": "-createdAt", "limit": limit},
         )
         if resp.status_code != 200:
@@ -347,10 +400,11 @@ class RunGoExporter:
         *,
         location: str = "",
         description: str = "",
+        athlete_id: str = "",
     ) -> RouteExportResult:
         if not route.track:
             raise RouteExportError("Route heeft geen GPS-punten.")
-        uid, _ = self.login()
+        uid, _ = self.login(athlete_id=athlete_id)
 
         safe_slug = re.sub(r"[^0-9A-Za-z_.-]+", "", re.sub(r"\W+", "_", name)).strip("_") or "runcoach_route"
         safe_slug = safe_slug[:48]
@@ -359,6 +413,7 @@ class RunGoExporter:
         r_jf = self._request_with_reauth(
             "POST",
             f"/files/{safe_slug}.json",
+            athlete_id=athlete_id,
             content_type="text/plain",
             data=json.dumps(rungo_json, separators=(",", ":")).encode("utf-8"),
         )
@@ -371,6 +426,7 @@ class RunGoExporter:
         r_gf = self._request_with_reauth(
             "POST",
             f"/files/{today_iso}_{safe_slug}.gpx",
+            athlete_id=athlete_id,
             content_type="text/plain",
             data=gpx_bytes,
         )
@@ -407,7 +463,7 @@ class RunGoExporter:
                 uid: {"write": True},
             },
         }
-        r_cr = self._request_with_reauth("POST", "/classes/Route", json_body=payload)
+        r_cr = self._request_with_reauth("POST", "/classes/Route", athlete_id=athlete_id, json_body=payload)
         if r_cr.status_code not in (200, 201):
             raise RouteExportError(f"RunGo Route opslaan mislukt ({r_cr.status_code}): {r_cr.text[:200]}")
         oid = str(r_cr.json().get("objectId") or "")
@@ -420,8 +476,8 @@ class RunGoExporter:
             extra={"json_url": str(jf_obj.get("url") or ""), "gpx_url": str(gf_obj.get("url") or "")},
         )
 
-    def delete(self, external_id: str) -> bool:
+    def delete(self, external_id: str, *, athlete_id: str = "") -> bool:
         if not external_id:
             return False
-        resp = self._request_with_reauth("DELETE", f"/classes/Route/{external_id}")
+        resp = self._request_with_reauth("DELETE", f"/classes/Route/{external_id}", athlete_id=athlete_id)
         return resp.status_code in (200, 204, 404)

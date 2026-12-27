@@ -8,7 +8,7 @@ from models import WEEKDAY_CODES, WEEKDAY_NL, Activity, PlannedWorkout, format_d
 from web.analytics import flatten_workout_segments
 from web.icons import icon
 
-ASSET_VERSION = "v7.1"
+ASSET_VERSION = "v7.2"
 
 MONTH_NL = [
     "", "jan", "feb", "mrt", "apr", "mei", "jun",

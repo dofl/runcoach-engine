@@ -67,24 +67,56 @@ class RoutingCoreTests(unittest.TestCase):
         self.assertLess(bad["roundness"], 0.05)
 
     def test_asymmetric_distance_scoring_prefers_slightly_longer_over_short(self) -> None:
-        geom = {"overlap_pct": 0.5, "hairpins": 0.0, "roundness": 0.65}
-        attrs = {"busy_road_pct": 0.0, "paved_pct": 98.0, "cycle_foot_pct": 40.0, "quiet_road_pct": 60.0}
-        s_plus, _ = score_candidate(10300, 10000, geom, attrs, 2.8, "easy", 90.0)
-        s_minus, _ = score_candidate(9700, 10000, geom, attrs, 2.8, "easy", 90.0)
+        geom = {"overlap_pct": 0.5, "hairpins": 0.0, "roundness": 0.65, "short_turns": 1, "micro_jogs": 0, "avg_leg_m": 450.0}
+        attrs = {
+            "busy_road_pct": 0.0,
+            "paved_pct": 98.0,
+            "cycle_foot_pct": 40.0,
+            "rural_pct": 75.0,
+            "residential_pct": 15.0,
+            "avg_density": 4.8,
+            "high_density_pct": 5.0,
+        }
+        s_plus, _ = score_candidate(10300, 10000, geom, attrs, 2.2, "easy", 90.0)
+        s_minus, _ = score_candidate(9700, 10000, geom, attrs, 2.2, "easy", 90.0)
         self.assertGreater(s_plus, 90.0)
-        self.assertGreater(s_plus - s_minus, 25.0)
+        self.assertGreater(s_plus - s_minus, 22.0)
+
+    def test_rural_buitengebied_and_smooth_turns_beat_residential_zigzag(self) -> None:
+        smooth_geom = {
+            "overlap_pct": 0.5, "hairpins": 0.0, "u_turns": 0, "zigzag_clusters": 0,
+            "short_turns": 1, "micro_jogs": 0, "avg_leg_m": 520.0, "roundness": 0.62,
+        }
+        choppy_geom = {
+            "overlap_pct": 1.0, "hairpins": 0.0, "u_turns": 0, "zigzag_clusters": 2,
+            "short_turns": 8, "micro_jogs": 3, "avg_leg_m": 210.0, "roundness": 0.55,
+        }
+        rural_attrs = {
+            "busy_road_pct": 0.0, "paved_pct": 92.0, "cycle_foot_pct": 35.0,
+            "rural_pct": 76.0, "residential_pct": 14.0, "avg_density": 4.6, "high_density_pct": 4.0,
+        }
+        town_attrs = {
+            "busy_road_pct": 0.0, "paved_pct": 98.0, "cycle_foot_pct": 10.0,
+            "rural_pct": 5.0, "residential_pct": 62.0, "avg_density": 7.9, "high_density_pct": 55.0,
+        }
+        s_rural, m_rural = score_candidate(8300, 8000, smooth_geom, rural_attrs, 1.9, "easy", 180.0)
+        s_town, _ = score_candidate(8300, 8000, smooth_geom, town_attrs, 1.9, "easy", 45.0)
+        s_choppy, _ = score_candidate(8300, 8000, choppy_geom, rural_attrs, 4.3, "easy", 180.0)
+        self.assertGreater(s_rural - s_town, 25.0)
+        self.assertGreater(s_rural - s_choppy, 20.0)
+        self.assertEqual(m_rural["rural_pct"], 76.0)
 
     def test_busy_road_unpaved_uturn_and_zigzag_penalties(self) -> None:
-        clean_geom = {"overlap_pct": 0.0, "hairpins": 0.0, "u_turns": 0, "zigzag_clusters": 0, "roundness": 0.60}
-        uturn_geom = {"overlap_pct": 0.0, "hairpins": 0.0, "u_turns": 1, "zigzag_clusters": 0, "roundness": 0.60}
-        clean_attrs = {"busy_road_pct": 0.0, "paved_pct": 98.0, "cycle_foot_pct": 35.0, "quiet_road_pct": 65.0}
-        busy_attrs = {"busy_road_pct": 12.0, "paved_pct": 98.0, "cycle_foot_pct": 35.0, "quiet_road_pct": 50.0}
-        mud_attrs = {"busy_road_pct": 0.0, "paved_pct": 60.0, "cycle_foot_pct": 35.0, "quiet_road_pct": 65.0}
+        clean_geom = {"overlap_pct": 0.0, "hairpins": 0.0, "u_turns": 0, "zigzag_clusters": 0, "roundness": 0.60, "short_turns": 1, "micro_jogs": 0, "avg_leg_m": 440.0}
+        uturn_geom = {"overlap_pct": 0.0, "hairpins": 0.0, "u_turns": 1, "zigzag_clusters": 0, "roundness": 0.60, "short_turns": 1, "micro_jogs": 0, "avg_leg_m": 440.0}
+        clean_attrs = {"busy_road_pct": 0.0, "paved_pct": 98.0, "cycle_foot_pct": 35.0, "rural_pct": 70.0, "residential_pct": 18.0, "avg_density": 5.0}
+        busy_attrs = {"busy_road_pct": 12.0, "paved_pct": 98.0, "cycle_foot_pct": 35.0, "rural_pct": 50.0, "residential_pct": 18.0, "avg_density": 5.2}
+        mud_attrs = {"busy_road_pct": 0.0, "paved_pct": 60.0, "cycle_foot_pct": 35.0, "rural_pct": 70.0, "residential_pct": 18.0, "avg_density": 5.0}
 
-        s_clean, _ = score_candidate(8200, 8000, clean_geom, clean_attrs, 2.6, "hard", 0.0)
-        s_busy, _ = score_candidate(8200, 8000, clean_geom, busy_attrs, 2.6, "hard", 0.0)
-        s_mud, _ = score_candidate(8200, 8000, clean_geom, mud_attrs, 2.6, "hard", 0.0)
-        s_uturn, _ = score_candidate(8200, 8000, uturn_geom, clean_attrs, 2.6, "hard", 0.0)
+        s_clean, _ = score_candidate(8200, 8000, clean_geom, clean_attrs, 2.2, "hard", 0.0)
+        s_busy, _ = score_candidate(8200, 8000, clean_geom, busy_attrs, 2.2, "hard", 0.0)
+        s_mud, _ = score_candidate(8200, 8000, clean_geom, mud_attrs, 2.2, "hard", 0.0)
+        s_uturn, _ = score_candidate(8200, 8000, uturn_geom, clean_attrs, 2.2, "hard", 0.0)
         self.assertGreater(s_clean - s_busy, 20.0)
         self.assertGreater(s_clean - s_mud, 15.0)
         self.assertGreater(s_clean - s_uturn, 12.0)
@@ -247,6 +279,32 @@ class RouteServiceAndApiTests(unittest.TestCase):
         self.assertEqual(res.exporter_key, "rungo")
         self.assertEqual(res.external_id, "rtXYZ")
         self.assertEqual(res.url, "https://routes.rungoapp.com/route/rtXYZ")
+        self.assertEqual(mock_post.call_count, 2)
+
+    @patch("routing.exporters.requests.post")
+    def test_rungo_exporter_per_athlete_credentials_isolation(self, mock_post: MagicMock) -> None:
+        r_a = MagicMock(status_code=200)
+        r_a.json.return_value = {"objectId": "uidA", "sessionToken": "tokA"}
+        r_b = MagicMock(status_code=200)
+        r_b.json.return_value = {"objectId": "uidB", "sessionToken": "tokB"}
+        mock_post.side_effect = [r_a, r_b]
+
+        exporter = RunGoExporter(
+            accounts={
+                "runner_a": ("a@example.com", "pwA"),
+                "runner_b": ("b@example.com", "pwB"),
+            }
+        )
+        self.assertTrue(exporter.configured_for("runner_a"))
+        self.assertTrue(exporter.configured_for("runner_b"))
+        self.assertFalse(exporter.configured_for("runner_c"))
+
+        uid_a, tok_a = exporter.login(athlete_id="runner_a")
+        uid_b, tok_b = exporter.login(athlete_id="runner_b")
+        self.assertEqual((uid_a, tok_a), ("uidA", "tokA"))
+        self.assertEqual((uid_b, tok_b), ("uidB", "tokB"))
+        # Cached on subsequent calls without extra HTTP login
+        self.assertEqual(exporter.login(athlete_id="runner_a"), ("uidA", "tokA"))
         self.assertEqual(mock_post.call_count, 2)
 
     def test_rungo_is_strictly_optional_per_athlete_and_api_endpoints(self) -> None:

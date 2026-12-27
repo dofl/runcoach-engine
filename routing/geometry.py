@@ -160,11 +160,13 @@ def compute_geometry_metrics(pts: list[tuple[float, float]]) -> dict[str, float]
         return {"overlap_pct": 100.0, "hairpins": 0.0, "roundness": 0.0, "total_m": 0.0}
 
     # 1. Non-adjacent point revisit ratio (detects out-and-back spurs & retraced roads)
+    # Ignore a natural home-street entry/exit stem (up to ~300m from start/finish)
+    stem_pts = min(12, max(5, n // 12))
     revisits = 0
     for i in range(n):
         for j in range(i + 5, n):
-            if i < 5 and j > n - 6:
-                continue  # ignore normal start/finish closure within 125m
+            if i < stem_pts and j >= n - stem_pts:
+                continue
             if haversine_m(res[i], res[j]) < 35.0:
                 revisits += 1
                 break
