@@ -147,20 +147,97 @@ def pick_best_solo_extension(
     return best
 
 
+def estimate_shared_portion_m(
+    short_workout: Any,
+    long_workout: Any,
+    shared_route_distance_m: float,
+) -> float:
+    """Estimate how far the two athletes run together before the longer runner accelerates.
+
+    When the longer runner's aligned Joint Run workout skips the shorter runner's trailing
+    cooldown (`Solo vervolg` starts immediately after the shared main block), the split
+    happens right where the shorter runner begins cooling down (~12-18% before home).
+    """
+    d_sh = max(500.0, float(shared_route_distance_m))
+    # Inspect aligned workout steps if available
+    short_steps = getattr(short_workout, "steps", None) or []
+    long_steps = getattr(long_workout, "steps", None) or []
+    short_tot_sec = max(1, int(getattr(short_workout, "total_duration_sec", 0) or 0))
+    if short_steps and long_steps:
+        shared_sec = 0
+        found_solo = False
+        for s in long_steps:
+            lbl = str(getattr(s, "label", "") or "").lower()
+            if "solo" in lbl:
+                found_solo = True
+                break
+            shared_sec += int(s.total_duration_sec())
+        if found_solo and 0 < shared_sec < short_tot_sec:
+            frac = shared_sec / float(short_tot_sec)
+            return d_sh * max(0.65, min(0.90, frac))
+    # Default: split ~600m before home (typical 4-5 min partner cooldown)
+    return max(d_sh * 0.65, min(d_sh * 0.88, d_sh - 600.0))
+
+
+def find_branch_split_point(
+    shared_route: GeneratedRoute,
+    target_split_m: float,
+) -> tuple[int, tuple[float, float], float, float]:
+    """Locate the ideal split point `P_split` on `shared_route` before returning home.
+
+    Returns ``(split_index, (lat, lon), actual_split_dist_m, incoming_bearing_deg)``.
+    Ensures `P_split` is at least 220 m away from home when possible so the longer
+    runner branches off cleanly without running past home first.
+    """
+    pts = _route_pts(shared_route)
+    if len(pts) < 6:
+        return len(pts) - 1, pts[-1], shared_route.distance_m, shared_route.bearing_deg
+    cum = cumulative_distances_m(pts)
+    total_m = cum[-1]
+    home = pts[0]
+    desired_m = max(total_m * 0.62, min(total_m * 0.90, float(target_split_m)))
+
+    # Find index closest to desired_m that stays >= 220m from home
+    best_idx = min(range(2, len(pts) - 2), key=lambda i: abs(cum[i] - desired_m))
+    if haversine_m(pts[best_idx], home) < 220.0:
+        for i in range(best_idx, max(2, int(len(pts) * 0.55)), -1):
+            if haversine_m(pts[i], home) >= 220.0:
+                best_idx = i
+                break
+
+    b_in, _ = track_bearing_around(pts, cum, best_idx, window_m=30.0)
+    return best_idx, pts[best_idx], float(cum[best_idx]), b_in
+
+
 def stitch_joint_route(
     shared_route: GeneratedRoute,
     solo_route: GeneratedRoute,
     *,
     short_athlete_name: str,
     long_target_distance_m: float,
+    split_index_on_shared: int | None = None,
 ) -> GeneratedRoute:
-    """Stitch `shared_route` + `solo_route` into one continuous figure-8 GeneratedRoute."""
-    sh_track = deepcopy(shared_route.track)
+    """Stitch `shared_route[:split+1]` + `solo_route` into one continuous GeneratedRoute.
+
+    Supports both:
+    - **Branch-out mode** (`split_index_on_shared` < len(shared_route.track) - 1): the longer
+      runner runs `Start -> P_split` together with their partner, then branches directly off
+      onto `solo_route` (`P_split -> buitengebied -> Home`) — never passing home twice!
+    - **Figure-8 fallback** (`split_index_on_shared is None` or end of shared loop): returns
+      to start first, then runs a second loop.
+    """
+    full_sh_track = deepcopy(shared_route.track)
     so_track = deepcopy(solo_route.track)
-    if not sh_track or not so_track:
+    if not full_sh_track or not so_track:
         raise ValueError("Kan geen samenlooproute koppelen zonder GPS-track.")
 
-    # Deduplicate exact/near-identical junction point between shared finish & solo start
+    is_branch = (
+        split_index_on_shared is not None
+        and 2 <= split_index_on_shared < len(full_sh_track) - 1
+    )
+    sh_track = full_sh_track[: split_index_on_shared + 1] if is_branch else full_sh_track
+
+    # Deduplicate exact/near-identical junction point between shared split & solo start
     junction_gap = haversine_m(
         (float(sh_track[-1]["Lat"]), float(sh_track[-1]["Lon"])),
         (float(so_track[0]["Lat"]), float(so_track[0]["Lon"])),
@@ -179,11 +256,14 @@ def stitch_joint_route(
     total_dist_m = float(combined_cum[-1])
     solo_dist_m = max(0.0, total_dist_m - shared_dist_m)
 
-    # Build stitched turn-by-turn waypoints
+    # Build stitched turn-by-turn waypoints (only shared cues strictly before P_split)
     stitched_wps: list[dict[str, Any]] = []
     for wp in shared_route.waypoints:
         if wp.get("type") == "end":
             continue
+        if is_branch and wp.get("type") == "turn":
+            if int(wp.get("trackIndex", 0)) >= split_track_index or float(wp.get("dist") or 0.0) >= shared_dist_m - 25.0:
+                continue
         stitched_wps.append(deepcopy(wp))
 
     # Ensure start waypoint exists
@@ -300,6 +380,7 @@ def stitch_joint_route(
         "n_turns": n_turns,
         "joint": {
             "role": "shared_plus_solo",
+            "mode": "branch" if is_branch else "figure8",
             "partner_name": short_athlete_name,
             "shared_distance_m": round(shared_dist_m, 1),
             "solo_distance_m": round(solo_dist_m, 1),
@@ -309,6 +390,11 @@ def stitch_joint_route(
         },
     }
 
+    sh_elev_gain = (
+        round(shared_route.elevation_gain_m * (shared_dist_m / max(1.0, shared_route.distance_m)), 1)
+        if is_branch
+        else shared_route.elevation_gain_m
+    )
     return GeneratedRoute(
         label=label,
         compass_dir=compass,
@@ -316,7 +402,7 @@ def stitch_joint_route(
         costing=shared_route.costing,
         distance_m=round(total_dist_m, 1),
         target_distance_m=round(target_m, 1),
-        elevation_gain_m=round(shared_route.elevation_gain_m + solo_route.elevation_gain_m, 1),
+        elevation_gain_m=round(sh_elev_gain + solo_route.elevation_gain_m, 1),
         quality_score=combined_score,
         track=combined_track,
         waypoints=stitched_wps,
@@ -332,18 +418,20 @@ def build_joint_route_pair(
     short_athlete_name: str,
     long_athlete_name: str,
     long_target_distance_m: float,
+    split_index_on_shared: int | None = None,
 ) -> tuple[GeneratedRoute, GeneratedRoute]:
     """Build synchronized `(short_runner_route, long_runner_route)` for a Joint Run day.
 
     - `short_runner_route` is the clean shared loop annotated with `metrics["joint"]`.
-    - `long_runner_route` is either the stitched figure-8 (`shared + solo`) when
-      `solo_route` is provided, or an identical shared loop if both athletes run the
+    - `long_runner_route` is either the stitched branch-out / figure-8 (`shared + solo`)
+      when `solo_route` is provided, or an identical shared loop if both athletes run the
       same distance.
     """
     short_rt = deepcopy(shared_route)
     short_rt.metrics = dict(short_rt.metrics or {})
     short_rt.metrics["joint"] = {
         "role": "shared_only",
+        "mode": "branch" if (split_index_on_shared is not None and solo_route is not None) else "figure8",
         "partner_name": long_athlete_name,
         "shared_distance_m": round(short_rt.distance_m, 1),
         "solo_distance_m": 0.0,
@@ -357,6 +445,7 @@ def build_joint_route_pair(
             solo_route,
             short_athlete_name=short_athlete_name,
             long_target_distance_m=long_target_distance_m,
+            split_index_on_shared=split_index_on_shared,
         )
     else:
         long_rt = deepcopy(shared_route)

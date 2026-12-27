@@ -18,6 +18,8 @@ from routing.exporters import (
 from routing.joint import (
     MIN_SOLO_EXTENSION_M,
     build_joint_route_pair,
+    estimate_shared_portion_m,
+    find_branch_split_point,
     pick_best_solo_extension,
 )
 from routing.models import GeneratedRoute, RouteExporter, StartLocation
@@ -239,44 +241,52 @@ class RouteService:
         if not shared_candidates:
             raise RuntimeError("Kon geen geschikte samenlooproutes genereren via OpenStreetMap/Valhalla.")
 
-        solo_pool: list[GeneratedRoute] = []
-        if needs_solo:
-            avg_shared_m = sum(r.distance_m for r in shared_candidates) / len(shared_candidates)
-            solo_target_m = max(1400.0, long_m - avg_shared_m)
-            solo_seed = (seed + 97) if seed is not None else None
-            solo_pool = self.router.generate_candidates(
-                start_lat=start.lat,
-                start_lon=start.lon,
-                target_distance_m=solo_target_m,
-                intensity_bucket=long_w.intensity_bucket or "easy",
-                count=max(4, count + 1),
-                seed=solo_seed,
-                fast_mode=True,
-            )
-
-        # Single targeted fallback only if the solo pool returned nothing at all
-        if needs_solo and not solo_pool:
-            avg_shared_m = sum(r.distance_m for r in shared_candidates) / len(shared_candidates)
-            rem_fallback = max(1400.0, long_m - avg_shared_m)
-            opp_bearing = (shared_candidates[0].bearing_deg + 180.0) % 360.0
-            solo_pool = self.router.generate_candidates(
-                start_lat=start.lat,
-                start_lon=start.lon,
-                target_distance_m=rem_fallback,
-                intensity_bucket=long_w.intensity_bucket or "easy",
-                count=max(2, count),
-                seed=((seed + 211) if seed is not None else None),
-                preferred_bearing=opp_bearing,
-                fast_mode=True,
-            )
-
         short_routes: list[GeneratedRoute] = []
         long_routes: list[GeneratedRoute] = []
-        for sh in shared_candidates:
+        fallback_solo_pool: list[GeneratedRoute] | None = None
+
+        for idx, sh in enumerate(shared_candidates):
             solo_choice: GeneratedRoute | None = None
-            rem_m = long_m - sh.distance_m
-            if needs_solo and rem_m >= MIN_SOLO_EXTENSION_M and solo_pool:
-                solo_choice = pick_best_solo_extension(sh, solo_pool, long_m)
+            split_idx: int | None = None
+            if needs_solo:
+                # Primary mode: Branch-out directly from P_split (where partner starts cooling down)
+                # -> Longer runner NEVER passes home twice and explores fresh non-overlapping roads!
+                target_split_m = estimate_shared_portion_m(short_w, long_w, sh.distance_m)
+                s_idx, s_pt, actual_split_m, split_hdg = find_branch_split_point(sh, target_split_m)
+                rem_branch_m = long_m - actual_split_m
+                if rem_branch_m >= MIN_SOLO_EXTENSION_M and hasattr(self.router, "generate_branch_extension"):
+                    sh_prefix_pts = [(float(p["Lat"]), float(p["Lon"])) for p in sh.track[: s_idx + 1]]
+                    solo_choice = self.router.generate_branch_extension(
+                        split_lat=s_pt[0],
+                        split_lon=s_pt[1],
+                        home_lat=start.lat,
+                        home_lon=start.lon,
+                        target_solo_m=rem_branch_m,
+                        shared_prefix_pts=sh_prefix_pts,
+                        shared_bearing_deg=sh.bearing_deg,
+                        split_heading_deg=split_hdg,
+                        intensity_bucket=long_w.intensity_bucket or "easy",
+                        seed=((seed + 97 + idx) if seed is not None else None),
+                    )
+                    if solo_choice is not None:
+                        split_idx = s_idx
+
+                # Fallback to figure-8 second loop only if branch-out could not find a clean arc
+                if solo_choice is None and (long_m - sh.distance_m) >= MIN_SOLO_EXTENSION_M:
+                    if fallback_solo_pool is None:
+                        avg_shared_m = sum(r.distance_m for r in shared_candidates) / len(shared_candidates)
+                        solo_target_m = max(1400.0, long_m - avg_shared_m)
+                        fallback_solo_pool = self.router.generate_candidates(
+                            start_lat=start.lat,
+                            start_lon=start.lon,
+                            target_distance_m=solo_target_m,
+                            intensity_bucket=long_w.intensity_bucket or "easy",
+                            count=max(4, count + 1),
+                            seed=((seed + 211) if seed is not None else None),
+                            fast_mode=True,
+                        )
+                    if fallback_solo_pool:
+                        solo_choice = pick_best_solo_extension(sh, fallback_solo_pool, long_m)
 
             sh_rt, lg_rt = build_joint_route_pair(
                 sh,
@@ -284,6 +294,7 @@ class RouteService:
                 short_athlete_name=short_ath.name,
                 long_athlete_name=long_ath.name,
                 long_target_distance_m=long_m,
+                split_index_on_shared=split_idx,
             )
             short_routes.append(sh_rt)
             long_routes.append(lg_rt)
@@ -603,7 +614,7 @@ class RouteService:
         if (
             not existing
             or is_joint != existing_is_joint
-            or abs(existing["target_distance_m"] - w.estimated_distance_m) > max(400.0, w.estimated_distance_m * 0.12)
+            or abs(existing["target_distance_m"] - w.estimated_distance_m) > max(300.0, w.estimated_distance_m * 0.06)
         ):
             routes = self.generate_for_workout(athlete_id, scheduled_date, count=3)
             existing = routes[0] if routes else None

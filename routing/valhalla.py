@@ -836,7 +836,7 @@ class ValhallaRouter:
             if haversine_m(pts[0], start) > 160.0 or haversine_m(pts[-1], start) > 160.0:
                 return None
             final_ratio = res["dist_m"] / target_m
-            if final_ratio < 0.88 or final_ratio > 1.18:
+            if final_ratio < 0.90 or final_ratio > 1.11:
                 return None
             geom = compute_geometry_metrics(pts)
             if geom["overlap_pct"] > 18.0:
@@ -949,10 +949,10 @@ class ValhallaRouter:
                     return None
                 res, wps, spurs = _heal_if_spurred(sess, res, costing, n_via)
 
-                # Radial distance adjustment if off ideal [+0.2%, +6.5%] band
+                # Radial distance adjustment if off ideal [+0.2%, +5.2%] band
                 ratio = res["dist_m"] / target_m
-                if (ratio < 1.000 or ratio > 1.068) and 0.60 <= ratio <= 1.75:
-                    aim = 1.032 if ratio >= 1.0 else 1.045
+                if (ratio < 1.000 or ratio > 1.055) and 0.60 <= ratio <= 1.75:
+                    aim = 1.022 if ratio >= 1.0 else 1.032
                     sc = max(0.65, min(1.55, 0.15 + 0.85 * (aim / ratio)))
                     q1 = offset_latlon(start[0], start[1], haversine_m(start, p1) * sc, initial_bearing_deg(start, p1))
                     q2 = offset_latlon(start[0], start[1], haversine_m(start, p2) * sc, initial_bearing_deg(start, p2))
@@ -1102,3 +1102,284 @@ class ValhallaRouter:
             )
         final_routes.sort(key=lambda r: r.quality_score, reverse=True)
         return final_routes
+
+    def _request_arc_via_points(
+        self,
+        session: requests.Session,
+        origin: tuple[float, float],
+        dest: tuple[float, float],
+        via_pts: list[tuple[float, float]],
+        costing: str,
+        intensity_bucket: str,
+        *,
+        origin_heading: float | None = None,
+        via_radius_m: int = 180,
+        heading_tolerance: int = 80,
+        bearing_deg: float = 0.0,
+    ) -> dict[str, Any] | None:
+        """Route an open arc `origin -> via_pts -> dest` with smooth tangent headings."""
+        if not via_pts:
+            return None
+        origin_loc: dict[str, Any] = {"lat": origin[0], "lon": origin[1], "type": "break"}
+        if origin_heading is not None:
+            origin_loc["heading"] = int(round(origin_heading)) % 360
+            origin_loc["heading_tolerance"] = 95
+        locs: list[dict[str, Any]] = [origin_loc]
+        chain = [origin] + list(via_pts) + [dest]
+        for idx in range(1, len(chain) - 1):
+            b_in = initial_bearing_deg(chain[idx - 1], chain[idx])
+            b_out = initial_bearing_deg(chain[idx], chain[idx + 1])
+            tang = self._blend_bearings(b_in, b_out)
+            locs.append({
+                "lat": chain[idx][0],
+                "lon": chain[idx][1],
+                "type": "through",
+                "radius": via_radius_m,
+                "heading": int(round(tang)) % 360,
+                "heading_tolerance": heading_tolerance,
+                "minimum_reachability": 500,
+            })
+        locs.append({"lat": dest[0], "lon": dest[1], "type": "break"})
+        body = {
+            "locations": locs,
+            "costing": costing,
+            "costing_options": self._costing_options(costing, intensity_bucket),
+            "directions_options": {"units": "kilometers", "language": "nl-NL"},
+        }
+        try:
+            resp = session.post(f"{self.base_url}/route", json=body, timeout=self.timeout)
+            if resp.status_code == 429:
+                time.sleep(1.2)
+                resp = session.post(f"{self.base_url}/route", json=body, timeout=self.timeout)
+            if resp.status_code != 200:
+                return None
+            trip = resp.json().get("trip") or {}
+            legs = trip.get("legs") or []
+            if not legs:
+                return None
+            leg = legs[0]
+            pts = decode_polyline6(leg.get("shape") or "")
+            if len(pts) < 8:
+                return None
+            dist_m = float((trip.get("summary") or {}).get("length", 0.0)) * 1000.0
+            return {
+                "dist_m": dist_m,
+                "pts": pts,
+                "maneuvers": leg.get("maneuvers") or [],
+                "bearing_deg": bearing_deg,
+                "costing": costing,
+            }
+        except Exception as exc:
+            logger.debug("Valhalla branch arc failed: %s", exc)
+            return None
+
+    def generate_branch_extension(
+        self,
+        split_lat: float,
+        split_lon: float,
+        home_lat: float,
+        home_lon: float,
+        target_solo_m: float,
+        *,
+        shared_prefix_pts: list[tuple[float, float]],
+        shared_bearing_deg: float,
+        split_heading_deg: float | None = None,
+        intensity_bucket: str = "easy",
+        seed: int | None = None,
+    ) -> GeneratedRoute | None:
+        """Generate a clean solo extension arc `P_split -> buitengebied -> Home`.
+
+        Used on Joint Run days so the longer runner branches off directly at the point
+        where their partner begins cooling down — never passing home twice, avoiding
+        re-running roads from `shared_prefix_pts`, and hitting `target_solo_m` tightly.
+        """
+        rng = random.Random(seed)
+        origin = (float(split_lat), float(split_lon))
+        home = (float(home_lat), float(home_lon))
+        solo_m = max(1200.0, float(target_solo_m))
+        chord_m = haversine_m(origin, home)
+        ring_dist_m = max(350.0, min(solo_m * 0.30, max(solo_m - chord_m, 900.0) * 0.30))
+
+        sess_loc = requests.Session()
+        sess_loc.headers.update({"User-Agent": USER_AGENT})
+        opp_bearing = (float(shared_bearing_deg) + 180.0) % 360.0
+        sectors = self._locate_rural_ring(
+            sess_loc,
+            home,
+            ring_dist_m=ring_dist_m,
+            preferred_bearing=opp_bearing,
+            n_sectors=16,
+        )
+
+        # Build 6 candidate via-point pairs swung AWAY from the shared loop's compass sector
+        candidates_spec: list[tuple[float, tuple[float, float], tuple[float, float]]] = []
+        if len(sectors) >= 4:
+            # Prefer sectors at least 55 deg away from shared_bearing_deg
+            away = [
+                s for s in sectors
+                if abs(((s["bearing"] - shared_bearing_deg + 540.0) % 360.0) - 180.0) >= 55.0
+            ]
+            pool_s = away if len(away) >= 4 else sectors
+            top_s = pool_s[:8]
+            raw_pairs: list[tuple[float, float, dict[str, Any], dict[str, Any]]] = []
+            for i, s1 in enumerate(top_s):
+                for s2 in top_s[i + 1 :]:
+                    diff = abs(((s2["bearing"] - s1["bearing"] + 540.0) % 360.0) - 180.0)
+                    if 40.0 <= diff <= 125.0:
+                        # Order via-points so the first one is closer to P_split and the second closer to Home
+                        d1_o = haversine_m(origin, (s1["lat"], s1["lon"]))
+                        d2_o = haversine_m(origin, (s2["lat"], s2["lon"]))
+                        a, b_s = (s1, s2) if d1_o <= d2_o else (s2, s1)
+                        mid_b = self._blend_bearings(a["bearing"], b_s["bearing"])
+                        sep = abs(((mid_b - shared_bearing_deg + 540.0) % 360.0) - 180.0)
+                        q = (a["q"] + b_s["q"]) / 2.0 + (sep / 180.0) * 18.0 + rng.uniform(-2.0, 2.0)
+                        raw_pairs.append((q, mid_b, a, b_s))
+            raw_pairs.sort(key=lambda x: -x[0])
+            for _, mid_b, sa, sb in raw_pairs[:4]:
+                candidates_spec.append((mid_b, (sa["lat"], sa["lon"]), (sb["lat"], sb["lon"])))
+
+        if not candidates_spec:
+            # Geometric fallback arcs away from shared_bearing_deg
+            for off in (180.0, 130.0, -130.0, 95.0, -95.0):
+                mb = (shared_bearing_deg + off) % 360.0
+                p1 = offset_latlon(home[0], home[1], ring_dist_m, (mb - 32.0) % 360.0)
+                p2 = offset_latlon(home[0], home[1], ring_dist_m, (mb + 32.0) % 360.0)
+                if haversine_m(origin, p2) < haversine_m(origin, p1):
+                    p1, p2 = p2, p1
+                candidates_spec.append((mb, p1, p2))
+
+        def _passes_home_mid(pts: list[tuple[float, float]]) -> bool:
+            if len(pts) < 12:
+                return False
+            lo = max(2, int(len(pts) * 0.12))
+            hi = min(len(pts) - 2, int(len(pts) * 0.85))
+            for p in pts[lo:hi]:
+                if haversine_m(p, home) < 125.0:
+                    return True
+            return False
+
+        def _eval_arc(spec: tuple[float, tuple[float, float], tuple[float, float]]) -> dict[str, Any] | None:
+            mid_b, p1, p2 = spec
+            sess = requests.Session()
+            sess.headers.update({"User-Agent": USER_AGENT})
+            costing = "bicycle"
+            res = self._request_arc_via_points(
+                sess, origin, home, [p1, p2], costing, intensity_bucket,
+                origin_heading=split_heading_deg, bearing_deg=mid_b,
+            )
+            if not res:
+                return None
+
+            # One radial distance correction so solo_m lands tightly in [-1%, +5%]
+            ratio = res["dist_m"] / solo_m
+            if (ratio < 0.985 or ratio > 1.055) and 0.55 <= ratio <= 1.85:
+                aim = 1.020
+                sc = max(0.55, min(1.65, 0.15 + 0.85 * (aim / ratio)))
+                q1 = offset_latlon(home[0], home[1], haversine_m(home, p1) * sc, initial_bearing_deg(home, p1))
+                q2 = offset_latlon(home[0], home[1], haversine_m(home, p2) * sc, initial_bearing_deg(home, p2))
+                res2 = self._request_arc_via_points(
+                    sess, origin, home, [q1, q2], costing, intensity_bucket,
+                    origin_heading=split_heading_deg, bearing_deg=mid_b,
+                )
+                if res2 and abs(res2["dist_m"] / solo_m - 1.02) < abs(ratio - 1.02):
+                    res = res2
+
+            final_ratio = res["dist_m"] / solo_m
+            if final_ratio < 0.82 or final_ratio > 1.14:
+                return None
+
+            pts = res["pts"]
+            if haversine_m(pts[0], origin) > 150.0 or haversine_m(pts[-1], home) > 150.0:
+                return None
+
+            wps = build_turn_waypoints(pts, res["maneuvers"])
+            spurs = detect_spurs_and_reversals(pts, wps)
+            geom = compute_geometry_metrics(pts)
+            smooth = analyze_turn_smoothness(wps, res["dist_m"])
+            n_turns = int(smooth["n_turns"])
+            turns_per_km = n_turns / max(0.5, res["dist_m"] / 1000.0)
+            attrs = self._trace_road_attributes(sess, pts, costing)
+            base_score, metrics = score_candidate(
+                dist_m=res["dist_m"],
+                target_m=solo_m,
+                geom={
+                    **geom,
+                    "u_turns": sum(1 for w in wps if w.get("Turn") == "around"),
+                    "wp_reversals": spurs["wp_reversals"],
+                    "geo_reversals": spurs["geo_reversals"],
+                    "mid_overlap_m": spurs["mid_overlap_m"],
+                    "zigzag_clusters": count_zigzag_clusters(wps),
+                    "short_turns": int(smooth["short_turns"]),
+                    "micro_jogs": int(smooth["micro_jogs"]),
+                    "avg_leg_m": float(smooth["avg_leg_m"]),
+                },
+                attrs=attrs,
+                turns_per_km=turns_per_km,
+                intensity_bucket=intensity_bucket,
+                bearing_deg=mid_b,
+            )
+
+            # Strict anti-overlap with shared prefix + anti-pass-home-twice penalties!
+            shared_sim = track_similarity(pts, shared_prefix_pts)
+            passes_home = _passes_home_mid(pts)
+            rank_score = base_score
+            if shared_sim <= 0.08:
+                rank_score += 20.0
+            elif shared_sim <= 0.16:
+                rank_score += 6.0 - (shared_sim - 0.08) * 100.0
+            else:
+                rank_score -= 30.0 + (shared_sim - 0.16) * 140.0
+            if passes_home:
+                rank_score -= 45.0
+            if spurs["wp_reversals"] > 0 or spurs["geo_reversals"] > 0 or spurs["mid_overlap_m"] > 80:
+                rank_score -= 22.0
+
+            metrics["n_turns"] = n_turns
+            metrics["shared_overlap_pct"] = round(shared_sim * 100.0, 1)
+            return {
+                "res": res,
+                "wps": wps,
+                "score": base_score,
+                "rank_score": rank_score,
+                "shared_sim": shared_sim,
+                "passes_home": passes_home,
+                "metrics": metrics,
+                "bearing": mid_b,
+                "costing": costing,
+            }
+
+        evaluated: list[dict[str, Any]] = []
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for item in pool.map(_eval_arc, candidates_spec):
+                if item is not None:
+                    evaluated.append(item)
+
+        if not evaluated:
+            return None
+
+        evaluated.sort(key=lambda x: (not x["passes_home"], x["shared_sim"] <= 0.18, x["rank_score"]), reverse=True)
+        best = evaluated[0]
+        sess_el = requests.Session()
+        sess_el.headers.update({"User-Agent": USER_AGENT})
+        elevs, gain_m = self._fetch_elevations_batch(sess_el, [best["res"]["pts"]])[0]
+        pts = best["res"]["pts"]
+        track = [
+            {"Lat": round(pts[i][0], 6), "Lon": round(pts[i][1], 6), "Ele": elevs[i]}
+            for i in range(len(pts))
+        ]
+        c_dir = compass_label_nl(best["bearing"])
+        km_str = f"{best['res']['dist_m'] / 1000.0:.1f}".replace(".", ",")
+        return GeneratedRoute(
+            label=f"{c_dir} · {km_str} km",
+            compass_dir=c_dir,
+            bearing_deg=round(best["bearing"], 1),
+            costing=best["costing"],
+            distance_m=round(best["res"]["dist_m"], 1),
+            target_distance_m=round(solo_m, 1),
+            elevation_gain_m=gain_m,
+            quality_score=best["score"],
+            track=track,
+            waypoints=best["wps"],
+            encoded_path=encode_polyline5(pts),
+            metrics=best["metrics"],
+        )

@@ -1446,6 +1446,18 @@ document.addEventListener('click', (e) => {
         }).addTo(entry.layerGroup);
         addArrow(sharedCoords, 0.42, '#7c3aed');
         addArrow(soloCoords, 0.50, '#e55317');
+        // Mark branch split point on the map when it's away from Start/Finish
+        const splitPt = active.coords[jt.split_coord_index];
+        const stPt = active.coords[0];
+        if (splitPt && stPt && (Math.abs(splitPt[0] - stPt[0]) > 0.0004 || Math.abs(splitPt[1] - stPt[1]) > 0.0004)) {
+          window.L.circleMarker(splitPt, {
+            radius: 6,
+            color: '#ffffff',
+            weight: 2.5,
+            fillColor: '#7c3aed',
+            fillOpacity: 1,
+          }).bindTooltip(`Splitsing: ${escHtml(jt.partner_name || 'partner')} uitlopen · Solo vervolg`, { direction: 'top' }).addTo(entry.layerGroup);
+        }
         if (legendEl) {
           const shKm = (Number(jt.shared_distance_m || 0) / 1000).toFixed(1).replace('.', ',');
           const soKm = (Number(jt.solo_distance_m || 0) / 1000).toFixed(1).replace('.', ',');

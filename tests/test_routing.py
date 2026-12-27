@@ -683,7 +683,10 @@ class RouteServiceAndApiTests(unittest.TestCase):
                     out.append(rt)
                 return out
 
-            with patch.object(svc.routing.router, "generate_candidates", side_effect=_fake_gen):
+            with (
+                patch.object(svc.routing.router, "generate_candidates", side_effect=_fake_gen),
+                patch.object(svc.routing.router, "generate_branch_extension", return_value=None),
+            ):
                 a_routes = svc.routing.generate_for_workout("runner_a", d, count=3)
 
             b_routes = svc.db.list_workout_routes("runner_b", d)
@@ -712,6 +715,80 @@ class RouteServiceAndApiTests(unittest.TestCase):
                 ensured_b = svc.routing.ensure_route_for_date("runner_b", d)
                 mock_gen.assert_not_called()
                 self.assertEqual(ensured_b["route_id"], b_routes[1]["route_id"])
+
+    def test_joint_branch_out_splits_before_home_without_passing_home_twice(self) -> None:
+        import math
+        from routing.geometry import haversine_m, offset_latlon
+        from routing.joint import build_joint_route_pair, find_branch_split_point
+
+        start = (52.0907, 5.1214)
+        r = 5000.0 / (2.0 * math.pi)
+        center = offset_latlon(start[0], start[1], r, 225.0)
+        pts = [start] + [
+            offset_latlon(center[0], center[1], r, (225.0 + 180.0 + k * (360.0 / 24.0)) % 360.0)
+            for k in range(1, 24)
+        ] + [start]
+        sh_track = [{"Lat": round(p[0], 6), "Lon": round(p[1], 6), "Ele": 10.0} for p in pts]
+        shared = GeneratedRoute(
+            label="Zuidwest · 5,0 km",
+            compass_dir="Zuidwest",
+            bearing_deg=225.0,
+            costing="bicycle",
+            distance_m=5000.0,
+            target_distance_m=4900.0,
+            elevation_gain_m=10.0,
+            quality_score=86.0,
+            track=sh_track,
+            waypoints=[
+                {"type": "start", "dist": 0.0, "trackIndex": 0, "wLat": pts[0][0], "wLon": pts[0][1], "angle": 0, "heading": 0, "continue": False},
+                {"type": "turn", "Turn": "right", "Street1": "Buitenweg", "dist": 2500.0, "trackIndex": 12, "wLat": pts[12][0], "wLon": pts[12][1], "angle": 80.0, "heading": 180.0, "continue": False},
+                {"type": "turn", "Turn": "left", "Street1": "Thuisstraat", "dist": 4700.0, "trackIndex": 23, "wLat": pts[23][0], "wLon": pts[23][1], "angle": -75.0, "heading": 45.0, "continue": False},
+                {"type": "end", "dist": 5000.0, "trackIndex": 24, "wLat": pts[-1][0], "wLon": pts[-1][1], "angle": 0, "heading": 0, "continue": False},
+            ],
+            encoded_path=encode_polyline5(pts),
+            metrics={"rural_pct": 70.0, "busy_road_pct": 0.0, "paved_pct": 100.0},
+        )
+        s_idx, s_pt, s_dist, _ = find_branch_split_point(shared, target_split_m=4200.0)
+        self.assertGreaterEqual(haversine_m(s_pt, start), 220.0)
+        self.assertLess(s_idx, len(sh_track) - 1)
+
+        # Build branch extension from P_split -> outward NE -> Home
+        via1 = offset_latlon(start[0], start[1], 1300.0, 20.0)
+        via2 = offset_latlon(start[0], start[1], 1300.0, 80.0)
+        ext_pts = [s_pt, via1, via2, start]
+        ext = GeneratedRoute(
+            label="Noordoost · 4,8 km",
+            compass_dir="Noordoost",
+            bearing_deg=50.0,
+            costing="bicycle",
+            distance_m=4800.0,
+            target_distance_m=4800.0,
+            elevation_gain_m=12.0,
+            quality_score=85.0,
+            track=[{"Lat": round(p[0], 6), "Lon": round(p[1], 6), "Ele": 10.0} for p in ext_pts],
+            waypoints=[
+                {"type": "start", "dist": 0.0, "trackIndex": 0, "wLat": ext_pts[0][0], "wLon": ext_pts[0][1], "angle": 0, "heading": 0, "continue": False},
+                {"type": "turn", "Turn": "right", "Street1": "Boslaan", "dist": 1800.0, "trackIndex": 1, "wLat": ext_pts[1][0], "wLon": ext_pts[1][1], "angle": 75.0, "heading": 90.0, "continue": False},
+                {"type": "end", "dist": 4800.0, "trackIndex": 3, "wLat": ext_pts[-1][0], "wLon": ext_pts[-1][1], "angle": 0, "heading": 0, "continue": False},
+            ],
+            encoded_path=encode_polyline5(ext_pts),
+            metrics={"rural_pct": 75.0, "busy_road_pct": 0.0, "paved_pct": 100.0},
+        )
+        sh_rt, lg_rt = build_joint_route_pair(
+            shared,
+            ext,
+            short_athlete_name="Partner B",
+            long_athlete_name="Runner A",
+            long_target_distance_m=9000.0,
+            split_index_on_shared=s_idx,
+        )
+        self.assertEqual(sh_rt.metrics["joint"]["mode"], "branch")
+        self.assertEqual(lg_rt.metrics["joint"]["mode"], "branch")
+        self.assertEqual(lg_rt.track[: s_idx + 1], sh_track[: s_idx + 1])
+        # Cooldown cue after P_split ("Thuisstraat") must NOT appear in Runner A's stitched cues
+        streets = [w.get("Street1", "") for w in lg_rt.waypoints if w.get("type") == "turn"]
+        self.assertNotIn("Thuisstraat", streets)
+        self.assertIn("Boslaan", streets)
 
 
 if __name__ == "__main__":

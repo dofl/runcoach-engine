@@ -615,7 +615,11 @@ class GarminClient:
             raise GarminError(f"Garmin koers opslaan gaf geen courseId terug: {str(created)[:200]}")
 
         cid_str = str(cid)
-        # Best-effort: queue the new FIT course directly onto the athlete's last-used Garmin watch
+        # Best-effort: queue the new FIT course directly onto the athlete's last-used Garmin watch.
+        # IMPORTANT: pass the real `dev_id` in the FIT URL path (`/course/fit/{cid}/{dev_id}`)
+        # instead of `/0`! With `/0`, Garmin's FIT compiler omits all turn-by-turn `course_point`
+        # records (0 arrows/prompts on non-map watches like Forerunner 165); with the real
+        # `dev_id`, Garmin automatically compiles native left/right turn-by-turn cues into FIT.
         try:
             dev_info = api.get_device_last_used() or {}
             dev_id = dev_info.get("userDeviceId")
@@ -626,7 +630,7 @@ class GarminClient:
                     json=[
                         {
                             "deviceId": int(dev_id),
-                            "messageUrl": f"course-service/course/fit/{cid_str}/0?elevation=true",
+                            "messageUrl": f"course-service/course/fit/{cid_str}/{int(dev_id)}?elevation=true",
                             "messageType": "courses",
                             "groupName": None,
                             "messageName": clean_name,
