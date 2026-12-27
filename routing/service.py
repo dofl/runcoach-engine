@@ -278,11 +278,12 @@ class RouteService:
             for other in self.db.list_workout_routes(athlete_id, scheduled_date):
                 if other["route_id"] != rt["route_id"] and other.get(id_col) and not other.get("is_favorite"):
                     try:
-                        exp.delete(other[id_col], athlete_id=athlete_id)
-                        if exporter_key == "rungo":
-                            self.db.set_workout_route_rungo(other["route_id"], "", "")
-                        else:
-                            self.db.set_workout_route_garmin(other["route_id"], "", "")
+                        deleted = exp.delete(other[id_col], athlete_id=athlete_id)
+                        if deleted:
+                            if exporter_key == "rungo":
+                                self.db.set_workout_route_rungo(other["route_id"], "", "")
+                            else:
+                                self.db.clear_workout_route_garmin(other["route_id"])
                     except Exception:
                         pass
 

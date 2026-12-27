@@ -645,14 +645,22 @@ class GarminClient:
         return cid_str, url
 
     def delete_course(self, athlete: Athlete, course_id: str) -> bool:
-        """Delete a Garmin Connect course by ID (best effort)."""
+        """Delete a Garmin Connect course by ID (retries once if Garmin still indexes a brand-new course)."""
         if not course_id or not self.push_configured(athlete):
             return False
-        try:
-            api = self._push_api(athlete)
-            api.delete_course(course_id)
-            self._save_tokens(athlete.athlete_id, api)
-            return True
-        except Exception as exc:
-            logger.info("Garmin delete_course %s failed: %s", course_id, exc)
-            return False
+        api = self._push_api(athlete)
+        for attempt in range(3):
+            try:
+                api.delete_course(course_id)
+                self._save_tokens(athlete.athlete_id, api)
+                return True
+            except Exception as exc:
+                msg = str(exc).lower()
+                if "404" in msg or "not found" in msg:
+                    return True
+                if ("429" in msg or "not yet ready" in msg) and attempt < 2:
+                    time.sleep(3.5)
+                    continue
+                logger.info("Garmin delete_course %s failed: %s", course_id, exc)
+                return False
+        return False
