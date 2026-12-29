@@ -16,16 +16,8 @@ from routing import (
     build_gpx_xml,
     build_tcx_xml,
     build_turn_waypoints,
-    compute_geometry_metrics,
-    count_zigzag_clusters,
     encode_polyline5,
     offset_latlon,
-    score_candidate,
-)
-from routing.geometry import (
-    detect_spurs_and_reversals,
-    prune_spurs_from_track,
-    track_similarity,
 )
 from service import RunCoachService
 from web.app import create_app
@@ -54,106 +46,6 @@ class RoutingCoreTests(unittest.TestCase):
         self.assertIn("<CoursePoint>", tcx)
         self.assertIn("<PointType>Left</PointType>", tcx)
         self.assertIn("Linksaf Maliebaan", tcx)
-
-    def test_geometry_metrics_clean_loop_vs_spur(self) -> None:
-        center = (52.091, 5.122)
-        circle = [offset_latlon(center[0], center[1], 600.0, deg) for deg in range(0, 360, 10)]
-        circle.append(circle[0])
-        clean = compute_geometry_metrics(circle)
-        self.assertLess(clean["overlap_pct"], 5.0)
-        self.assertEqual(clean["hairpins"], 0.0)
-        self.assertGreater(clean["roundness"], 0.85)
-
-        out_leg = [offset_latlon(center[0], center[1], d, 90.0) for d in range(0, 800, 25)]
-        spur = out_leg + list(reversed(out_leg[:-1]))
-        bad = compute_geometry_metrics(spur)
-        self.assertGreater(bad["overlap_pct"], 30.0)
-        self.assertGreaterEqual(bad["hairpins"], 1.0)
-        self.assertLess(bad["roundness"], 0.05)
-
-    def test_spur_detector_pruner_and_track_similarity(self) -> None:
-        center = (52.091, 5.122)
-        loop = [offset_latlon(center[0], center[1], 700.0, deg) for deg in range(0, 360, 6)]
-        loop.append(loop[0])
-        clean_spurs = detect_spurs_and_reversals(loop, [])
-        self.assertEqual(clean_spurs["wp_reversals"], 0)
-        self.assertEqual(clean_spurs["geo_reversals"], 0)
-        self.assertLessEqual(clean_spurs["mid_overlap_m"], 50)
-
-        # Inject a 250 m dead-end spur halfway around the loop
-        mid = len(loop) // 2
-        anchor = loop[mid]
-        out_spur = [offset_latlon(anchor[0], anchor[1], d, 90.0) for d in range(25, 251, 25)]
-        spurred_loop = loop[: mid + 1] + out_spur + list(reversed(out_spur[:-1])) + loop[mid:]
-        bad_spurs = detect_spurs_and_reversals(spurred_loop, [])
-        self.assertGreaterEqual(bad_spurs["geo_reversals"], 1)
-        self.assertGreaterEqual(bad_spurs["mid_overlap_m"], 150)
-
-        pruned = prune_spurs_from_track(spurred_loop)
-        healed_spurs = detect_spurs_and_reversals(pruned, [])
-        self.assertEqual(healed_spurs["geo_reversals"], 0)
-        self.assertLessEqual(healed_spurs["mid_overlap_m"], 50)
-
-        # Similarity: identical loop ~1.0, opposite-direction shifted loop ~0.0
-        other_center = offset_latlon(center[0], center[1], 1800.0, 180.0)
-        other_loop = [offset_latlon(other_center[0], other_center[1], 700.0, deg) for deg in range(0, 360, 6)]
-        self.assertGreater(track_similarity(loop, loop), 0.9)
-        self.assertLess(track_similarity(loop, other_loop), 0.15)
-
-    def test_asymmetric_distance_scoring_prefers_slightly_longer_over_short(self) -> None:
-        geom = {"overlap_pct": 0.5, "hairpins": 0.0, "roundness": 0.65, "short_turns": 1, "micro_jogs": 0, "avg_leg_m": 450.0}
-        attrs = {
-            "busy_road_pct": 0.0,
-            "paved_pct": 98.0,
-            "cycle_foot_pct": 40.0,
-            "rural_pct": 75.0,
-            "residential_pct": 15.0,
-            "avg_density": 4.8,
-            "high_density_pct": 5.0,
-        }
-        s_plus, _ = score_candidate(10300, 10000, geom, attrs, 2.2, "easy", 90.0)
-        s_minus, _ = score_candidate(9700, 10000, geom, attrs, 2.2, "easy", 90.0)
-        self.assertGreater(s_plus, 90.0)
-        self.assertGreater(s_plus - s_minus, 22.0)
-
-    def test_rural_buitengebied_and_smooth_turns_beat_residential_zigzag(self) -> None:
-        smooth_geom = {
-            "overlap_pct": 0.5, "hairpins": 0.0, "u_turns": 0, "zigzag_clusters": 0,
-            "short_turns": 1, "micro_jogs": 0, "avg_leg_m": 520.0, "roundness": 0.62,
-        }
-        choppy_geom = {
-            "overlap_pct": 1.0, "hairpins": 0.0, "u_turns": 0, "zigzag_clusters": 2,
-            "short_turns": 8, "micro_jogs": 3, "avg_leg_m": 210.0, "roundness": 0.55,
-        }
-        rural_attrs = {
-            "busy_road_pct": 0.0, "paved_pct": 92.0, "cycle_foot_pct": 35.0,
-            "rural_pct": 76.0, "residential_pct": 14.0, "avg_density": 4.6, "high_density_pct": 4.0,
-        }
-        town_attrs = {
-            "busy_road_pct": 0.0, "paved_pct": 98.0, "cycle_foot_pct": 10.0,
-            "rural_pct": 5.0, "residential_pct": 62.0, "avg_density": 7.9, "high_density_pct": 55.0,
-        }
-        s_rural, m_rural = score_candidate(8300, 8000, smooth_geom, rural_attrs, 1.9, "easy", 180.0)
-        s_town, _ = score_candidate(8300, 8000, smooth_geom, town_attrs, 1.9, "easy", 45.0)
-        s_choppy, _ = score_candidate(8300, 8000, choppy_geom, rural_attrs, 4.3, "easy", 180.0)
-        self.assertGreater(s_rural - s_town, 25.0)
-        self.assertGreater(s_rural - s_choppy, 20.0)
-        self.assertEqual(m_rural["rural_pct"], 76.0)
-
-    def test_busy_road_unpaved_uturn_and_zigzag_penalties(self) -> None:
-        clean_geom = {"overlap_pct": 0.0, "hairpins": 0.0, "u_turns": 0, "zigzag_clusters": 0, "roundness": 0.60, "short_turns": 1, "micro_jogs": 0, "avg_leg_m": 440.0}
-        uturn_geom = {"overlap_pct": 0.0, "hairpins": 0.0, "u_turns": 1, "zigzag_clusters": 0, "roundness": 0.60, "short_turns": 1, "micro_jogs": 0, "avg_leg_m": 440.0}
-        clean_attrs = {"busy_road_pct": 0.0, "paved_pct": 98.0, "cycle_foot_pct": 35.0, "rural_pct": 70.0, "residential_pct": 18.0, "avg_density": 5.0}
-        busy_attrs = {"busy_road_pct": 12.0, "paved_pct": 98.0, "cycle_foot_pct": 35.0, "rural_pct": 50.0, "residential_pct": 18.0, "avg_density": 5.2}
-        mud_attrs = {"busy_road_pct": 0.0, "paved_pct": 60.0, "cycle_foot_pct": 35.0, "rural_pct": 70.0, "residential_pct": 18.0, "avg_density": 5.0}
-
-        s_clean, _ = score_candidate(8200, 8000, clean_geom, clean_attrs, 2.2, "hard", 0.0)
-        s_busy, _ = score_candidate(8200, 8000, clean_geom, busy_attrs, 2.2, "hard", 0.0)
-        s_mud, _ = score_candidate(8200, 8000, clean_geom, mud_attrs, 2.2, "hard", 0.0)
-        s_uturn, _ = score_candidate(8200, 8000, uturn_geom, clean_attrs, 2.2, "hard", 0.0)
-        self.assertGreater(s_clean - s_busy, 20.0)
-        self.assertGreater(s_clean - s_mud, 15.0)
-        self.assertGreater(s_clean - s_uturn, 12.0)
 
     def test_turn_waypoints_filter_noise_and_smooth_chicanes(self) -> None:
         p0 = (52.09070, 5.12140)
@@ -210,7 +102,6 @@ class RoutingCoreTests(unittest.TestCase):
             {"type": "turn", "Turn": "right", "Street1": "Parkeerhof", "dist": 280},
             {"type": "end", "dist": 1000},
         ]
-        self.assertGreaterEqual(count_zigzag_clusters(dense), 1)
 
 
 class RouteServiceAndApiTests(unittest.TestCase):
@@ -718,7 +609,7 @@ class RouteServiceAndApiTests(unittest.TestCase):
             )
             svc.db.set_joint_run_day(d, "runner_a", "runner_b")
 
-            def _fake_gen(start_lat, start_lon, target_distance_m, count=3, **kwargs):
+            def _fake_gen(target_distance_m, kind, count=3, **kwargs):
                 out = []
                 bearings = [45.0, 135.0, 225.0, 315.0, 0.0, 180.0]
                 compasses = ["Noordoost", "Zuidoost", "Zuidwest", "Noordwest", "Noord", "Zuid"]
@@ -732,10 +623,11 @@ class RouteServiceAndApiTests(unittest.TestCase):
                     out.append(rt)
                 return out
 
-            with (
-                patch.object(svc.routing.router, "generate_candidates", side_effect=_fake_gen),
-                patch.object(svc.routing.router, "generate_branch_extension", return_value=None),
-            ):
+            session = MagicMock()
+            session.loops.side_effect = _fake_gen
+            session.branch.return_value = None
+            session.dark = False
+            with patch.object(svc.routing.planner, "session", return_value=session):
                 a_routes = svc.routing.generate_for_workout("runner_a", d, count=3)
 
             b_routes = svc.db.list_workout_routes("runner_b", d)
@@ -760,7 +652,7 @@ class RouteServiceAndApiTests(unittest.TestCase):
             self.assertEqual(sel_b["route_id"], b_routes[1]["route_id"])
 
             # ensure_route_for_date for Runner B reuses already-linked joint route without regenerating
-            with patch.object(svc.routing.router, "generate_candidates") as mock_gen:
+            with patch.object(svc.routing.planner, "session") as mock_gen:
                 ensured_b = svc.routing.ensure_route_for_date("runner_b", d)
                 mock_gen.assert_not_called()
                 self.assertEqual(ensured_b["route_id"], b_routes[1]["route_id"])
@@ -845,7 +737,7 @@ class RouteServiceAndApiTests(unittest.TestCase):
 
     def test_same_direction_split_turn_collapse_and_favorite_replace_selection(self) -> None:
         from routing.geometry import offset_latlon
-        from routing.valhalla import _smooth_waypoint_chicanes, build_turn_waypoints
+        from routing.turns import _smooth_waypoint_chicanes, build_turn_waypoints
         from routing.exporters import build_tcx_xml
 
         # Two consecutive same-direction left turns 15 m apart on the same street -> merged into 1 cue!
@@ -936,39 +828,12 @@ class RouteServiceAndApiTests(unittest.TestCase):
             self.assertIsNone(svc.db.get_joint_partner_for_date("runner_a", d))
             self.assertIsNone(svc.db.get_joint_partner_for_date("runner_b", d))
 
-    def test_locate_cache_pace_weighted_split_and_strides_joint_preservation(self) -> None:
+    def test_pace_weighted_split_and_strides_joint_preservation(self) -> None:
         from engine.joint_run import align_joint_workout_pair
         from engine.workouts import build_workout
         from routing.joint import estimate_shared_portion_m
-        from routing.valhalla import ValhallaRouter
 
-        # 1. Valhalla /locate cache: different preferred_bearing reuses cached raw sectors (only 1 POST!)
-        router = ValhallaRouter()
-        fake_resp = MagicMock(status_code=200)
-        fake_resp.json.return_value = [
-            {
-                "edges": [
-                    {
-                        "correlated_lat": 51.46,
-                        "correlated_lon": 5.79,
-                        "outbound_reach": 200,
-                        "inbound_reach": 200,
-                        "distance": 10.0,
-                        "edge": {"deadend": False, "classification": {"classification": "unclassified", "use": "road"}},
-                        "edge_info": {"names": ["Buitenweg"]},
-                    }
-                ]
-            }
-            for _ in range(16)
-        ]
-        with patch.object(router._session, "post", return_value=fake_resp) as mock_post:
-            s1 = router.locate_rural_ring(52.0907, 5.1214, ring_dist_m=1200.0, preferred_bearing=None)
-            s2 = router.locate_rural_ring(52.0907, 5.1214, ring_dist_m=1200.0, preferred_bearing=180.0)
-            self.assertEqual(mock_post.call_count, 1)
-            self.assertEqual(len(s1), 16)
-            self.assertEqual(len(s2), 16)
-
-        # 2. Pace-weighted split estimation + STRIDES_EASY preservation on Joint Run
+        # Pace-weighted split estimation + STRIDES_EASY preservation on Joint Run
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "j_strides.db")
             db.seed_default_athletes()
@@ -1025,178 +890,6 @@ class RouteServiceAndApiTests(unittest.TestCase):
             out_off = cc._run_tool("runner_a", "set_joint_run", {"date": td.isoformat(), "enabled": False})
             self.assertIn("uitgeschakeld", out_off)
             self.assertIsNone(svc.db.get_joint_partner_for_date("runner_a", td))
-
-    def test_local_valhalla_fallback_osm_env_and_exclude_locations(self) -> None:
-        from routing.osm_features import FLAG_GREEN, FLAG_LIT, FLAG_WATER, LocalOsmEnvIndex, cell_key, create_empty_env_db
-        from routing.valhalla import DEFAULT_VALHALLA_URL, ValhallaRouter, _sample_exclude_points
-
-        # 1. Local backend detection (localhost & Docker service name) + dynamic /locate coverage & fallback
-        router_docker = ValhallaRouter(base_url="http://valhalla:8002", fallback_url=DEFAULT_VALHALLA_URL)
-        self.assertTrue(router_docker.is_local)
-
-        router = ValhallaRouter(base_url="http://localhost:8002", fallback_url=DEFAULT_VALHALLA_URL)
-        self.assertTrue(router.is_local)
-        in_bounds_resp = MagicMock(status_code=200)
-        in_bounds_resp.json.return_value = [{"edges": [{"edge_id": 1}]}]
-        out_of_bounds_resp = MagicMock(status_code=200)
-        out_of_bounds_resp.json.return_value = [{"edges": None}]
-
-        def _fake_locate(url: str, **kwargs) -> MagicMock:
-            lat = kwargs["json"]["locations"][0]["lat"]
-            return in_bounds_resp if lat > 50.5 else out_of_bounds_resp
-
-        with patch.object(router._session, "post", side_effect=_fake_locate):
-            # Inside local extract (Utrecht) & healthy -> local
-            url_nl, is_loc_nl = router._resolve_backend(52.0907, 5.1214)
-            self.assertEqual(url_nl, "http://localhost:8002")
-            self.assertTrue(is_loc_nl)
-            # Outside local extract (Paris vacation) -> automatic FOSSGIS fallback
-            url_fr, is_loc_fr = router._resolve_backend(48.8566, 2.3522)
-            self.assertEqual(url_fr, DEFAULT_VALHALLA_URL)
-            self.assertFalse(is_loc_fr)
-
-        # Unreachable local server -> automatic FOSSGIS fallback even inside extract
-        router_down = ValhallaRouter(base_url="http://localhost:8002", fallback_url=DEFAULT_VALHALLA_URL)
-        with patch.object(router_down._session, "post", side_effect=OSError("connection refused")):
-            url_fb, is_loc_fb = router_down._resolve_backend(52.0907, 5.1214)
-            self.assertEqual(url_fb, DEFAULT_VALHALLA_URL)
-            self.assertFalse(is_loc_fb)
-
-        # 2. Local OSM nature/water/lit grid index & scoring bonus + track novelty
-        with tempfile.TemporaryDirectory() as tmp:
-            env_db = Path(tmp) / "osm_env.sqlite"
-            conn = create_empty_env_db(env_db)
-            gx, gy = cell_key(52.0907, 5.1214)
-            conn.execute("INSERT INTO env_cells (gx, gy, flags) VALUES (?,?,?)", (gx, gy, FLAG_GREEN | FLAG_WATER | FLAG_LIT))
-            conn.commit()
-            conn.close()
-
-            idx = LocalOsmEnvIndex(env_db)
-            self.assertTrue(idx.available)
-            ev = idx.evaluate_track([(52.0907, 5.1214), (52.09071, 5.12141)])
-            self.assertEqual(ev["nature_pct"], 100.0)
-            self.assertEqual(ev["water_pct"], 100.0)
-            self.assertEqual(ev["lit_pct"], 100.0)
-            idx.close()
-
-            base_geom = {"overlap_pct": 0.0, "hairpins": 0, "u_turns": 0, "roundness": 0.6}
-            base_attrs = {"busy_road_pct": 0.0, "paved_pct": 95.0, "rural_pct": 55.0, "residential_pct": 15.0, "avg_density": 5.0}
-            s_plain, _ = score_candidate(5100, 5000, base_geom, base_attrs, 1.8, "easy", 90.0)
-            s_green, m_green = score_candidate(5100, 5000, base_geom, base_attrs, 1.8, "easy", 90.0, env_metrics=ev)
-            self.assertGreater(s_green, s_plain)
-            self.assertEqual(m_green["nature_pct"], 100.0)
-
-            # High overlap with a recent track lowers novelty score
-            s_repeat, _ = score_candidate(5100, 5000, base_geom, base_attrs, 1.8, "easy", 90.0, recent_track_overlap=0.85)
-            self.assertLess(s_repeat, s_plain)
-
-        # 3. _sample_exclude_points stays clear of origin & home while sampling interior track points
-        p0 = (52.0907, 5.1214)
-        pts = [offset_latlon(p0[0], p0[1], d, 90.0) for d in range(0, 2200, 100)]
-        ex = _sample_exclude_points(pts, max_pts=6, avoid_pts=(pts[0], pts[-1]), min_clear_m=220.0)
-        self.assertGreaterEqual(len(ex), 3)
-        self.assertLessEqual(len(ex), 6)
-        from routing.geometry import haversine_m
-        for ep in ex:
-            self.assertGreaterEqual(haversine_m(ep, pts[0]), 220.0)
-            self.assertGreaterEqual(haversine_m(ep, pts[-1]), 220.0)
-
-    def test_phase3_isochrone_spur_excludes_signals_and_verified_snapping(self) -> None:
-        from routing.geometry import haversine_m, offset_latlon
-        from routing.valhalla import ValhallaRouter, _extract_spur_excludes
-
-        start = (52.0907, 5.1214)
-
-        # 1. Multi-contour /isochrone parsing aligns each ring to its requested distance
-        router = ValhallaRouter(base_url="http://localhost:8002")
-        ring_outer_coords = [
-            [offset_latlon(start[0], start[1], 1900.0, deg)[1], offset_latlon(start[0], start[1], 1900.0, deg)[0]]
-            for deg in range(0, 360, 15)
-        ]
-        ring_inner_coords = [
-            [offset_latlon(start[0], start[1], 1100.0, deg)[1], offset_latlon(start[0], start[1], 1100.0, deg)[0]]
-            for deg in range(0, 360, 15)
-        ]
-        iso_resp = MagicMock(status_code=200)
-        iso_resp.json.return_value = {
-            "type": "FeatureCollection",
-            "features": [
-                {"properties": {"contour": 2.0}, "geometry": {"type": "LineString", "coordinates": ring_outer_coords}},
-                {"properties": {"contour": 1.2}, "geometry": {"type": "LineString", "coordinates": ring_inner_coords}},
-            ],
-        }
-        with patch.object(router._session, "post", return_value=iso_resp) as mock_iso:
-            rings = router._isochrone_multi_ring_probes(
-                router._session, start, [1200.0, 2000.0], n_sectors=8, local_fast=True
-            )
-            self.assertEqual(mock_iso.call_count, 1)
-            self.assertEqual(len(rings), 2)
-            self.assertEqual(len(rings[0]), 8)
-            self.assertEqual(len(rings[1]), 8)
-            d_in = haversine_m(start, (rings[0][0][1], rings[0][0][2]))
-            d_out = haversine_m(start, (rings[1][0][1], rings[1][0][2]))
-            self.assertGreater(d_out, d_in + 500.0)
-
-        # 2. _snap_verified_vias rejects dead-end / busy roads and picks verified rural edge
-        loc_resp = MagicMock(status_code=200)
-        loc_resp.json.return_value = [
-            {
-                "edges": [
-                    {
-                        "correlated_lat": 52.0960,
-                        "correlated_lon": 5.1250,
-                        "outbound_reach": 200,
-                        "inbound_reach": 200,
-                        "distance": 5.0,
-                        "edge": {"deadend": True, "classification": {"classification": "unclassified", "use": "road"}},
-                        "edge_info": {"names": ["Doodlopend Pad"]},
-                    },
-                    {
-                        "correlated_lat": 52.0975,
-                        "correlated_lon": 5.1265,
-                        "outbound_reach": 200,
-                        "inbound_reach": 200,
-                        "distance": 35.0,
-                        "edge": {"deadend": False, "classification": {"classification": "unclassified", "use": "road"}},
-                        "edge_info": {"names": ["Buitenweg"]},
-                    },
-                ]
-            }
-        ]
-        with patch.object(router._session, "post", return_value=loc_resp):
-            snapped = router._snap_verified_vias(router._session, [(52.0961, 5.1251)], local_fast=True)
-            self.assertEqual(snapped, [(52.0975, 5.1265)])
-
-        # 3. _extract_spur_excludes finds U-turn tip & pruned spur points while staying clear of start
-        clean_pts = [offset_latlon(start[0], start[1], d, 90.0) for d in range(0, 1200, 100)]
-        spur_tip = offset_latlon(clean_pts[6][0], clean_pts[6][1], 240.0, 0.0)
-        spurred_pts = clean_pts[:7] + [spur_tip] + clean_pts[6:]
-        wps = [
-            {"type": "start", "dist": 0.0, "wLat": start[0], "wLon": start[1]},
-            {"type": "turn", "Turn": "around", "angle": 178.0, "dist": 840.0, "wLat": spur_tip[0], "wLon": spur_tip[1]},
-        ]
-        excl = _extract_spur_excludes(spurred_pts, clean_pts, wps, avoid_pts=(start,), max_pts=3)
-        self.assertGreaterEqual(len(excl), 1)
-        self.assertLess(haversine_m(excl[0], spur_tip), 10.0)
-
-        # 4. Traffic signals & busy crossings reduce quality score & appear in metrics
-        base_geom = {"overlap_pct": 0.0, "hairpins": 0, "u_turns": 0, "roundness": 0.6}
-        clean_attrs = {
-            "busy_road_pct": 0.0,
-            "paved_pct": 95.0,
-            "rural_pct": 60.0,
-            "residential_pct": 15.0,
-            "avg_density": 5.0,
-            "traffic_signals": 0,
-            "busy_crossings": 0,
-        }
-        busy_attrs = {**clean_attrs, "traffic_signals": 3, "busy_crossings": 2}
-        s_clean, m_clean = score_candidate(5150, 5000, base_geom, clean_attrs, 1.8, "easy", 90.0)
-        s_sig, m_sig = score_candidate(5150, 5000, base_geom, busy_attrs, 1.8, "easy", 90.0)
-        self.assertGreater(s_clean, s_sig)
-        self.assertEqual(m_clean["traffic_signals"], 0)
-        self.assertEqual(m_sig["traffic_signals"], 3)
-        self.assertEqual(m_sig["busy_crossings"], 2)
 
 
 if __name__ == "__main__":

@@ -55,6 +55,41 @@ class RunCoachService:
         self._agy_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._thread_local = threading.local()
+        self._history_imports: set[str] = set()
+
+    # --- GPS history for the local route planner (opt-in) ---
+
+    def start_history_import(self, athlete_id: str) -> bool:
+        """Import the athlete's complete Garmin GPS history in the background. False when already running."""
+        with self._locks_guard:
+            if athlete_id in self._history_imports:
+                return False
+            self._history_imports.add(athlete_id)
+        threading.Thread(target=self._import_history, args=(athlete_id,), daemon=True).start()
+        return True
+
+    def history_import_running(self, athlete_id: str) -> bool:
+        return athlete_id in self._history_imports
+
+    def _import_history(self, athlete_id: str, limit: int | None = None) -> None:
+        try:
+            athlete = self.db.get_athlete(athlete_id)
+            if not athlete or not athlete.preferences.route_history or not self.garmin.read_configured(athlete):
+                return
+            last = self.db.last_sync_log(athlete_id, "route_history") or {}
+            complete = limit is not None and last.get("status") == "ok"
+            added, left = self.garmin.import_run_tracks(athlete, days_back=45 if complete else None, limit=limit)
+            fresh = self.db.get_athlete(athlete_id)
+            if not fresh or not fresh.preferences.route_history:  # switched off while the import was running
+                self.db.delete_run_tracks(athlete_id)
+            elif added or not complete:
+                status = "partial" if left else "ok"
+                self.db.log_sync("route_history", status, f"{added} runs met GPS opgehaald, {left} te gaan.", athlete_id)
+        except Exception as exc:
+            self.db.log_sync("route_history", "error", f"Loopgeschiedenis ophalen: {exc}"[:500], athlete_id)
+        finally:
+            with self._locks_guard:
+                self._history_imports.discard(athlete_id)
 
     def _lock_for(self, athlete_id: str) -> threading.RLock:
         with self._locks_guard:
@@ -323,6 +358,7 @@ class RunCoachService:
                         blocked=False,
                         preferred=True,
                         max_minutes=existing_ov.max_minutes if existing_ov else None,
+                        min_minutes=existing_ov.min_minutes if existing_ov else None,
                         requested_workout_type=(
                             existing_ov.requested_workout_type
                             if (existing_ov and existing_ov.requested_workout_type)
@@ -393,6 +429,9 @@ class RunCoachService:
         # Activities + wellness from every linked watch connection (Garmin Connect, Intervals.icu, ...)
         watch_acts, wellness_count = self.watch.pull(athlete)
         new_activities.extend(watch_acts)
+
+        if athlete.preferences.route_history and not self.history_import_running(athlete_id):
+            self._import_history(athlete_id, limit=25)  # new runs, or the rest of an interrupted import
 
         # Mark planned workouts on completed running activity dates as completed
         for act in new_activities:

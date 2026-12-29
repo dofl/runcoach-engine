@@ -233,13 +233,14 @@ class WorkoutsMixin:
             conn.execute(
                 """
                 INSERT INTO day_overrides (
-                    athlete_id, override_date, blocked, preferred, max_minutes,
+                    athlete_id, override_date, blocked, preferred, max_minutes, min_minutes,
                     requested_workout_type, reason, source, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+                ) VALUES (?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
                 ON CONFLICT(athlete_id, override_date) DO UPDATE SET
                     blocked=excluded.blocked,
                     preferred=excluded.preferred,
                     max_minutes=excluded.max_minutes,
+                    min_minutes=excluded.min_minutes,
                     requested_workout_type=excluded.requested_workout_type,
                     reason=excluded.reason,
                     source=excluded.source,
@@ -251,6 +252,7 @@ class WorkoutsMixin:
                     int(ov.blocked),
                     int(ov.preferred),
                     ov.max_minutes,
+                    ov.min_minutes,
                     ov.requested_workout_type,
                     ov.reason,
                     ov.source,
@@ -277,6 +279,7 @@ class WorkoutsMixin:
                 blocked=bool(r["blocked"]),
                 preferred=bool(r["preferred"]),
                 max_minutes=r["max_minutes"],
+                min_minutes=r["min_minutes"],
                 requested_workout_type=r["requested_workout_type"],
                 reason=r["reason"] or "",
                 source=r["source"] or "user",

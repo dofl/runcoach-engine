@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import date
 
 import requests
@@ -39,6 +40,19 @@ def _parse_route_post():
     if not can_access_athlete(user, aid):
         return None, None, "", _json_response({"error": "forbidden"}, 403)
     return user, body, aid, None
+
+
+@routes_api_bp.get("/tiles/<int:z>/<int:x>/<int:y>.png")
+def map_tile(z: int, x: int, y: int):
+    """Background map image for logged-in users, so the map doesn't depend on the browser's Referer settings."""
+    if not current_user():
+        return Response(status=401)
+    svc = get_service()
+    referer = (svc.settings.public_base_url or request.host_url).rstrip("/") + "/"
+    body = svc.routing.tiles.get(z, x, y, referer=referer)
+    if body is None:
+        return Response(status=404)
+    return Response(body, content_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @routes_api_bp.get("/api/athletes/<athlete_id>/routes/exporters")
@@ -156,10 +170,21 @@ def api_generate_routes():
             start_lat=start_lat,
             start_lon=start_lon,
             start_name=start_name,
+            dark=body["dark"] if isinstance(body.get("dark"), bool) else None,
         )
     except Exception as exc:
         log.warning("Route generation failed for %s on %s: %s", aid, raw_date, exc)
         return _json_response({"error": str(exc)}, 400)
+    if athlete and body.get("save_start") is True and start_lat is not None and start_lon is not None and start_name:
+        others = [
+            x for x in (athlete.preferences.route_presets or [])
+            if str(x.get("name") or "").strip().lower() != start_name.lower()
+        ]
+        athlete = svc.db.get_athlete(aid) or athlete
+        athlete.preferences.route_presets = (
+            others + [{"name": start_name, "lat": round(start_lat, 6), "lon": round(start_lon, 6)}]
+        )[-8:]
+        svc.db.upsert_athlete(athlete)
     if was_pushed and routes:
         svc.routing.replace_pushed_route(aid, d)
         routes = svc.db.list_workout_routes(aid, d)
@@ -263,6 +288,50 @@ def api_push_route():
         "garmin_enabled": bool(athlete and svc.routing.is_garmin_enabled_for(athlete)),
         "routes": [serialize_route_for_ui(r) for r in routes],
     })
+
+
+@routes_api_bp.get("/api/routes/geocode")
+def api_geocode():
+    """Search a start place by name or address, or as 'lat, lon'. Returns up to 5 matches, nearby ones first."""
+    user = current_user()
+    if not user:
+        return _json_response({"error": "unauthorized"}, 401)
+    q = (request.args.get("q") or "").strip()[:140]
+    if len(q) < 3:
+        return _json_response({"error": "Vul minstens 3 tekens in."}, 400)
+    m = re.fullmatch(r"(-?\d{1,2}(?:\.\d+)?)\s*[,;]\s*(-?\d{1,3}(?:\.\d+)?)", q)
+    if m and abs(float(m[1])) <= 90 and abs(float(m[2])) <= 180:
+        return _json_response({"ok": True, "results": [{"name": "Gekozen plek", "detail": q, "lat": float(m[1]), "lon": float(m[2])}]})
+    params = {"q": q, "format": "jsonv2", "limit": 5, "addressdetails": 1, "accept-language": "nl"}
+    athlete = get_service().db.get_athlete(user["athlete_id"])
+    if athlete:
+        # Prefer matches in the region; rounded, so the home address isn't sent along
+        lat, lon = round(athlete.weather_lat * 2) / 2, round(athlete.weather_lon * 2) / 2
+        params["viewbox"] = f"{lon - 0.75},{lat + 0.5},{lon + 0.75},{lat - 0.5}"
+    try:
+        resp = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params=params,
+            headers={"User-Agent": "RunCoach/1.0 (+self-hosted-adaptive-running-coach)"},
+            timeout=8,
+        )
+        resp.raise_for_status()
+        rows = resp.json() or []
+    except Exception as exc:
+        log.warning("Place search failed: %s", exc)
+        return _json_response({"error": "Zoeken lukt nu niet. Tik de plek aan op de kaart."}, 502)
+    results = []
+    for r in rows:
+        parts = [x.strip() for x in str(r.get("display_name") or "").split(",") if x.strip()]
+        addr = r.get("address") or {}
+        road = " ".join(x for x in (addr.get("road"), addr.get("house_number")) if x)
+        town = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("municipality") or ""
+        name = str(r.get("name") or road or (parts[0] if parts else q))
+        if road and name == addr.get("road"):
+            name = road
+        detail = ", ".join(x for x in (road, town) if x and x != name) or ", ".join(parts[1:3])
+        results.append({"name": name[:60], "detail": detail[:100], "lat": float(r["lat"]), "lon": float(r["lon"])})
+    return _json_response({"ok": True, "results": results})
 
 
 @routes_api_bp.get("/api/routes/reverse-geocode")

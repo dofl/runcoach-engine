@@ -60,35 +60,8 @@ def offset_latlon(lat: float, lon: float, dist_m: float, bearing_deg: float) -> 
     return (math.degrees(la2), math.degrees(lo2))
 
 
-def decode_polyline6(encoded: str) -> list[tuple[float, float]]:
-    """Decode Valhalla precision-6 encoded polyline into (lat, lon) pairs."""
-    pts: list[tuple[float, float]] = []
-    idx = 0
-    lat = 0
-    lon = 0
-    n = len(encoded)
-    while idx < n:
-        for is_lon in (False, True):
-            shift = 0
-            result = 0
-            while idx < n:
-                b = ord(encoded[idx]) - 63
-                idx += 1
-                result |= (b & 0x1F) << shift
-                shift += 5
-                if b < 0x20:
-                    break
-            d = ~(result >> 1) if (result & 1) else (result >> 1)
-            if is_lon:
-                lon += d
-            else:
-                lat += d
-        pts.append((lat / 1e6, lon / 1e6))
-    return pts
-
-
 def decode_polyline5(encoded: str) -> list[tuple[float, float]]:
-    """Decode Google Polyline5 into (lat, lon) pairs."""
+    """Decode a Google Polyline5 string into (lat, lon) pairs."""
     pts: list[tuple[float, float]] = []
     idx = 0
     lat = 0
@@ -179,6 +152,23 @@ def track_bearing_around(
     return b_in, b_out
 
 
+def track_similarity(
+    pts_a: list[tuple[float, float]],
+    pts_b: list[tuple[float, float]],
+) -> float:
+    """Return fraction [0..1] of core track A that runs within 50 m of core track B."""
+    ra = resample_track(pts_a, step_m=60.0)
+    rb = resample_track(pts_b, step_m=60.0)
+    if len(ra) < 6 or len(rb) < 6:
+        return 0.0
+    core_a = ra[4:-4] if len(ra) > 10 else ra
+    core_b = rb[4:-4] if len(rb) > 10 else rb
+    if not core_a or not core_b:
+        return 0.0
+    shared = sum(1 for pa in core_a if any(haversine_m(pa, pb) < 50.0 for pb in core_b))
+    return shared / len(core_a)
+
+
 def compute_geometry_metrics(pts: list[tuple[float, float]]) -> dict[str, float]:
     """Compute overlap/spur ratio, sharp hairpins, and loop convexity (isoperimetric quotient)."""
     res = resample_track(pts, step_m=25.0)
@@ -237,6 +227,7 @@ def compute_geometry_metrics(pts: list[tuple[float, float]]) -> dict[str, float]
     }
 
 
+
 def detect_spurs_and_reversals(
     pts: list[tuple[float, float]],
     waypoints: list[dict[str, object]],
@@ -282,77 +273,3 @@ def detect_spurs_and_reversals(
         "geo_reversals": geo_reversals,
         "mid_overlap_m": mid_ov_pts * 25,
     }
-
-
-def prune_spurs_from_track(pts: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    """Iteratively slice out mid-route dead-end spurs/lollipops to recover the clean loop body."""
-    res = resample_track(pts, step_m=25.0)
-    for _ in range(4):
-        n = len(res)
-        if n < 24:
-            break
-        stem = min(10, max(4, n // 14))
-        best_pinch: tuple[int, int] | None = None
-        best_span = 0
-        for i in range(stem, n - stem - 4):
-            max_j = min(n - stem, i + int(n * 0.44))
-            for j in range(max_j - 1, i + 3, -1):
-                if haversine_m(res[i], res[j]) < 62.0:
-                    span = j - i
-                    if span > best_span:
-                        best_span = span
-                        best_pinch = (i, j)
-                    break
-        if not best_pinch:
-            break
-        i, j = best_pinch
-        res = res[: i + 1] + res[j + 1 :]
-    return res
-
-
-def track_similarity(
-    pts_a: list[tuple[float, float]],
-    pts_b: list[tuple[float, float]],
-) -> float:
-    """Return fraction [0..1] of core track A that runs within 50 m of core track B."""
-    ra = resample_track(pts_a, step_m=60.0)
-    rb = resample_track(pts_b, step_m=60.0)
-    if len(ra) < 6 or len(rb) < 6:
-        return 0.0
-    core_a = ra[4:-4] if len(ra) > 10 else ra
-    core_b = rb[4:-4] if len(rb) > 10 else rb
-    if not core_a or not core_b:
-        return 0.0
-    shared = sum(1 for pa in core_a if any(haversine_m(pa, pb) < 50.0 for pb in core_b))
-    return shared / len(core_a)
-
-
-def point_to_track_min_dist_m(
-    pt: tuple[float, float],
-    track_pts: list[tuple[float, float]],
-    step_m: float = 50.0,
-) -> float:
-    """Return minimum haversine distance (m) from `pt` to any point on `track_pts`."""
-    if not track_pts:
-        return 1e9
-    sampled = resample_track(track_pts, step_m=step_m) if len(track_pts) > 20 else track_pts
-    return min(haversine_m(pt, tp) for tp in sampled)
-
-
-def segment_min_dist_to_point_m(
-    p1: tuple[float, float],
-    p2: tuple[float, float],
-    target: tuple[float, float],
-) -> float:
-    """Approximate minimum distance (m) from `target` to straight segment `p1 -> p2`."""
-    lat0 = math.radians(target[0])
-    m_lat = 111132.92
-    m_lon = 111412.84 * math.cos(lat0)
-    x1, y1 = (p1[1] - target[1]) * m_lon, (p1[0] - target[0]) * m_lat
-    x2, y2 = (p2[1] - target[1]) * m_lon, (p2[0] - target[0]) * m_lat
-    dx, dy = x2 - x1, y2 - y1
-    seg_len2 = dx * dx + dy * dy
-    if seg_len2 < 1e-6:
-        return math.hypot(x1, y1)
-    t = max(0.0, min(1.0, -(x1 * dx + y1 * dy) / seg_len2))
-    return math.hypot(x1 + t * dx, y1 + t * dy)

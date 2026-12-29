@@ -1230,7 +1230,9 @@ p { margin: 0; }
   padding: 15px 16px;
 }
 .tao-edit-title { font-size: 14px; font-weight: 800; margin-bottom: 12px; color: var(--text); }
-.tao-edit-2col { display: grid; grid-template-columns: 110px 1fr; gap: 10px; }
+.tao-edit-row { display: grid; margin-top: 12px; grid-template-columns: 76px 76px minmax(0, 1fr); gap: 10px; }
+.tao-edit-row input { appearance: textfield; -moz-appearance: textfield; }
+.tao-edit-row input::-webkit-inner-spin-button, .tao-edit-row input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
 .tao-seg3, .tao-seg4 {
   display: grid;
@@ -1681,7 +1683,36 @@ p { margin: 0; }
 .seg input:checked + span.s-off  { background: var(--red); color: #ffffff; }
 
 .min-field { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--text-3); white-space: nowrap; flex-shrink: 0; }
-.min-field input { width: 74px; height: 34px; text-align: center; padding: 0 6px; }
+.min-field input { appearance: textfield; -moz-appearance: textfield; width: 60px; height: 34px; text-align: center; padding: 0 6px; }
+
+/* ---------- Settings: menu + pages ---------- */
+.set-page .muted { color: var(--text-3); }
+.set-wrap { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 20px; align-items: start; }
+.set-menu { position: sticky; top: 74px; display: flex; flex-direction: column; gap: 2px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 6px; }
+.set-link { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; color: var(--text); text-decoration: none; }
+.set-link > span:last-child { min-width: 0; }
+.set-link strong { display: block; font-size: 14px; }
+.set-link small { display: block; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-link:hover, .set-link.active { background: var(--surface-alt); }
+.set-link.active { box-shadow: inset 3px 0 0 var(--brand); }
+.set-ico { display: inline-flex; color: var(--text-3); }
+.set-page { display: none; }
+.set-page.active { display: flex; flex-direction: column; gap: 16px; }
+.set-page .card, .set-page .tao-card { margin: 0; }
+.set-page > form { display: flex; flex-direction: column; gap: 16px; }
+.set-page .card > form + form, .set-page .card > form + form + form { margin-top: 16px; }
+.set-back { display: none; font-weight: 700; font-size: 14px; color: var(--text-2); text-decoration: none; padding: 6px 0; }
+.set-more { margin-top: 10px; font-size: 13px; }
+.set-more summary { cursor: pointer; color: var(--text-3); }
+.cal-prefs-link { text-align: center; font-size: 13.5px; font-weight: 700; }
+@media (max-width: 880px) {
+  .set-wrap { grid-template-columns: minmax(0, 1fr); }
+  .set-menu { position: static; }
+  .set-link { padding: 13px 12px; }
+  .set-link.active { background: none; box-shadow: none; }
+  .set-wrap[data-section=""] .set-pages, .set-wrap:not([data-section=""]) .set-menu { display: none; }
+  .set-back { display: inline-block; }
+}
 
 /* ---------- Forms ---------- */
 .fld { display: block; font-size: 12.5px; font-weight: 700; color: var(--text-2); margin: 12px 0 5px; }
@@ -2351,6 +2382,32 @@ html[data-theme="dark"] .tcal-joint-tag {
   color: var(--text) !important;
   cursor: pointer;
 }
+.rc-start-picker {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+}
+.rc-start-search { display: flex; gap: 6px; }
+.rc-start-search .rc-start-q { flex: 1; min-width: 0; margin: 0; }
+.rc-start-results { font-size: 12.5px; color: var(--text-3); }
+.rc-start-results:not(:empty) { margin-top: 8px; }
+.rc-start-result {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border-strong);
+  cursor: pointer;
+}
+.rc-start-map { height: 220px; margin-top: 8px; border-radius: 8px; z-index: 0; cursor: crosshair; }
+.rc-start-chosen { margin: 8px 0 6px; font-size: 12.5px; font-weight: 600; }
+.rc-start-save { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.rc-start-save input { width: auto; margin: 0; }
 .rc-route-body {
   margin-top: 11px;
   display: flex;

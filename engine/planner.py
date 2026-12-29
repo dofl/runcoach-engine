@@ -398,6 +398,10 @@ def _compose_workout_reasoning(
     )
     if eff_day_cap is not None:
         parts.append(f"Duur afgestemd op jouw max {eff_day_cap} min op {wd_nl}.")
+    if ov and ov.min_minutes:
+        parts.append(f"Minimaal {ov.min_minutes} min, zoals jij voor deze dag hebt ingesteld.")
+    elif mins >= athlete.preferences.min_minutes_by_day.get(_weekday_code(d), 999):
+        parts.append(f"Minimaal {athlete.preferences.min_minutes_by_day[_weekday_code(d)]} min volgens je vaste weekrooster.")
     if ov and ov.requested_workout_type:
         flt_notes = {
             "FILTER:EASY_ONLY": "Afgestemd op jouw dag-instelling: alleen rustig (geen intervallen of lange duurloop).",
@@ -739,6 +743,7 @@ def generate_adaptive_plan(
             reasoning=reasoning,
             weather=weather,
             max_minutes=eff_cap,
+            min_minutes=optimizer.requested_min(d) or None,
         )
         planned.append(workout)
 

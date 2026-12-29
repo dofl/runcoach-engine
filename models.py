@@ -217,6 +217,7 @@ class Preferences:
     preferred_days: list[str] = field(default_factory=lambda: ["wed", "sun"])
     unavailable_weekdays: list[str] = field(default_factory=list)
     long_run_day: str = ""  # Empty = no preference (algorithm chooses optimal day)
+    min_minutes_by_day: dict[str, int] = field(default_factory=dict)  # Optional: a run on this weekday lasts at least this long
     max_minutes_by_day: dict[str, int] = field(default_factory=dict)  # Optional per-weekday cap (empty = algorithm decides)
     min_run_minutes: int = 20
     allow_economy_micro_runs: bool = True  # TAO-style short 15-25 min economy sessions
@@ -240,6 +241,10 @@ class Preferences:
     # so the watch's Courses list stays tidy. Never touches manually created Garmin courses
     # or favorited routes.
     garmin_cleanup_old_courses: bool = False
+    # "green", "mixed" or "paved" (routing/local_planner.py)
+    route_style: str = "mixed"
+    # Opt-in: keep the GPS tracks of past Garmin runs so the local planner knows familiar and recent streets
+    route_history: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -249,6 +254,7 @@ class Preferences:
             "preferred_days": list(self.preferred_days),
             "unavailable_weekdays": list(self.unavailable_weekdays),
             "long_run_day": self.long_run_day,
+            "min_minutes_by_day": dict(self.min_minutes_by_day),
             "max_minutes_by_day": dict(self.max_minutes_by_day),
             "min_run_minutes": self.min_run_minutes,
             "allow_economy_micro_runs": self.allow_economy_micro_runs,
@@ -268,6 +274,8 @@ class Preferences:
             "rungo_enabled": self.rungo_enabled,
             "rungo_auto_push": self.rungo_auto_push,
             "garmin_cleanup_old_courses": self.garmin_cleanup_old_courses,
+            "route_style": self.route_style,
+            "route_history": self.route_history,
         }
 
     @classmethod
@@ -288,6 +296,7 @@ class Preferences:
             preferred_days=list(data.get("preferred_days", defaults.preferred_days)),
             unavailable_weekdays=list(data.get("unavailable_weekdays", [])),
             long_run_day=clean_lr,
+            min_minutes_by_day={str(k): int(v) for k, v in (data.get("min_minutes_by_day") or {}).items() if v},
             max_minutes_by_day=max_mins,
             min_run_minutes=int(data.get("min_run_minutes", defaults.min_run_minutes)),
             allow_economy_micro_runs=bool(
@@ -319,6 +328,8 @@ class Preferences:
             rungo_enabled=bool(data.get("rungo_enabled", False)),
             rungo_auto_push=bool(data.get("rungo_auto_push", False)),
             garmin_cleanup_old_courses=bool(data.get("garmin_cleanup_old_courses", False)),
+            route_style=str(data.get("route_style") or "mixed").replace("classic", "mixed"),
+            route_history=bool(data.get("route_history", False)),
         )
 
 
@@ -427,6 +438,7 @@ class DayOverride:
     blocked: bool = False
     preferred: bool = False
     max_minutes: int | None = None
+    min_minutes: int | None = None  # e.g. an agreed run with friends; equal to max_minutes = fixed duration
     requested_workout_type: str | None = None
     reason: str = ""
     source: str = "user"  # user, telegram, calendar_ics

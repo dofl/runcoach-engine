@@ -36,7 +36,7 @@ This document explains how RunCoach is structured after the Phase 1 + 2 architec
      ┌──────────────────┐ ┌──────────────────┐ ┌───────────────────┐
      │     engine/      │ │  integrations/   │ │     routing/      │
      │ Dual-Load, VDOT, │ │ WatchSync, ICU,  │ │ RouteService,     │
-     │ Optimizer, Twin  │ │ Garmin, Strava,  │ │ Valhalla, Scoring │
+     │ Optimizer, Twin  │ │ Garmin, Strava,  │ │ Planner, OSM data │
      │ Streams, Planner │ │ Weather, ICS, WP │ │ GPX/TCX/RunGo*    │
      └──────────────────┘ └──────────────────┘ └───────────────────┘
                                     │
@@ -68,8 +68,8 @@ Replaces the former 1,576-line `db.py` monolith while preserving `from db import
 ### `routing/` — Decoupled Automated Running Route Service
 See [docs/ROUTING.md](ROUTING.md) for full details, scoring weights, and API specs.
 
-- `routing/models.py`, `routing/geometry.py`, `routing/scoring.py` — Pure dataclasses, spherical geometry/polyline codecs, loop convexity & spur metrics, asymmetric distance scoring, and zigzag-cluster detection.
-- `routing/valhalla.py` — `ValhallaRouter` (FOSSGIS or self-hosted Valhalla) with road-class auditing, batched elevation lookup, and chicane-smoothed turn-by-turn cues.
+- `routing/models.py`, `routing/geometry.py`, `routing/turns.py` — Dataclasses, spherical geometry and turn-by-turn cues.
+- `routing/osm_area.py`, `routing/local_planner.py` — Cached OpenStreetMap extract, and the loop planner and scoring that run on it.
 - `routing/exporters.py` — Pluggable `RouteExporter` implementations: universal `GpxExporter` & `TcxExporter` (Garmin Course / WorkOutDoors), plus optional per-athlete `RunGoExporter` (Apple Watch voice navigation).
 - `routing/service.py` — `RouteService` orchestrating generation, persistence, file exports, and optional cloud push/cleanup.
 

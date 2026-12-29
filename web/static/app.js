@@ -109,8 +109,37 @@
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
+  // Settings: a menu with one page per subject; the open page is part of the URL
+  function openSettings(section, remember) {
+    const wrap = document.querySelector('.set-wrap');
+    if (!wrap) return;
+    wrap.dataset.section = section;
+    const shown = section || 'training';
+    wrap.querySelectorAll('.set-page').forEach((x) => x.classList.toggle('active', x.dataset.setPage === shown));
+    wrap.querySelectorAll('.set-link').forEach((x) => x.classList.toggle('active', x.dataset.setSection === shown));
+    if (remember) {
+      const url = new URL(location.href);
+      url.hash = '';
+      url.searchParams.delete('msg');
+      url.searchParams.set('tab', 'settings');
+      if (section) url.searchParams.set('section', section);
+      else url.searchParams.delete('section');
+      try { history.replaceState(null, '', url); } catch (e) {}
+    }
+  }
+  document.addEventListener('click', (ev) => {
+    const link = ev.target.closest('[data-set-section]');
+    if (!link || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    ev.preventDefault();
+    openSettings(link.dataset.setSection, true);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  });
+
   navTriggers.forEach((btn) => {
-    btn.addEventListener('click', () => activateView(btn.dataset.viewTarget, true));
+    btn.addEventListener('click', () => {
+      activateView(btn.dataset.viewTarget, true);
+      if (btn.dataset.viewTarget === 'settings') openSettings('', false);
+    });
   });
   if (location.hash && location.hash.startsWith('#view-')) {
     activateView(location.hash.replace('#view-', ''), false);
@@ -1308,8 +1337,10 @@ document.addEventListener('click', (e) => {
       const busy = Number(m.busy_road_pct || 0);
       const busyCls = busy <= 1.0 ? 'is-good' : 'is-warn';
       const rural = Math.round(Number(m.rural_pct || 0));
+      const green = Math.round(Number(m.green_pct || 0));
+      const wood = Math.round(Number(m.wood_pct || 0));
+      const nature = Math.round(Number(m.nature_pct || 0));
       const ruralCls = rural >= 55 ? 'is-good' : '';
-      const nature = m.nature_pct != null ? Math.round(Number(m.nature_pct)) : null;
       const lit = m.lit_pct != null ? Math.round(Number(m.lit_pct)) : null;
       const paved = Math.round(Number(m.paved_pct || 100));
       const turns = Number(m.n_turns || 0);
@@ -1329,8 +1360,9 @@ document.addEventListener('click', (e) => {
       badgesEl.innerHTML = [
         jointBadge,
         `<span class="rc-route-badge ${distCls}">${SVG.dist} ${km} km (${diffTxt})</span>`,
+        green > 0 ? `<span class="rc-route-badge ${green >= 30 ? 'is-good' : ''}">${SVG.rural} ${green}% groen${nature >= 5 ? ` (natuurgebied ${nature}%)` : wood >= 5 ? ` (bos ${wood}%)` : ''}</span>` : '',
         rural > 0 ? `<span class="rc-route-badge ${ruralCls}">${SVG.rural} ${rural}% buitengebied</span>` : '',
-        nature != null && nature >= 20 ? `<span class="rc-route-badge ${nature >= 60 ? 'is-good' : ''}">${SVG.rural} ${nature}% natuur</span>` : '',
+        nature >= 20 && !green ? `<span class="rc-route-badge ${nature >= 60 ? 'is-good' : ''}">${SVG.rural} ${nature}% natuur</span>` : '',
         `<span class="rc-route-badge ${busyCls}">${SVG.shield} ${busy.toFixed(1).replace('.', ',')}% drukke weg</span>`,
         `<span class="rc-route-badge">${SVG.road} ${paved}% verhard</span>`,
         lit != null && lit >= 25 ? `<span class="rc-route-badge">${lit}% verlicht</span>` : '',
@@ -1398,14 +1430,7 @@ document.addEventListener('click', (e) => {
           dragging: true,
           scrollWheelZoom: false,
         });
-        map.attributionControl.setPrefix(false);
-        // OSM tile policy: canonical URL, visible attribution and a Referer. The app-wide `same-origin`
-        // Referrer-Policy strips the Referer (-> 403 tiles), so send only the origin for these images.
-        window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          maxZoom: 18,
-          referrerPolicy: 'origin',
-          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
-        }).addTo(map);
+        addOsmTiles(map);
         const layerGroup = window.L.layerGroup().addTo(map);
         entry = { map, layerGroup };
         mapStore.set(mapEl, entry);
@@ -1507,9 +1532,12 @@ document.addEventListener('click', (e) => {
       const fit = () => {
         try {
           entry.map.invalidateSize();
-          entry.map.fitBounds(haloPoly.getBounds(), { padding: [20, 20] });
+          // A map in a hidden day has no size yet; fitted again once the day is opened (hydrateAll)
+          entry.needsFit = !mapEl.clientWidth;
+          if (!entry.needsFit) entry.map.fitBounds(haloPoly.getBounds(), { padding: [20, 20] });
         } catch (_e) {}
       };
+      entry.fit = fit;
       fit();
       setTimeout(fit, 180);
     }
@@ -1523,7 +1551,10 @@ document.addEventListener('click', (e) => {
         const entry = mapEl ? mapStore.get(mapEl) : null;
         if (entry) {
           setTimeout(() => {
-            try { entry.map.invalidateSize(); } catch (_e) {}
+            try {
+              if (entry.needsFit && entry.fit) entry.fit();
+              else entry.map.invalidateSize();
+            } catch (_e) {}
           }, 120);
         }
         return;
@@ -1538,6 +1569,91 @@ document.addEventListener('click', (e) => {
       renderBox(box, initial);
     });
   }
+
+  function addOsmTiles(map) {
+    map.attributionControl.setPrefix(false);
+    // Through our own server (routing/map_tiles.py): privacy browsers send no Referer, which OSM refuses
+    window.L.tileLayer('/tiles/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+    }).addTo(map);
+  }
+
+  // --- Start picker: "Andere plek kiezen…" (search or tap on the map) ---
+  function setPickedStart(box, lat, lon, name, zoomTo) {
+    box._rcStart = { lat, lon, name };
+    box.querySelector('.rc-start-chosen').textContent = `Gekozen: ${name}. Klik nu op Nieuwe routes / Maak route.`;
+    const st = box._rcStartMap;
+    if (!st) return;
+    if (st.pin) st.pin.setLatLng([lat, lon]);
+    else st.pin = window.L.circleMarker([lat, lon], { radius: 9, color: '#ffffff', weight: 3, fillColor: '#16a34a', fillOpacity: 1 }).addTo(st.map);
+    if (zoomTo) st.map.setView([lat, lon], 15);
+  }
+
+  function openStartPicker(box) {
+    box.querySelector('.rc-start-picker').style.display = '';
+    if (!box._rcStartMap && typeof window.L !== 'undefined') {
+      const center = (box.dataset.center || '52.1,5.1').split(',').map(Number);
+      const map = window.L.map(box.querySelector('.rc-start-map'), { scrollWheelZoom: false }).setView(center, 13);
+      addOsmTiles(map);
+      map.on('click', async (e) => {
+        const { lat, lng } = e.latlng.wrap();
+        setPickedStart(box, lat, lng, 'Gekozen plek', false);
+        const picked = box._rcStart;
+        const name = await reverseGeocodeLabel(lat, lng);
+        if (box._rcStart === picked) setPickedStart(box, lat, lng, name === 'Huidige locatie' ? 'Gekozen plek' : name, false);
+      });
+      box._rcStartMap = { map, pin: null };
+    }
+    if (box._rcStartMap) setTimeout(() => box._rcStartMap.map.invalidateSize(), 50);
+  }
+
+  async function searchStart(box) {
+    const btn = box.querySelector('.rc-start-find');
+    const out = box.querySelector('.rc-start-results');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    out.textContent = 'Zoeken...';
+    try {
+      const resp = await fetch(`/api/routes/geocode?q=${encodeURIComponent(box.querySelector('.rc-start-q').value.trim())}`);
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'Zoeken mislukt');
+      out.textContent = data.results.length ? '' : 'Niets gevonden. Voeg een plaatsnaam toe of tik op de kaart.';
+      data.results.forEach((r) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'rc-start-result';
+        const strong = document.createElement('strong');
+        strong.textContent = r.name;
+        b.append(strong, r.detail ? ` ${r.detail}` : '');
+        b.addEventListener('click', () => {
+          out.textContent = '';
+          setPickedStart(box, r.lat, r.lon, r.name, true);
+        });
+        out.appendChild(b);
+      });
+    } catch (err) {
+      out.textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  document.addEventListener('change', (ev) => {
+    if (!ev.target.matches('.rc-route-preset')) return;
+    const box = ev.target.closest('.rc-route-box');
+    if (ev.target.value === '__other__') openStartPicker(box);
+    else box.querySelector('.rc-start-picker').style.display = 'none';
+  });
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.rc-start-find');
+    if (btn) searchStart(btn.closest('.rc-route-box'));
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || !ev.target.matches('.rc-start-q')) return;
+    ev.preventDefault();
+    searchStart(ev.target.closest('.rc-route-box'));
+  });
 
   function getCurrentGpsPosition() {
     return new Promise((resolve, reject) => {
@@ -1606,6 +1722,10 @@ document.addEventListener('click', (e) => {
       if (!box) return;
       const statusEl = box.querySelector('.rc-route-status');
       const presetSel = box.querySelector('.rc-route-preset');
+      if (presetSel && presetSel.value === '__other__' && !box._rcStart) {
+        if (window.showToast) window.showToast('Zoek eerst een startplek of tik op de kaart.', true);
+        return;
+      }
       const dirSel = box.querySelector('.rc-route-dir');
       const origHtml = genBtn.innerHTML;
       genBtn.disabled = true;
@@ -1614,16 +1734,27 @@ document.addEventListener('click', (e) => {
       if (statusEl) {
         statusEl.style.display = 'block';
         statusEl.textContent = isJoint
-          ? 'Samenlooproutes + solo-vervolg berekenen (~20-35 sec)...'
-          : '3 buitengebied-lussen berekenen (~15-25 sec)...';
+          ? 'Samenlooproutes + solo-vervolg berekenen (~35-50 sec)...'
+          : 'Hardlooproutes zoeken (~20-30 sec)...';
       }
       try {
         const selPreset = presetSel ? presetSel.value : '';
         const payload = {
           athlete_id: box.dataset.athleteId,
           date: box.dataset.date,
-          preset: selPreset === '__current__' ? '' : selPreset,
+          preset: selPreset.startsWith('__') ? '' : selPreset,
         };
+        if (selPreset === '__other__') {
+          payload.start_lat = box._rcStart.lat;
+          payload.start_lon = box._rcStart.lon;
+          payload.start_name = box._rcStart.name;
+          payload.save_start = box.querySelector('.rc-start-keep').checked;
+        } else if (selPreset === '__chosen__') {
+          const o = presetSel.selectedOptions[0];
+          payload.start_lat = Number(o.dataset.lat);
+          payload.start_lon = Number(o.dataset.lon);
+          payload.start_name = o.dataset.name;
+        }
         if (selPreset === '__current__') {
           if (statusEl) statusEl.textContent = 'Huidige GPS-locatie opvragen...';
           const pos = await getCurrentGpsPosition();
@@ -1631,8 +1762,10 @@ document.addEventListener('click', (e) => {
           payload.start_lat = pos.lat;
           payload.start_lon = pos.lon;
           payload.start_name = gpsLabel;
-          if (statusEl) statusEl.textContent = `3 buitengebied-lussen berekenen vanaf ${gpsLabel} (~15-25 sec)...`;
+          if (statusEl) statusEl.textContent = `Hardlooproutes zoeken vanaf ${gpsLabel} (~20-30 sec)...`;
         }
+        const lightSel = box.querySelector('.rc-route-light');
+        if (lightSel) payload.dark = lightSel.value === '1';
         if (dirSel && dirSel.value !== '') {
           payload.preferred_bearing = Number(dirSel.value);
         }
@@ -1646,12 +1779,27 @@ document.addEventListener('click', (e) => {
         box.dataset.rungo = data.rungo_enabled ? '1' : '0';
         box.dataset.garmin = data.garmin_enabled ? '1' : '0';
         renderBox(box, data.routes || []);
+        if (payload.start_lat !== undefined && presetSel) {
+          // Keep this start selected for the next search
+          let opt = presetSel.querySelector('option[value="__chosen__"]');
+          if (!opt) {
+            opt = document.createElement('option');
+            opt.value = '__chosen__';
+            presetSel.insertBefore(opt, presetSel.options[1] || null);
+          }
+          opt.textContent = payload.start_name;
+          opt.dataset.lat = payload.start_lat;
+          opt.dataset.lon = payload.start_lon;
+          opt.dataset.name = payload.start_name;
+          presetSel.value = '__chosen__';
+          box.querySelector('.rc-start-picker').style.display = 'none';
+        }
         if (statusEl) statusEl.style.display = 'none';
         if (window.showToast) {
           window.showToast(
             isJoint
               ? '3 gekoppelde samenlooproutes voor jullie beiden klaar!'
-              : '3 nieuwe hardlooproutes klaar!'
+              : ((data.routes || []).length === 1 ? 'Nieuwe hardlooproute klaar!' : `${(data.routes || []).length} nieuwe hardlooproutes klaar!`)
           );
         }
       } catch (err) {

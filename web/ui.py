@@ -145,13 +145,15 @@ def render_dashboard(
     session_user: dict,
     flash_msg: str = "",
     active_tab: str = "plan",
+    section: str = "",
 ) -> str:
     is_admin = bool(session_user.get("is_admin"))
     own_id = session_user["athlete_id"]
     if not is_admin:
         selected_id = own_id
 
-    athletes = service.db.list_athletes() if is_admin else [service.db.get_athlete(own_id)]
+    # Switched-off runners disappear from the switcher; Settings can bring them back
+    athletes = service.db.list_athletes(active_only=True) if is_admin else [service.db.get_athlete(own_id)]
     athletes = [a for a in athletes if a is not None]
     athlete = service.db.get_athlete(selected_id) or (athletes[0] if athletes else None)
     if not athlete:
@@ -266,7 +268,7 @@ def render_dashboard(
     )
     training_log_html = render_training_log_view(athlete, snap, recent_runs, adherence_map=adherence_map)
     settings_html = render_settings_view(
-        service, athlete, session_user, is_admin, intervals_ok, ics_url, webcal_url
+        service, athlete, session_user, is_admin, intervals_ok, ics_url, webcal_url, section=section
     )
 
     from integrations.web_push import WebPushManager

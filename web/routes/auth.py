@@ -52,6 +52,10 @@ def login():
             state.failed_logins[ip].append(now)
         return see_other("/login?err=Ongeldige+gebruikersnaam+of+wachtwoord.")
 
+    athlete = svc.db.get_athlete(user["athlete_id"])
+    if athlete and not athlete.active:
+        return see_other("/login?err=Dit+account+staat+uit.+Vraag+de+beheerder+om+het+aan+te+zetten.")
+
     with state.state_lock:
         state.failed_logins[ip] = []
     sess_tok = svc.db.create_session(username, ttl_days=30)

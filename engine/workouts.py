@@ -143,10 +143,12 @@ def build_workout(
     reasoning: str,
     weather: WeatherDay | None = None,
     max_minutes: int | None = None,
+    min_minutes: int | None = None,
 ) -> PlannedWorkout:
     """Construct a fully structured workout ready for Garmin, Apple Watch & Calendar.
 
     If `max_minutes` is provided, guarantees `total_duration_sec <= max_minutes * 60`.
+    If `min_minutes` is provided, easy running is added until the workout is long enough.
     """
     hr = compute_hr_zones(athlete)
     heat_factor = weather.heat_pace_factor if weather else 1.0
@@ -905,6 +907,14 @@ def build_workout(
             new_m = int(round(sum(s.total_duration_sec() for s in steps) / 60.0))
             if "(" in title and "min)" in title:
                 title = title[: title.rfind("(")] + f"({new_m} min)"
+
+    if min_minutes is not None and workout_type != "RACE":
+        short = min(min_minutes, max_minutes or min_minutes) * 60 - sum(s.total_duration_sec() for s in steps)
+        easy = [s for s in steps if not s.substeps and s.step_type in ("cooldown", "warmup")]
+        if short > 0 and easy:
+            easy[-1].duration_sec += short
+            if "(" in title and "min)" in title:
+                title = title[: title.rfind("(")] + f"({round(sum(s.total_duration_sec() for s in steps) / 60)} min)"
 
     total_sec = sum(s.total_duration_sec() for s in steps)
     est_dist = _estimate_distance_m(steps, paces.easy_slow_sec)

@@ -444,9 +444,11 @@ class CoachService:
                 parse_markdown=True,
             )
 
+        ai_on = claude_configured(self.settings) or (self.settings.agy_enabled and Path(self.settings.agy_bin).exists())
         return CoachReply(
             text=(
-                "Ik begreep dat niet helemaal 🤔 Probeer bijv.:\n"
+                ("Ik begreep dat niet helemaal 🤔" if ai_on else "De AI-coach is niet gekoppeld. Ik begrijp nu alleen vaste opdrachten.")
+                + " Probeer bijv.:\n"
                 "• 'Verplaats vandaag naar morgen'\n"
                 "• 'Ik kan donderdag niet'\n"
                 "• 'Deze week wil ik ma, wo en zo lopen'\n"

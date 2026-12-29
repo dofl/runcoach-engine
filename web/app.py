@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from flask import Flask, Response, request
 
 from service import RunCoachService
@@ -27,6 +29,14 @@ def create_app(service: RunCoachService | None = None) -> Flask:
             if not check_csrf_origin():
                 return Response("CSRF origin mismatch", status=403, mimetype="text/plain")
         return None
+
+    @app.after_request
+    def _return_to_settings_page(resp: Response) -> Response:
+        """Forms on a settings page carry `section`: go back to that page after saving."""
+        section = request.form.get("section", "") if request.method == "POST" else ""
+        if resp.status_code == 303 and section.isalpha() and "tab=" in resp.headers.get("Location", ""):
+            resp.headers["Location"] = re.sub(r"tab=\w+", f"tab=settings&section={section}", resp.headers["Location"], count=1)
+        return resp
 
     @app.after_request
     def _apply_security_headers(resp: Response) -> Response:

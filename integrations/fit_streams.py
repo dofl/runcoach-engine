@@ -33,6 +33,23 @@ def _num(v: Any) -> float | None:
         return None
 
 
+def parse_fit_track(payload: bytes) -> list[tuple[float, float]]:
+    """GPS track of an activity as (lat, lon) in degrees; empty when it was recorded without GPS."""
+    import fitdecode  # optional dependency
+
+    scale = 180.0 / 2**31  # FIT stores positions in semicircles
+    pts: list[tuple[float, float]] = []
+    with fitdecode.FitReader(io.BytesIO(_fit_bytes(payload)), check_crc=fitdecode.CrcCheck.WARN) as fit:
+        for frame in fit:
+            if frame.frame_type != fitdecode.FIT_FRAME_DATA or frame.name != "record":
+                continue
+            lat = frame.get_value("position_lat", fallback=None)
+            lon = frame.get_value("position_long", fallback=None)
+            if lat is not None and lon is not None:
+                pts.append((lat * scale, lon * scale))
+    return pts
+
+
 def parse_fit_streams(payload: bytes) -> dict[str, Any]:
     """Return {stream_name: [values...], 'laps': [...]} for the activity (empty dict if unreadable)."""
     import fitdecode  # optional dependency

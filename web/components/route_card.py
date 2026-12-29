@@ -6,6 +6,8 @@ import json
 from typing import Any
 
 from models import Athlete, PlannedWorkout
+from routing.geometry import haversine_m
+from routing.service import RouteService
 from web.components import esc
 from web.icons import icon
 
@@ -100,8 +102,10 @@ def serialize_route_for_ui(rt: dict[str, Any]) -> dict[str, Any]:
             "busy_road_pct": m.get("busy_road_pct", 0.0),
             "paved_pct": m.get("paved_pct", 100.0),
             "rural_pct": m.get("rural_pct", 0.0),
+            "green_pct": m.get("green_pct", 0.0),
+            "wood_pct": m.get("wood_pct", 0.0),
+            "nature_pct": m.get("nature_pct", 0.0),
             "residential_pct": m.get("residential_pct", 0.0),
-            "nature_pct": m.get("nature_pct"),
             "water_pct": m.get("water_pct"),
             "lit_pct": m.get("lit_pct"),
             "traffic_signals": m.get("traffic_signals", 0),
@@ -132,8 +136,29 @@ def render_route_box(
 
     presets = list(athlete.preferences.route_presets or [])
     default_start = athlete.preferences.route_start_name or athlete.weather_location or "Thuis"
+    home = RouteService.resolve_start_location(athlete)
+    # Keep the start of the existing routes selected, so "Nieuwe routes" doesn't jump back to the default
+    cur = next((r for r in routes if r.get("is_selected")), routes[0] if routes else None)
+    places = [("", home.lat, home.lon)] + [(str(p["name"]), float(p["lat"]), float(p["lon"])) for p in presets if p.get("name")]
+    chosen_opt = ""
+    selected = ""
+    if cur:
+        here = (float(cur["start_lat"]), float(cur["start_lon"]))
+        known = next((name for name, lat, lon in places if haversine_m(here, (lat, lon)) < 30), None)
+        if known is None:
+            selected = "__chosen__"
+            label = esc(cur.get("start_name") or "Gekozen plek")
+            chosen_opt = (
+                f"<option value='__chosen__' data-lat='{here[0]:.6f}' data-lon='{here[1]:.6f}' "
+                f"data-name='{label}' selected>{label}</option>"
+            )
+        else:
+            selected = known
+    map_center = f"{float(cur['start_lat']):.5f},{float(cur['start_lon']):.5f}" if cur else f"{home.lat:.5f},{home.lon:.5f}"
     opts = [
-        f"<option value='' selected>{esc(default_start)}</option>",
+        f"<option value=''{'' if selected else ' selected'}>{esc(default_start)}</option>",
+        chosen_opt,
+        "<option value='__other__'>Andere plek kiezen…</option>",
         "<option value='__current__'>Huidige locatie (GPS)</option>",
     ]
     seen_names = {default_start.strip().lower()}
@@ -142,7 +167,8 @@ def render_route_box(
         if not pname or pname.lower() in seen_names:
             continue
         seen_names.add(pname.lower())
-        opts.append(f"<option value='{esc(pname)}'>{esc(pname)}</option>")
+        sel = " selected" if pname == selected else ""
+        opts.append(f"<option value='{esc(pname)}'{sel}>{esc(pname)}</option>")
     preset_opts = (
         "<select class='rc-route-select rc-route-preset' aria-label='Startlocatie'>"
         + "".join(opts)
@@ -159,6 +185,17 @@ def render_route_box(
         "</select>"
     )
 
+    dark = (cur.get("metrics") or {}).get("dark") if cur else None
+    if dark is None:
+        dark = RouteService.expects_dark(athlete, workout.scheduled_date, home)
+    light_select = (
+        "<select class='rc-route-select rc-route-light' aria-label='Licht' "
+        "title='In het donker mijdt de route onverlichte paden'>"
+        f"<option value='0'{'' if dark else ' selected'}>Overdag</option>"
+        f"<option value='1'{' selected' if dark else ''}>In het donker</option>"
+        "</select>"
+    )
+
     ui_routes = [serialize_route_for_ui(r) for r in routes]
     data_attr = esc(json.dumps(ui_routes, separators=(",", ":")))
     rungo_attr = "1" if rungo_enabled else "0"
@@ -172,7 +209,7 @@ def render_route_box(
     h_px = 195 if compact else 230
 
     return f"""
-      <div class="rc-route-box" data-athlete-id="{aid}" data-date="{d_iso}" data-target-km="{km_target:.1f}" data-rungo="{rungo_attr}" data-garmin="{garmin_attr}" data-joint="{joint_attr}" data-routes="{data_attr}">
+      <div class="rc-route-box" data-athlete-id="{aid}" data-date="{d_iso}" data-target-km="{km_target:.1f}" data-rungo="{rungo_attr}" data-garmin="{garmin_attr}" data-joint="{joint_attr}" data-center="{map_center}" data-routes="{data_attr}">
         <div class="rc-route-head">
           <div class="rc-route-title">
             <span class="rc-route-title-left"><span class="rc-route-ico">{_ROUTE_SVG}</span><strong>{title_lbl}</strong></span>
@@ -181,10 +218,21 @@ def render_route_box(
           <div class="rc-route-controls">
             {preset_opts}
             {dir_select}
+            {light_select}
             <button type="button" class="btn btn-subtle btn-sm rc-btn-gen" title="Genereer 3 nieuwe routevoorstellen">
               {icon('refresh')} <span>{'Nieuwe routes' if routes else 'Maak route'}</span>
             </button>
           </div>
+        </div>
+        <div class="rc-start-picker" style="display:none">
+          <div class="rc-start-search">
+            <input type="text" enterkeyhint="search" class="rc-start-q" maxlength="140" placeholder="Zoek adres, park of parkeerplaats" aria-label="Startplek zoeken">
+            <button type="button" class="btn btn-secondary btn-sm rc-start-find">Zoek</button>
+          </div>
+          <div class="rc-start-results"></div>
+          <div class="rc-start-map"></div>
+          <p class="rc-start-chosen">Zoek een plek of tik op de kaart.</p>
+          <label class="rc-start-save"><input type="checkbox" class="rc-start-keep"> Bewaar deze plek voor later</label>
         </div>
         <div class="rc-route-body" {'style="display:none"' if not routes else ''}>
           <div class="rc-route-pills"></div>

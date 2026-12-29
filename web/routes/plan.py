@@ -60,6 +60,31 @@ def sync():
         return see_other(f"/?athlete={aid}&tab={tab}&msg=Er+ging+iets+mis+bij+het+opslaan.+Probeer+het+opnieuw.")
 
 
+@plan_bp.post("/actions/runner_active")
+def runner_active():
+    """Admin: switch another runner on or off. Data is kept; planned joint runs are cancelled."""
+    user, aid, _tab, err = _auth_action()
+    if err is not None:
+        return err
+    svc = get_service()
+    runner = svc.db.get_athlete(request.form.get("runner_id") or "")
+    if not user["is_admin"] or not runner or runner.athlete_id == user["athlete_id"]:
+        return see_other(f"/?athlete={aid}&tab=settings&msg=Dit+kan+niet.")
+    runner.active = request.form.get("active") == "1"
+    if not runner.active:
+        today = date.today()
+        for d, (a, b) in svc.db.list_joint_run_days(today, today + timedelta(days=60)).items():
+            if runner.athlete_id in (a, b):
+                svc.set_joint_run_day(a, b, d, enabled=False)
+        svc.db.delete_athlete_sessions(runner.athlete_id)
+        fresh = svc.db.get_athlete(runner.athlete_id) or runner
+        fresh.active = False
+        runner = fresh
+    svc.db.upsert_athlete(runner)
+    msg = f"{runner.name} staat {'aan' if runner.active else 'uit'}."
+    return see_other(f"/?athlete={user['athlete_id']}&tab=settings&msg={quote_plus(msg)}")
+
+
 @plan_bp.post("/actions/toggle_shadow")
 def toggle_shadow():
     _user, aid, tab, err = _auth_action()
@@ -151,6 +176,7 @@ def save_preferences():
 
             if has_matrix:
                 new_caps: dict[str, int] = {}
+                new_mins: dict[str, int] = {}
                 for wd in WEEKDAY_CODES:
                     st = form.get(f"day_status_{wd}", "available")
                     if st == "preferred":
@@ -160,11 +186,17 @@ def save_preferences():
                     raw_m = (form.get(f"max_min_{wd}") or "").strip()
                     if raw_m.isdigit():
                         new_caps[wd] = max(15, min(180, int(raw_m)))
+                    raw_min = (form.get(f"min_min_{wd}") or "").strip()
+                    if raw_min.isdigit():
+                        new_mins[wd] = max(15, min(180, int(raw_min)))
+                        if new_mins[wd] > new_caps.get(wd, 180):
+                            new_mins[wd], new_caps[wd] = new_caps[wd], new_mins[wd]
                 if len(unavail_days) >= 7:
                     unavail_days.pop()
                 athlete.preferences.preferred_days = pref_days
                 athlete.preferences.unavailable_weekdays = unavail_days
                 athlete.preferences.max_minutes_by_day = new_caps
+                athlete.preferences.min_minutes_by_day = new_mins
             else:
                 days = form.getlist("preferred_days") or athlete.preferences.preferred_days
                 athlete.preferences.preferred_days = [d for d in days if d in WEEKDAY_CODES]
@@ -250,6 +282,7 @@ def save_calendar_overrides():
                             blocked=(st == "blocked"),
                             preferred=(st == "preferred"),
                             max_minutes=max_m,
+                            min_minutes=prev_ov.min_minutes if prev_ov and st != "blocked" else None,
                             requested_workout_type=req_wt,
                             reason=(
                                 "Eenmalig niet lopen"
@@ -358,6 +391,12 @@ def day_quick_edit():
                 run_st = (form.get("run_setting") or "default").strip()
                 raw_m = (form.get("max_minutes") or "").strip()
                 max_m = max(15, min(180, int(raw_m))) if raw_m.isdigit() else None
+                raw_min = (form.get("min_minutes") or "").strip()
+                min_m = max(15, min(180, int(raw_min))) if raw_min.isdigit() and run_st != "blocked" else None
+                if min_m and max_m and min_m > max_m:
+                    min_m, max_m = max_m, min_m
+                if min_m and run_st == "default":
+                    run_st = "preferred"  # a minimum duration means: I run this day
                 match_st = (form.get("match_setting") or "auto").strip()
                 raw_focus = (form.get("workout_focus") or "auto").strip()
                 valid_focus = {
@@ -385,7 +424,7 @@ def day_quick_edit():
                 if match_st in ("45", "90") and run_st == "preferred":
                     run_st = "default"
                 if want_joint and partner_obj is not None:
-                    if max_m is not None or req_wt is not None:
+                    if max_m is not None or min_m is not None or req_wt is not None:
                         svc.db.upsert_day_override(
                             DayOverride(
                                 override_date=td,
@@ -393,6 +432,7 @@ def day_quick_edit():
                                 blocked=False,
                                 preferred=True,
                                 max_minutes=max_m,
+                                min_minutes=min_m,
                                 requested_workout_type=req_wt,
                                 reason=f"Samenlopen met {partner_obj.name}",
                                 source="joint",
@@ -427,7 +467,7 @@ def day_quick_edit():
                     flash = f"Instellingen voor samenloopdag op {td.strftime('%d-%m')} opgeslagen en gesynchroniseerd!"
                     return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(flash)}")
 
-                if run_st == "default" and max_m is None and req_wt is None:
+                if run_st == "default" and max_m is None and min_m is None and req_wt is None:
                     svc.db.delete_day_override(aid, td)
                 else:
                     svc.db.upsert_day_override(
@@ -437,6 +477,7 @@ def day_quick_edit():
                             blocked=(run_st == "blocked"),
                             preferred=(run_st == "preferred"),
                             max_minutes=max_m,
+                            min_minutes=min_m,
                             requested_workout_type=req_wt,
                             reason=(
                                 "Eenmalig niet lopen"
@@ -544,7 +585,11 @@ def day_quick_edit():
                     flash = f"Samenloopdag en uitzonderingen op {td.strftime('%d-%m')} hersteld naar standaard!"
                     return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(flash)}")
                 flash = f"Uitzonderingen op {td.strftime('%d-%m')} hersteld naar standaard!"
-            svc.recalculate_plan(aid, fetch_weather=False, sync_external_calendar=False)
+            _, snap, _ = svc.recalculate_plan(aid, fetch_weather=False, sync_external_calendar=False)
+            new_ov = svc.db.list_day_overrides(aid, td, td).get(td)
+            longest = float(snap.recent_longest_min_30d or 0.0)
+            if op == "save_day_settings" and new_ov and new_ov.min_minutes and new_ov.min_minutes > max(30.0, longest * 1.1):
+                flash += f" Let op: {new_ov.min_minutes} min is een flinke stap; je langste run van de laatste 30 dagen was {longest:.0f} min."
         return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(flash)}")
     except Exception as exc:
         log.warning("Action /actions/day_quick_edit failed for %s: %s", aid, exc)

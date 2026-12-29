@@ -64,6 +64,7 @@ def render_day_sheet_template(
         run_state = "preferred"
     else:
         run_state = "default"
+    min_val = str(ov_day.min_minutes) if (ov_day and ov_day.min_minutes is not None) else ""
     max_val = str(ov_day.max_minutes) if (ov_day and ov_day.max_minutes is not None) else ""
     valid_focuses = {
         "FILTER:EASY_ONLY",
@@ -223,8 +224,10 @@ def render_day_sheet_template(
         f"<label><input type='radio' name='run_setting' value='preferred' {'checked' if run_state == 'preferred' else ''}><span>Wel lopen</span></label>"
         f"<label><input type='radio' name='run_setting' value='blocked' {'checked' if run_state == 'blocked' else ''}><span>Niet lopen</span></label>"
         f"</div>"
+        f"<label class='fld'>Min duur hardlopen in minuten (optioneel, gelijk aan max = vaste duur)</label>"
+        f"<input class='tnum' type='number' name='min_minutes' min='15' max='180' step='1' value='{min_val}' placeholder='Leeg = algoritme bepaalt (Auto)'>"
         f"<label class='fld'>Max duur hardlopen in minuten (optioneel)</label>"
-        f"<input class='tnum' type='number' name='max_minutes' min='15' max='180' step='5' value='{max_val}' placeholder='Leeg = algoritme bepaalt (Auto)'>"
+        f"<input class='tnum' type='number' name='max_minutes' min='15' max='180' step='1' value='{max_val}' placeholder='Leeg = algoritme bepaalt (Auto)'>"
         f"<label class='fld'>Type training op deze dag</label>"
         f"<div class='pill-radios'>"
         f"<label><input type='radio' name='workout_focus' value='auto' {'checked' if focus_state == 'auto' else ''}><span>Automatisch</span></label>"
