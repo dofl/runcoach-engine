@@ -37,7 +37,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and refacto
 | **AI Coach** | `coach/` (`service.py`, `guard.py`, `claude.py`, `nl_parser.py`) | Transport-agnostic AI coach (Claude tool use, CLI bridge, Dutch NL fallback, running-only scope guard) | `config`, `models`, `engine`, `service` (never imports `web` or `bot`) |
 | **Web App** | `web/` (`app.py`, `state.py`, `server.py`, `templating.py`, `ui.py`, `routes/*.py`, `templates/`, `components/`, `static/`) | Flask app factory (`create_app`), 6 domain Blueprints (incl. `routes_api.py`), Jinja2 templates (`autoescape=True`), self-hosted Leaflet, Waitress WSGI | `service`, `coach`, `integrations`, `routing`, `models` (never imports `bot` for chat) |
 | **Telegram Bot** | `bot/telegram_coach.py` | Optional Telegram polling, inline keyboards & notification delivery; delegates coaching to `coach.service.CoachService` | `coach`, `service`, `models` |
-| **CLI & Scheduler** | `cli.py`, `docker/scheduler.py` | CLI subcommands (`web`, `bot`, `sync`, `plan`, `weekly-plan`, `briefing`, `daily-briefing`, `audit`, `simulate`, `set-password`) | Any layer |
+| **CLI & Scheduler** | `cli.py`, `docker/scheduler.py` | CLI subcommands (`web`, `bot`, `sync`, `plan`, `weekly-plan`, `briefing`, `daily-briefing`, `route-push`, `audit`, `simulate`, `set-password`) | Any layer |
 
 ## Key Invariants — Do Not Break
 

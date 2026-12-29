@@ -144,6 +144,7 @@ def api_generate_routes():
     start_name = str(body.get("start_name") or "").strip()[:80]
     svc = get_service()
     athlete = svc.db.get_athlete(aid)
+    was_pushed = bool(athlete and svc.routing.is_auto_pushed(athlete, d))
     try:
         routes = svc.routing.generate_for_workout(
             aid,
@@ -159,6 +160,9 @@ def api_generate_routes():
     except Exception as exc:
         log.warning("Route generation failed for %s on %s: %s", aid, raw_date, exc)
         return _json_response({"error": str(exc)}, 400)
+    if was_pushed and routes:
+        svc.routing.replace_pushed_route(aid, d)
+        routes = svc.db.list_workout_routes(aid, d)
     return _json_response({
         "ok": True,
         "rungo_enabled": bool(athlete and svc.routing.is_rungo_enabled_for(athlete)),
@@ -182,9 +186,12 @@ def api_select_route():
         return _json_response({"error": "missing_route_id"}, 400)
     svc = get_service()
     athlete = svc.db.get_athlete(aid)
+    was_pushed = bool(athlete and svc.routing.is_auto_pushed(athlete, d))
     rt = svc.routing.select_route(aid, d, route_id)
     if not rt:
         return _json_response({"error": "not_found"}, 404)
+    if was_pushed:
+        svc.routing.replace_pushed_route(aid, d)
     routes = svc.db.list_workout_routes(aid, d)
     return _json_response({
         "ok": True,

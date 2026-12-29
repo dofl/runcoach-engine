@@ -551,7 +551,8 @@ class RouteService:
             self.db.set_workout_route_garmin(rt["route_id"], res.external_id, res.url)
             # Only clean up older past-day RunCoach courses AFTER the new upload succeeded,
             # and strictly when the athlete explicitly opted in via `garmin_cleanup_old_courses`.
-            self.cleanup_past_garmin_courses(athlete, before_date=scheduled_date)
+            # Tomorrow's course is pushed the evening before: today's course may still be needed.
+            self.cleanup_past_garmin_courses(athlete, before_date=min(scheduled_date, date.today()))
         self.db.log_sync(
             f"{exporter_key}_push",
             "ok",
@@ -624,6 +625,42 @@ class RouteService:
             if self.is_garmin_enabled_for(athlete) and not existing.get("garmin_course_url"):
                 try:
                     existing = self.push_route(athlete_id, scheduled_date, exporter_key="garmin", route_id=existing["route_id"])
-                except Exception:
-                    pass
+                except Exception as exc:
+                    self.db.log_sync("garmin_push", "error", f"Route push: {exc}"[:500], athlete_id)
         return existing
+
+    def is_auto_pushed(self, athlete: Athlete, scheduled_date: date) -> bool:
+        """True when automatic push is on and a route for this date is already on Garmin Connect."""
+        return bool(
+            athlete.preferences.rungo_auto_push
+            and self.is_garmin_enabled_for(athlete)
+            and any(r.get("garmin_course_id") for r in self.db.list_workout_routes(athlete.athlete_id, scheduled_date))
+        )
+
+    def replace_pushed_route(self, athlete_id: str, scheduled_date: date) -> None:
+        """Replace the course on Garmin Connect after the athlete picked another route (best effort)."""
+        try:
+            self.push_route(athlete_id, scheduled_date, exporter_key="garmin")
+        except Exception as exc:
+            self.db.log_sync("garmin_push", "error", f"Route vervangen: {exc}"[:500], athlete_id)
+
+    def push_routes_for_date(self, scheduled_date: date) -> dict[str, str]:
+        """Prepare and push the route of every athlete who enabled automatic route push.
+
+        Returns ``{athlete_id: route label}`` for the routes that are ready on Garmin Connect / RunGo.
+        Safe to repeat: a route that was already pushed is left as it is.
+        """
+        ready: dict[str, str] = {}
+        for athlete in self.db.list_athletes(active_only=True):
+            if athlete.shadow_mode or not athlete.preferences.rungo_auto_push:
+                continue
+            if not (self.is_garmin_enabled_for(athlete) or self.is_rungo_enabled_for(athlete)):
+                continue
+            try:
+                rt = self.ensure_route_for_date(athlete.athlete_id, scheduled_date)
+            except Exception as exc:
+                self.db.log_sync("route_push", "error", str(exc)[:500], athlete.athlete_id)
+                continue
+            if rt and (rt.get("garmin_course_url") or rt.get("rungo_url")):
+                ready[athlete.athlete_id] = str(rt["label"])
+        return ready

@@ -5,6 +5,7 @@ Runs `python cli.py <job>` on a schedule, in local time (TZ):
   sync            every RUNCOACH_SYNC_MINUTES (default 30)
   daily-briefing  daily at RUNCOACH_DAILY_BRIEFING_AT (default 07:00)   -- only if a Telegram token is set
   briefing        Mondays at RUNCOACH_WEEKLY_BRIEFING_AT (default 07:30) -- only if a Telegram token is set
+  route-push      daily at RUNCOACH_ROUTE_PUSH_AT (default 20:00)       -- tomorrow's route, opt-in per athlete
   audit           Sundays at RUNCOACH_AUDIT_AT (default 20:00)
   weekly-plan     Sundays at RUNCOACH_WEEKLY_PLAN_AT (default 21:00)
 
@@ -64,6 +65,7 @@ def main() -> None:
     for job, var, default, wd, needs_tg in (
         ("daily-briefing", "RUNCOACH_DAILY_BRIEFING_AT", "07:00", None, True),
         ("briefing", "RUNCOACH_WEEKLY_BRIEFING_AT", "07:30", 0, True),
+        ("route-push", "RUNCOACH_ROUTE_PUSH_AT", "20:00", None, False),
         ("audit", "RUNCOACH_AUDIT_AT", "20:00", 6, False),
         ("weekly-plan", "RUNCOACH_WEEKLY_PLAN_AT", "21:00", 6, False),
     ):

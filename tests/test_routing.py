@@ -496,6 +496,54 @@ class RouteServiceAndApiTests(unittest.TestCase):
                 mock_del.assert_called_once()
                 self.assertEqual(mock_del.call_args[0][1], "9001")
 
+    def test_evening_route_push_is_opt_in_idempotent_and_follows_new_selection(self) -> None:
+        from datetime import timedelta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "evening.db"
+            svc = RunCoachService(db=Database(db_path), settings=self._make_settings(db_path))
+            svc.db.upsert_user("runner_b", "runner_b", "pwB", is_admin=False)
+            svc.recalculate_plan("runner_b", fetch_weather=False, sync_external_calendar=False, push_to_watch=False)
+            today = date.today()
+            planned = svc.db.list_planned_workouts("runner_b", start_date=today + timedelta(days=1))
+            w = next(x for x in planned if x.status == "planned")
+            routes = [self._sample_route("Zuid · 8,2 km", 180.0), self._sample_route("West · 8,3 km", 270.0)]
+            for r in routes:
+                r.target_distance_m = float(w.estimated_distance_m)
+            saved = svc.db.replace_workout_routes("runner_b", w.scheduled_date, routes, 52.09, 5.12, "Utrecht")
+            old = svc.db.replace_workout_routes("runner_b", today, [self._sample_route("Vandaag · 8,2 km")], 52.09, 5.12, "Utrecht")[0]
+            svc.db.set_workout_route_garmin(old["route_id"], "7000", "https://connect.garmin.com/modern/course/7000")
+            ids = iter(range(9001, 9010))
+            with (
+                patch.object(svc.garmin, "push_library_available", return_value=True),
+                patch.object(svc.garmin, "push_configured", return_value=True),
+                patch.object(svc.garmin, "upload_course", side_effect=lambda *a, **k: (str(n := next(ids)), f"https://x/{n}")) as up,
+                patch.object(svc.garmin, "delete_course", return_value=True) as delete,
+            ):
+                self.assertEqual(svc.routing.push_routes_for_date(w.scheduled_date), {})  # off by default
+                up.assert_not_called()
+
+                ath = svc.db.get_athlete("runner_b")
+                ath.preferences.rungo_auto_push = ath.preferences.garmin_cleanup_old_courses = True
+                svc.db.upsert_athlete(ath)
+                self.assertEqual(svc.routing.push_routes_for_date(w.scheduled_date), {"runner_b": "Zuid · 8,2 km"})
+                svc.routing.push_routes_for_date(w.scheduled_date)
+                self.assertEqual(up.call_count, 1)
+                delete.assert_not_called()  # today's course is still in use the evening before
+
+                c = create_app(service=svc).test_client()
+                c.post("/login", data={"username": "runner_b", "password": "pwB"})
+                body = {"athlete_id": "runner_b", "date": w.scheduled_date.isoformat(), "route_id": saved[1]["route_id"]}
+                self.assertEqual(c.post("/api/routes/select", json=body).status_code, 200)
+                self.assertEqual(delete.call_args[0][1], "9001")
+                self.assertEqual(svc.db.get_selected_workout_route("runner_b", w.scheduled_date)["garmin_course_id"], "9002")
+
+                # A Garmin failure is logged and does not stop the job
+                svc.db.clear_workout_route_garmin(saved[1]["route_id"])
+                up.side_effect = RuntimeError("offline")
+                self.assertEqual(svc.routing.push_routes_for_date(w.scheduled_date), {})
+                self.assertEqual(svc.db.last_sync_log("runner_b", "garmin_push")["status"], "error")
+
     def test_garmin_past_course_cleanup_is_strictly_opt_in_and_preserves_favorites(self) -> None:
         from datetime import timedelta
 

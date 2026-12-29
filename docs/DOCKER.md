@@ -23,6 +23,7 @@ Three services share one image:
 | `sync` | every 30 min | `RUNCOACH_SYNC_MINUTES` (`0` = off) | Intervals.icu / Strava / calendar sync + re-plan |
 | `daily-briefing` | daily 07:00 | `RUNCOACH_DAILY_BRIEFING_AT` | Only when a Telegram bot token is set |
 | `briefing` | Monday 07:30 | `RUNCOACH_WEEKLY_BRIEFING_AT` | Only when a Telegram bot token is set |
+| `route-push` | daily 20:00 | `RUNCOACH_ROUTE_PUSH_AT` | Puts tomorrow's route on Garmin Connect / RunGo, for athletes who enabled it in Settings |
 | `audit` | Sunday 20:00 | `RUNCOACH_AUDIT_AT` | Algorithm sanity audit (`data/audits/`) |
 | `weekly-plan` | Sunday 21:00 | `RUNCOACH_WEEKLY_PLAN_AT` | Locks in next week's plan |
 
