@@ -496,6 +496,7 @@ class WebAndSecurityTests(RunCoachTestCase):
                 ics = r.read().decode("utf-8")
                 self.assertEqual(r.status, 200)
                 self.assertIn("BEGIN:VCALENDAR", ics)
+                self.assertIn("X-WR-CALNAME:RunCoach\r\n", ics)
 
             # 4. Login as Evi -> sees Evi, gets 403 on Max's API
             cj_evi = http.cookiejar.CookieJar()

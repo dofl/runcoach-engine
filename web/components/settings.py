@@ -321,16 +321,16 @@ def render_settings_view(
         <div class="card" style="margin-bottom:0">
           <div class="card-head">
             <div>
-              <h2 class="card-title">iOS Agenda-abonnement</h2>
-              <p class="card-sub">Zet al je geplande workouts inclusief tempo's automatisch in Apple Agenda.</p>
+              <h2 class="card-title">iOS / Webcal</h2>
+              <p class="card-sub">Zet al je geplande workouts inclusief tempo's automatisch in je agenda-app.</p>
             </div>
           </div>
           <div class="copy-box">
             <code id="ics-url">{esc(ics_url)}</code>
-            <button type="button" class="btn btn-secondary btn-sm" data-copy-target="ics-url" data-copy-msg="iOS Agenda-link gekopieerd">{icon('copy')} Kopieer</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-copy-target="ics-url" data-copy-msg="Webcal-link gekopieerd">{icon('copy')} Kopieer</button>
           </div>
           <div style="margin-top:12px">
-            <a class="btn btn-subtle btn-sm" href="{esc(webcal_url)}">{icon('calendar')} Open direct in iOS Agenda</a>
+            <a class="btn btn-subtle btn-sm" href="{esc(webcal_url)}">{icon('calendar')} Open in agenda-app</a>
           </div>
         </div>
 
