@@ -1041,7 +1041,7 @@ class RouteServiceAndApiTests(unittest.TestCase):
         out_of_bounds_resp = MagicMock(status_code=200)
         out_of_bounds_resp.json.return_value = [{"edges": None}]
 
-        def _fake_locate(url: str, **kwargs: Any) -> MagicMock:
+        def _fake_locate(url: str, **kwargs) -> MagicMock:
             lat = kwargs["json"]["locations"][0]["lat"]
             return in_bounds_resp if lat > 50.5 else out_of_bounds_resp
 
