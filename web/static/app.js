@@ -1391,12 +1391,16 @@ document.addEventListener('click', (e) => {
       if (!entry) {
         const map = window.L.map(mapEl, {
           zoomControl: true,
-          attributionControl: false,
           dragging: true,
           scrollWheelZoom: false,
         });
-        window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        map.attributionControl.setPrefix(false);
+        // OSM tile policy: canonical URL, visible attribution and a Referer. The app-wide `same-origin`
+        // Referrer-Policy strips the Referer (-> 403 tiles), so send only the origin for these images.
+        window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
           maxZoom: 18,
+          referrerPolicy: 'origin',
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
         }).addTo(map);
         const layerGroup = window.L.layerGroup().addTo(map);
         entry = { map, layerGroup };
