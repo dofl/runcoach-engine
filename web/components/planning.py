@@ -804,7 +804,7 @@ def render_training_settings(athlete: Athlete) -> str:
             f"<div class='min-field'>"
             f"<span>Min</span>"
             f"<input class='tnum' type='number' name='min_min_{wd}' min='15' max='180' step='1' value='{athlete.preferences.min_minutes_by_day.get(wd, '')}' placeholder='Auto' title='Minimale duur in minuten'>"
-            f"<span>Runner A</span>"
+            f"<span>Max</span>"
             f"<input class='tnum' type='number' name='max_min_{wd}' min='15' max='180' step='1' title='Maximale duur in minuten' value='{max_val}' placeholder='Auto'>"
             f"<span>minuten</span>"
             f"</div>"
