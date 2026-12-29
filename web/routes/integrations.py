@@ -15,6 +15,7 @@ from integrations.strava import StravaClient
 from integrations.strava_archive import import_strava_upload
 from integrations.watch_providers import WATCH_PLATFORMS
 from integrations.weather import resolve_location
+from routing.local_planner import ROUTE_STYLES
 from web.state import (
     can_access_athlete,
     current_user,
@@ -152,6 +153,25 @@ def route_settings():
         ]
         svc.db.upsert_athlete(athlete)
         return see_other(f"/?athlete={aid}&tab=settings&msg=Startlocatie+verwijderd.")
+
+    if op == "style":
+        style = request.form.get("route_style") or ""
+        if style in ROUTE_STYLES:
+            athlete.preferences.route_style = style
+            svc.db.upsert_athlete(athlete)
+        return see_other(f"/?athlete={aid}&tab=settings&msg=Routevoorkeur+opgeslagen.+Klik+bij+je+training+op+Nieuwe+routes.")
+    if op == "history_import":
+        if not svc.garmin.read_configured(athlete) and not svc.intervals.is_configured(athlete):
+            return see_other(f"/?athlete={aid}&tab=settings&section=routes&msg=Koppel+eerst+Garmin+Connect+of+Intervals.icu.")
+        athlete.preferences.route_history = True
+        svc.db.upsert_athlete(athlete)
+        svc.start_history_import(aid)
+        return see_other(f"/?athlete={aid}&tab=settings&section=routes&msg=Loopgeschiedenis+wordt+opgehaald.+Dit+duurt+enkele+minuten.")
+    if op == "history_delete":
+        athlete.preferences.route_history = False
+        svc.db.upsert_athlete(athlete)
+        n = svc.db.delete_run_tracks(aid)
+        return see_other(f"/?athlete={aid}&tab=settings&msg=Loopgeschiedenis+gewist+({n}+runs).")
 
     query = (request.form.get("route_start_query") or "").strip()[:140]
     name = (request.form.get("route_start_name") or "").strip()[:80]
@@ -347,15 +367,18 @@ def save_integrations():
     try:
         athlete = svc.db.get_athlete(aid)
         if athlete:
-            athlete.intervals_athlete_id = (form.get("intervals_athlete_id") or "").strip()
+            # Each settings page sends only its own fields; leave the others alone
+            if "intervals_athlete_id" in form:
+                athlete.intervals_athlete_id = form["intervals_athlete_id"].strip()
             new_icu_key = (form.get("intervals_api_key") or "").strip()
             if new_icu_key:
                 athlete.intervals_api_key = new_icu_key
-            athlete.external_calendar_ics_url = (form.get("external_calendar_ics_url") or "").strip()
-            tg_id = (form.get("telegram_chat_id") or "").strip()
-            athlete.telegram_chat_id = tg_id or None
+            if "external_calendar_ics_url" in form:
+                athlete.external_calendar_ics_url = form["external_calendar_ics_url"].strip()
+            if "telegram_chat_id" in form:
+                athlete.telegram_chat_id = form["telegram_chat_id"].strip() or None
             svc.db.upsert_athlete(athlete)
-            if svc.intervals.is_configured(athlete):
+            if "intervals_athlete_id" in form and svc.intervals.is_configured(athlete):
                 res = svc.sync_athlete(aid)
                 n_new = len(res["new_activities"])
                 return see_other(

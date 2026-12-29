@@ -3,8 +3,12 @@
 from __future__ import annotations
 import http.cookiejar
 import json
+import shutil
+import subprocess
 import threading
+import unittest
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
@@ -16,6 +20,15 @@ from models import Activity
 from tests.base import NoRedirect as _NoRedirect
 from tests.base import RunCoachTestCase
 from web.server import RunCoachHandler, RunCoachHTTPServer
+
+class ScriptSyntaxTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_own_scripts_parse(self) -> None:
+        static = Path(__file__).resolve().parent.parent / "web" / "static"
+        for name in ("app.js", "sw.js"):
+            res = subprocess.run(["node", "--check", str(static / name)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+
 
 class WebAndSecurityTests(RunCoachTestCase):
 
@@ -471,9 +484,8 @@ class WebAndSecurityTests(RunCoachTestCase):
                 self.assertEqual(r.status, 200)
                 self.assertIn("application/javascript", r.headers.get("Content-Type", ""))
                 self.assertIn("rc_theme", js_body)
-                # OSM tile policy: canonical host, Referer allowed despite the app-wide policy, attribution shown
-                self.assertIn("https://tile.openstreetmap.org/{z}/{x}/{y}.png", js_body)
-                self.assertIn("referrerPolicy: 'origin'", js_body)
+                # Map tiles come from our own server (OSM refuses browsers without a Referer), attribution shown
+                self.assertIn("'/tiles/{z}/{x}/{y}.png'", js_body)
                 self.assertIn("openstreetmap.org/copyright", js_body)
                 self.assertNotIn("attributionControl: false", js_body)
             try:

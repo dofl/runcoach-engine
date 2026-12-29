@@ -1,11 +1,14 @@
-"""Instellingen view: Watch/Intervals.icu, iOS Calendar, Account & Admin Audit."""
+"""Instellingen: a menu with one page per subject (training, routes, watch, calendar, weather, services, account, admin)."""
 
 from __future__ import annotations
+
+import re
 
 from engine.audit import load_latest_audit
 from models import Athlete
 from service import RunCoachService
 from web.components import esc
+from web.components.planning import render_training_settings
 from web.icons import icon
 
 
@@ -17,6 +20,7 @@ def render_settings_view(
     intervals_ok: bool,
     ics_url: str,
     webcal_url: str,
+    section: str = "",
 ) -> str:
     aid = esc(athlete.athlete_id)
 
@@ -78,7 +82,7 @@ def render_settings_view(
           <div class="card-head">
             <div>
               <h2 class="card-title">Horloge</h2>
-              <p class="card-sub">RunCoach ondersteunt Garmin en Apple Watch. Kies je horloge; daaronder staat hoe je het koppelt.</p>
+              <p class="card-sub">Kies je horloge. Hieronder staat hoe je het koppelt.</p>
             </div>
             <span class="pill {'pill-green' if push_provider else 'pill-neutral'}">{esc(push_provider.label) if push_provider else 'Niet gekoppeld'}</span>
           </div>
@@ -102,7 +106,7 @@ def render_settings_view(
             </div>
           </div>
           <ol class="muted" style="font-size:12.5px;margin:0;padding-left:18px;line-height:1.6">
-            <li>Vul links je Intervals.icu Athlete ID en API key in.</li>
+            <li>Vul bij <a href="/?tab=settings&amp;section=services">Koppelingen</a> je Intervals.icu Athlete ID en API key in.</li>
             <li>Installeer op je iPhone <strong>Intervals Companion</strong> (of HealthFit) en koppel Intervals.icu: je runs, HRV en slaap gaan dan naar RunCoach.</li>
             <li>Geplande workouts van RunCoach verschijnen in Intervals.icu; de app zet ze via Apple WorkoutKit op je Apple Watch (app Workout → Aangepast).</li>
           </ol>
@@ -137,7 +141,51 @@ def render_settings_view(
     else:
         platform_card_html = ""
 
-    admin_cards = ""
+    # --- Route planner: preference + opt-in GPS history ---
+    from routing.local_planner import ROUTE_STYLES
+
+    prefs = athlete.preferences
+    style_opts = "".join(
+        f'<option value="{k}"{" selected" if prefs.route_style == k else ""}>{esc(v)}</option>' for k, v in ROUTE_STYLES.items()
+    )
+    if prefs.route_history:
+        n_tracks = len(service.db.list_run_tracks(athlete.athlete_id))
+        last_h = service.db.last_sync_log(athlete.athlete_id, "route_history") or {}
+        if service.history_import_running(athlete.athlete_id):
+            h_status = f"Bezig met ophalen: {n_tracks} runs tot nu toe. Ververs de pagina voor de stand."
+        elif last_h.get("status") == "error":
+            h_status = f"{n_tracks} runs opgeslagen. Laatste poging mislukt: {str(last_h.get('message') or '')[:140]}"
+        else:
+            h_status = f"{n_tracks} runs opgeslagen. Nieuwe runs komen er bij elke sync vanzelf bij."
+    else:
+        h_status = "Niet ingeschakeld."
+    can_import_history = garmin_read or intervals_ok
+    history_btns = (
+        '<button class="btn btn-secondary btn-sm" type="submit" name="op" value="history_import">'
+        f"{'Opnieuw controleren' if prefs.route_history else 'Loopgeschiedenis ophalen'}</button>"
+        if can_import_history
+        else '<span class="muted" style="font-size:12.5px">Koppel hiervoor eerst Garmin Connect of Intervals.icu.</span>'
+    )
+    if prefs.route_history:
+        history_btns += ' <button class="btn btn-subtle btn-sm" type="submit" name="op" value="history_delete">Geschiedenis wissen</button>'
+    route_style_html = f"""
+          <form method="post" action="/actions/route_settings" style="margin-bottom:16px">
+            <input type="hidden" name="athlete_id" value="{aid}">
+            <label class="fld">Voorkeur voor routes</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <select name="route_style" style="flex:1;min-width:220px">{style_opts}</select>
+              <button class="btn btn-primary btn-sm" type="submit" name="op" value="style">Opslaan</button>
+            </div>
+            <p class="muted" style="font-size:12px;margin:6px 0 0">RunCoach rekent de routes zelf uit: passend bij je training, met weinig bochten en met afwisseling. Je startpunt gaat niet naar een routeserver.</p>
+          </form>
+          <form method="post" action="/actions/route_settings" style="margin-bottom:18px">
+            <input type="hidden" name="athlete_id" value="{aid}">
+            <label class="fld">Loopgeschiedenis (GPS-sporen)</label>
+            <p class="muted" style="font-size:12.5px;margin:0 0 8px">Waar je eerder liep, helpt om prettige straten te kiezen en recente te vermijden. De GPS-sporen blijven op deze server. <strong>{esc(h_status)}</strong></p>
+            {history_btns}
+          </form>"""
+
+    runners_card = admin_card = strava_card = ""
     if is_admin:
         latest_audit = load_latest_audit()
         if latest_audit:
@@ -160,13 +208,36 @@ def render_settings_view(
         else:
             audit_body = "<p class='card-sub'>Nog geen audit uitgevoerd. Draait automatisch elke zondag om 20:00.</p>"
 
-        admin_cards = f"""
-        <div class="grid-2">
+        runner_rows = ""
+        for a in service.db.list_athletes():
+            own = a.athlete_id == session_user["athlete_id"]
+            action = (
+                "<span class='pill pill-neutral'>Jij</span>"
+                if own
+                else f"""<form method="post" action="/actions/runner_active" style="margin:0">
+                  <input type="hidden" name="athlete_id" value="{aid}">
+                  <input type="hidden" name="runner_id" value="{esc(a.athlete_id)}">
+                  <button class="btn btn-secondary btn-sm" type="submit" name="active" value="{0 if a.active else 1}">{'Uitzetten' if a.active else 'Aanzetten'}</button>
+                </form>"""
+            )
+            state = "" if a.active else " <span class='muted'>(staat uit)</span>"
+            runner_rows += (
+                "<div style='display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;"
+                f"border-top:1px solid var(--border)'><span><strong>{esc(a.name)}</strong>{state}</span>{action}</div>"
+            )
+        runners_card = f"""
+        <div class="card">
+          <h2 class="card-title">Wie gebruiken deze app?</h2>
+          <p class="card-sub" style="margin-bottom:10px">Loop je alleen, zet de andere loper dan uit. Samen hardlopen en het wisselen van loper verdwijnen dan. Gegevens blijven bewaard; je kunt de loper altijd weer aanzetten.</p>
+          {runner_rows}
+        </div>
+"""
+        admin_card = f"""
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title">Algoritme-Audit (Beheerder)</h2>
-                <p class="card-sub">Automatische fysiologische sanity-checks op de gegenereerde schema's.</p>
+                <h2 class="card-title">Controle van het algoritme</h2>
+                <p class="card-sub">Controleert elke week of de schema's lichamelijk verantwoord zijn.</p>
               </div>
               <form method="post" action="/actions/run_audit" style="margin:0">
                 <input type="hidden" name="athlete_id" value="{aid}">
@@ -176,11 +247,13 @@ def render_settings_view(
             {audit_body}
           </div>
 
+"""
+        strava_card = f"""
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title">Optionele Strava API App</h2>
-                <p class="card-sub">Alleen nodig bij een betaald Strava-ontwikkelaarsaccount. Met Intervals.icu is dit overbodig.</p>
+                <h2 class="card-title">Strava</h2>
+                <p class="card-sub">Alleen met een betaald Strava-ontwikkelaarsaccount. Niet nodig als je Garmin of Intervals.icu gebruikt.</p>
               </div>
               <span class="pill {'pill-green' if service.strava.configured else 'pill-neutral'}">{'Ingesteld' if service.strava.configured else 'Optioneel'}</span>
             </div>
@@ -196,55 +269,25 @@ def render_settings_view(
               </div>
             </form>
           </div>
-        </div>"""
+"""
 
-    return f"""
-    <div class="grid-2">
+    routes_page = f"""
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Intervals.icu</h2>
-            <p class="card-sub">Gratis 2-weg sync voor Garmin én Apple Watch. Apple Watch: via <strong>Intervals Companion</strong> (iOS). Garmin: koppel Garmin Connect in Intervals.icu, of gebruik de directe Garmin-koppeling hiernaast.</p>
+            <h2 class="card-title">Wat voor routes wil je?</h2>
+            <p class="card-sub">RunCoach maakt lussen die passen bij je training.</p>
           </div>
-          <span class="pill {'pill-green' if intervals_ok else 'pill-amber'}">{'Gekoppeld' if intervals_ok else 'Niet gekoppeld'}</span>
         </div>
-
-        <form method="post" action="/actions/integrations">
-          <input type="hidden" name="athlete_id" value="{aid}">
-          <input type="hidden" name="return_tab" value="settings">
-
-          <div class="grid-2" style="gap:10px">
-            <div>
-              <label class="fld">Intervals.icu Athlete ID</label>
-              <input type="text" name="intervals_athlete_id" value="{esc(athlete.intervals_athlete_id)}" placeholder="Bijv. i840228">
-            </div>
-            <div>
-              <label class="fld">Intervals.icu API Key</label>
-              <input type="password" name="intervals_api_key" value="" placeholder="{'•••••••• (ongewijzigd laten)' if athlete.intervals_api_key else 'API Key'}" autocomplete="new-password">
-            </div>
-          </div>
-
-          <label class="fld">Inkomende iCloud / iOS Agenda .ics URL (optioneel)</label>
-          <input type="text" name="external_calendar_ics_url" value="{esc(athlete.external_calendar_ics_url)}" placeholder="webcal://...">
-
-          <label class="fld">Telegram Chat ID (optioneel)</label>
-          <input type="text" name="telegram_chat_id" value="{esc(athlete.telegram_chat_id or '')}" placeholder="Wordt gevuld na /koppel in Telegram">
-
-          <button class="btn btn-primary" type="submit" style="margin-top:16px">Koppelingen opslaan</button>
-        </form>
+          {route_style_html}
       </div>
-
-      <div style="display:flex;flex-direction:column;gap:20px">
-{watch_card_html}
-{platform_card_html}
-        <div class="card" style="margin-bottom:0">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">Automatische Hardlooproutes</h2>
-              <p class="card-sub">Genereert vloeiende hardlooplussen vanaf je startpunt (altijd liever ietsjes langer dan te kort) als GPX &amp; Garmin TCX Course. RunGo-koppeling is optioneel (vooral handig bij Apple Watch spraaknavigatie).</p>
-            </div>
-            <span class="pill {'pill-green' if (service.routing.is_rungo_enabled_for(athlete) or service.routing.is_garmin_enabled_for(athlete)) else 'pill-neutral'}">{' · '.join(e.label for e in service.routing.available_exporters(athlete))}</span>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Startplek en klaarzetten</h2>
+            <p class="card-sub">Je vaste startplek. Voor één training kies je een andere plek bij de route zelf.</p>
           </div>
+        </div>
           <form method="post" action="/actions/route_settings" id="rc-route-settings-form">
             <input type="hidden" name="athlete_id" value="{aid}">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px">
@@ -254,11 +297,13 @@ def render_settings_view(
               </button>
             </div>
             <input type="text" name="route_start_query" value="" placeholder="Bijv. straatnaam + plaats, woonplaats of 52.0907, 5.1214">
-            <div class="grid-2" style="gap:10px;margin-top:8px">
+            <div>
               <div>
                 <label class="fld">Naam standaard startpunt</label>
                 <input type="text" name="route_start_name" value="{esc(athlete.preferences.route_start_name or athlete.weather_location or 'Thuis')}" placeholder="Bijv. Thuis">
               </div>
+            </div>
+            <details class="set-more"><summary>Coördinaten</summary>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
                 <div>
                   <label class="fld">Latitude</label>
@@ -269,8 +314,7 @@ def render_settings_view(
                   <input type="text" name="route_start_lon" class="tnum" value="{f'{athlete.preferences.route_start_lon:.5f}' if athlete.preferences.route_start_lon is not None else f'{athlete.weather_lon:.5f}'}" placeholder="5.12140">
                 </div>
               </div>
-            </div>
-            <p class="muted" style="font-size:12px;margin:6px 0 0">Tip: op de routekaart kun je altijd ook direct <strong>Huidige locatie (GPS)</strong> kiezen voor een rondje vanaf waar je op dat moment bent.</p>
+            </details>
             {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;cursor:pointer">
               <input type="checkbox" name="rungo_enabled" value="1" {'checked' if athlete.preferences.rungo_enabled else ''}>
               <span><strong>RunGo inschakelen (optioneel)</strong> · direct pushen voor spraaknavigatie op Apple Watch / iPhone</span>
@@ -278,7 +322,7 @@ def render_settings_view(
             {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
               <input type="checkbox" name="rungo_auto_push" value="1" {'checked' if athlete.preferences.rungo_auto_push else ''}>
               <span>Automatisch je route klaarzetten, de avond voor een loopdag (20:00), in {'Garmin Connect &amp; RunGo' if (service.routing.is_garmin_enabled_for(athlete) and service.routing.rungo_configured_for(athlete)) else ('Garmin Connect' if service.routing.is_garmin_enabled_for(athlete) else 'RunGo')}</span>
-            </label>''' if (service.routing.rungo_configured_for(athlete) or service.routing.is_garmin_enabled_for(athlete)) else "<p class='muted' style='font-size:12px;margin:10px 0 0'>GPX &amp; TCX downloads werken altijd. Koppel Garmin Connect hierboven (of stel optioneel RunGo in) voor 1-klik push.</p>"}
+            </label>''' if (service.routing.rungo_configured_for(athlete) or service.routing.is_garmin_enabled_for(athlete)) else "<p class='muted' style='font-size:12px;margin:10px 0 0'>GPX &amp; TCX downloads werken altijd. Koppel Garmin Connect bij Horloge om routes naar je horloge te sturen.</p>"}
             {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
               <input type="checkbox" name="garmin_cleanup_old_courses" value="1" {'checked' if athlete.preferences.garmin_cleanup_old_courses else ''}>
               <span><strong>Oude RunCoach-koersen opruimen uit Garmin Connect</strong> · verwijdert alleen verlopen RunCoach-routes (nooit favorieten of zelfgemaakte Garmin-koersen)</span>
@@ -299,32 +343,20 @@ def render_settings_view(
               for p in (athlete.preferences.route_presets or [])
               if str(p.get('name') or '').strip()
           )) if athlete.preferences.route_presets else ''}
-        </div>
-
-        <div class="card" style="margin-bottom:0">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">Weerlocatie</h2>
-              <p class="card-sub">Weersverwachting via Open-Meteo (gratis, geen account). Bij warmte of hoge luchtvochtigheid worden je tempo's automatisch aangepast.</p>
-            </div>
-            <span class="pill {'pill-green' if athlete.weather_location else 'pill-amber'}">{esc(athlete.weather_location) if athlete.weather_location else 'Standaard'}</span>
+      </div>
+      <details class="set-more"><summary>Bronnen van de kaart- en hoogtegegevens</summary>
+        <p class="muted">Wegen en groen: © OpenStreetMap-bijdragers. Hoogte: Terrain Tiles (Mapzen), met gegevens van onder meer SRTM en GMTED2010 (U.S. Geological Survey) en EU-DEM (geproduceerd met Copernicus-gegevens, gefinancierd door de Europese Unie). <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Volledige lijst</a></p>
+      </details>
+"""
+    watch_page = f"{watch_card_html}{platform_card_html}"
+    calendar_page = f"""
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">iOS / Webcal</h2>
+            <p class="card-sub">Zet je trainingen in je agenda. Werkt met elke agenda-app die een webcal-link kan openen, op Android, iOS en computer.</p>
           </div>
-          <p class="muted" style="font-size:12.5px;margin:0 0 10px">Huidige locatie: <strong>{esc(athlete.weather_location or 'niet ingesteld (standaardlocatie)')}</strong> · <span class="tnum">{athlete.weather_lat:.4f}, {athlete.weather_lon:.4f}</span></p>
-          <form method="post" action="/actions/weather_location">
-            <input type="hidden" name="athlete_id" value="{aid}">
-            <label class="fld">Woonplaats of coördinaten</label>
-            <input type="text" name="weather_place" value="" placeholder="Bijv. Amsterdam, of Amsterdam, NL, of 52.37, 4.90" required>
-            <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Locatie opslaan</button>
-          </form>
         </div>
-
-        <div class="card" style="margin-bottom:0">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">iOS / Webcal</h2>
-              <p class="card-sub">Zet al je geplande workouts inclusief tempo's automatisch in je agenda-app.</p>
-            </div>
-          </div>
           <div class="copy-box">
             <code id="ics-url">{esc(ics_url)}</code>
             <button type="button" class="btn btn-secondary btn-sm" data-copy-target="ics-url" data-copy-msg="Webcal-link gekopieerd">{icon('copy')} Kopieer</button>
@@ -332,15 +364,89 @@ def render_settings_view(
           <div style="margin-top:12px">
             <a class="btn btn-subtle btn-sm" href="{esc(webcal_url)}">{icon('calendar')} Open in agenda-app</a>
           </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Je eigen agenda laten meetellen</h2>
+            <p class="card-sub">Plak een .ics-link van je agenda. Op drukke dagen plant RunCoach dan geen training, of een korte.</p>
+          </div>
         </div>
-
-        <div class="card" style="margin-bottom:0">
-          <div class="card-head">
+        <form method="post" action="/actions/integrations">
+          <input type="hidden" name="athlete_id" value="{aid}">
+          <input type="hidden" name="return_tab" value="settings">
+          <label class="fld">Link naar je agenda (optioneel)</label>
+          <input type="text" name="external_calendar_ics_url" value="{esc(athlete.external_calendar_ics_url)}" placeholder="https://... of webcal://...">
+          <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Opslaan</button>
+        </form>
+      </div>
+"""
+    weather_page = f"""
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Weerlocatie</h2>
+            <p class="card-sub">Bij warmte of een hoge luchtvochtigheid past RunCoach je tempo aan.</p>
+          </div>
+        </div>
+          <p style="font-size:13.5px;margin:0 0 10px">Nu: <strong>{esc(athlete.weather_location or 'standaardlocatie')}</strong></p>
+          <form method="post" action="/actions/weather_location">
+            <input type="hidden" name="athlete_id" value="{aid}">
+            <label class="fld">Woonplaats of coördinaten</label>
+            <input type="text" name="weather_place" value="" placeholder="Bijv. Amsterdam, of Amsterdam, NL, of 52.37, 4.90" required>
+            <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Locatie opslaan</button>
+          </form>
+      </div>
+"""
+    services_page = f"""
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Intervals.icu</h2>
+            <p class="card-sub">Nodig voor Apple Watch. Heb je Garmin direct gekoppeld, dan kun je dit overslaan.</p>
+          </div>
+          <span class="pill {'pill-green' if intervals_ok else 'pill-neutral'}">{'Gekoppeld' if intervals_ok else 'Niet gekoppeld'}</span>
+        </div>
+        <form method="post" action="/actions/integrations">
+          <input type="hidden" name="athlete_id" value="{aid}">
+          <input type="hidden" name="return_tab" value="settings">
+          <div class="grid-2" style="gap:10px">
             <div>
-              <h2 class="card-title">Account &amp; Wachtwoord</h2>
-              <p class="card-sub">Ingelogd als <strong>{esc(session_user['username'])}</strong> · {esc(athlete.watch_model)}</p>
+              <label class="fld">Athlete ID</label>
+              <input type="text" name="intervals_athlete_id" value="{esc(athlete.intervals_athlete_id)}" placeholder="Bijv. i840228">
+            </div>
+            <div>
+              <label class="fld">API key</label>
+              <input type="password" name="intervals_api_key" value="" placeholder="{'•••••••• (ongewijzigd laten)' if athlete.intervals_api_key else 'API key'}" autocomplete="new-password">
             </div>
           </div>
+          <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Opslaan</button>
+        </form>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Telegram</h2>
+            <p class="card-sub">Ontvang herinneringen en chat met de coach via Telegram.</p>
+          </div>
+        </div>
+        <form method="post" action="/actions/integrations">
+          <input type="hidden" name="athlete_id" value="{aid}">
+          <input type="hidden" name="return_tab" value="settings">
+          <label class="fld">Chat ID (optioneel)</label>
+          <input type="text" name="telegram_chat_id" value="{esc(athlete.telegram_chat_id or '')}" placeholder="Wordt gevuld na /koppel in Telegram">
+          <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Opslaan</button>
+        </form>
+      </div>
+      {strava_card}"""
+    account_page = f"""
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Wachtwoord</h2>
+            <p class="card-sub">Ingelogd als <strong>{esc(session_user['username'])}</strong></p>
+          </div>
+        </div>
           <form method="post" action="/actions/change_password">
             <input type="hidden" name="athlete_id" value="{aid}">
             <input type="hidden" name="return_tab" value="settings">
@@ -350,13 +456,53 @@ def render_settings_view(
             </div>
             <button class="btn btn-secondary" type="submit" style="margin-top:14px">Wachtwoord wijzigen</button>
           </form>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border, #e2e8f0)">
-            <button type="button" class="btn btn-subtle btn-sm" data-toggle-theme>{icon('moon')} <span data-theme-label>Donker</span> thema</button>
-            <form method="post" action="/logout" style="margin:0">
-              <button class="btn btn-subtle btn-sm" type="submit">{icon('logout')} Uitloggen ({esc(session_user['username'])})</button>
-            </form>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Weergave en uitloggen</h2>
+            <p class="card-sub">Op dit apparaat.</p>
           </div>
         </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-subtle btn-sm" data-toggle-theme>{icon('moon')} <span data-theme-label>Donker</span> thema</button>
+            <form method="post" action="/logout" style="margin:0">
+              <button class="btn btn-subtle btn-sm" type="submit">{icon('logout')} Uitloggen</button>
+            </form>
+          </div>
       </div>
-    </div>
-    {admin_cards}"""
+"""
+
+    goal_names = {"general_fitness": "Conditie", "5k": "5 km", "10k": "10 km", "half_marathon": "Halve marathon", "marathon": "Marathon"}
+    services_on = [n for n, on in (("Intervals.icu", intervals_ok), ("Telegram", athlete.telegram_chat_id), ("Strava", service.strava.configured)) if on]
+    # (key, icon, title, current state, page)
+    pages = [
+        ("training", "runner", "Training", f"{prefs.runs_per_week}× per week · {goal_names.get(prefs.goal.goal_type, prefs.goal.goal_type)}",
+         render_training_settings(athlete)),
+        ("routes", "map_pin", "Routes", ROUTE_STYLES.get(prefs.route_style, "").split(":")[0], routes_page),
+        ("watch", "watch", "Horloge", f"{athlete.watch_model} · {'gekoppeld' if push_provider else 'niet gekoppeld'}", watch_page),
+        ("calendar", "calendar", "Agenda", "Trainingen in je agenda-app", calendar_page),
+        ("weather", "sun", "Weer", athlete.weather_location or "Standaardlocatie", weather_page),
+        ("services", "cloud", "Koppelingen", ", ".join(services_on) or "Intervals.icu, Telegram", services_page),
+        ("account", "logout", "Account", "Wachtwoord, thema, uitloggen", account_page),
+    ]
+    if is_admin:
+        pages.append(("admin", "settings", "Beheer", "Lopers en controle", f"{runners_card}{admin_card}"))
+    if section not in {key for key, *_ in pages}:
+        section = ""
+    shown = section or "training"  # wide screens always show a page next to the menu
+    menu = pages_html = ""
+    for key, ico, title, state, content in pages:
+        active = " active" if key == shown else ""
+        menu += (
+            f'<a class="set-link{active}" data-set-section="{key}" href="/?athlete={aid}&amp;tab=settings&amp;section={key}">'
+            f'<span class="set-ico">{icon(ico)}</span><span><strong>{title}</strong><small>{esc(state)}</small></span></a>'
+        )
+        # Every form remembers its page, so saving returns there (see web/app.py)
+        content = content.replace('method="post"', "method='post'")
+        content = re.sub(r"(<form method='post' action='?\"?/actions/[^>]*>)", rf"\1<input type='hidden' name='section' value='{key}'>", content)
+        pages_html += (
+            f'<div class="set-page{active}" data-set-page="{key}">'
+            f'<a class="set-back" data-set-section="" href="/?athlete={aid}&amp;tab=settings">‹ Alle instellingen</a>{content}</div>'
+        )
+    return f"""<div class="set-wrap" data-section="{section}"><nav class="set-menu" aria-label="Instellingen">{menu}</nav><div class="set-pages">{pages_html}</div></div>"""

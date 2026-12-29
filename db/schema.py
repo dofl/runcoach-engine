@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
 
 SCHEMA_SQL = """
 PRAGMA journal_mode=WAL;
@@ -156,6 +156,7 @@ CREATE TABLE IF NOT EXISTS day_overrides (
     blocked INTEGER NOT NULL DEFAULT 0,
     preferred INTEGER NOT NULL DEFAULT 0,
     max_minutes INTEGER,
+    min_minutes INTEGER,
     requested_workout_type TEXT,
     reason TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT 'user',
@@ -272,6 +273,16 @@ CREATE TABLE IF NOT EXISTS workout_routes (
 
 CREATE INDEX IF NOT EXISTS idx_workout_routes_athlete_date
     ON workout_routes(athlete_id, scheduled_date);
+
+-- GPS history for the local route planner (opt-in). `path` is a Polyline5 string, '' = run without usable GPS
+CREATE TABLE IF NOT EXISTS run_tracks (
+    athlete_id TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    run_date TEXT NOT NULL,
+    path TEXT NOT NULL,
+    PRIMARY KEY (athlete_id, external_id),
+    FOREIGN KEY (athlete_id) REFERENCES athletes(athlete_id) ON DELETE CASCADE
+);
 """
 
 _COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
@@ -287,6 +298,7 @@ _COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     ("planned_workouts", "estimated_mech_load", "REAL NOT NULL DEFAULT 0"),
     ("workout_routes", "garmin_course_id", "TEXT NOT NULL DEFAULT ''"),
     ("workout_routes", "garmin_course_url", "TEXT NOT NULL DEFAULT ''"),
+    ("day_overrides", "min_minutes", "INTEGER"),
 )
 
 

@@ -776,6 +776,81 @@ class IntervalsClient:
             step_lengths=sls,
         )
 
+    def import_run_tracks(
+        self,
+        athlete: Athlete,
+        *,
+        days_back: int | None = None,
+        limit: int | None = None,
+    ) -> tuple[int, int]:
+        """Store GPS tracks of synced Intervals.icu runs (e.g. Apple Watch) in `run_tracks`."""
+        from routing.geometry import encode_polyline5, resample_track
+
+        if not self.is_configured(athlete):
+            return 0, 0
+        have = self.db.list_run_track_ids(athlete.athlete_id)
+        cutoff = (date.today() - timedelta(days=days_back)) if days_back is not None else None
+        acts = self.db.list_activities(athlete.athlete_id, days=days_back or 3650)
+        todo: list[tuple[str, date]] = []
+        for a in acts:
+            if a.source != "intervals" or a.sport_type != "Run" or not a.external_id:
+                continue
+            if a.external_id in have:
+                continue
+            if cutoff and a.activity_date < cutoff:
+                continue
+            todo.append((a.external_id, a.activity_date))
+        # Newest first
+        todo.sort(key=lambda x: x[1], reverse=True)
+        added = 0
+        for ext_id, run_date in todo[:limit]:
+            pts: list[tuple[float, float]] = []
+            try:
+                url = f"{INTERVALS_API_BASE}/activity/{ext_id}/streams.json"
+                resp = self.session.get(
+                    url,
+                    auth=self._auth(athlete),
+                    params={"types": "latlng"},
+                    timeout=12,
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if isinstance(data, list):
+                        for item in data:
+                            if isinstance(item, dict) and item.get("type") == "latlng":
+                                d1 = item.get("data") or []
+                                d2 = item.get("data2") or []
+                                if d1 and d2 and len(d1) == len(d2):
+                                    pts = [
+                                        (float(la), float(lo))
+                                        for la, lo in zip(d1, d2)
+                                        if la is not None and lo is not None
+                                    ]
+                                elif d1 and isinstance(d1[0], (list, tuple)) and len(d1[0]) >= 2:
+                                    pts = [
+                                        (float(p[0]), float(p[1]))
+                                        for p in d1
+                                        if p and p[0] is not None and p[1] is not None
+                                    ]
+                                break
+                    elif isinstance(data, dict) and data.get("latlng"):
+                        raw = data["latlng"]
+                        if raw and isinstance(raw[0], (list, tuple)) and len(raw[0]) >= 2:
+                            pts = [
+                                (float(p[0]), float(p[1]))
+                                for p in raw
+                                if p and p[0] is not None and p[1] is not None
+                            ]
+                elif resp.status_code == 429:
+                    break
+            except Exception as exc:
+                logger.warning("Intervals.icu GPS track %s niet opgehaald: %s", ext_id, exc)
+                continue
+            path = encode_polyline5(resample_track(pts, 10.0)) if len(pts) >= 40 else ""
+            self.db.save_run_track(athlete.athlete_id, ext_id, run_date, path)
+            added += 1
+        return added, len(todo) - added
+
     def pull_wellness(self, athlete: Athlete, days: int | None = None) -> int:
         """Pull resting HR, HRV (rMSSD + Apple Watch SDNN), sleep, respiration, SpO2, steps & weight."""
         if not self.is_configured(athlete):

@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import math
+from pathlib import Path
+
 from models import WEEKDAY_CODES, WEEKDAY_NL, Activity, PlannedWorkout, format_duration, format_pace
 from web.analytics import flatten_workout_segments
 from web.icons import icon
 
-ASSET_VERSION = "v7.7"
+
+
+def _asset_version() -> str:
+    """Hash of our own static code, so browsers fetch a changed app.css / app.js right after an update."""
+    static = Path(__file__).resolve().parent.parent / "static"
+    return hashlib.sha256(b"".join((static / f).read_bytes() for f in ("app.css", "app.js"))).hexdigest()[:10]
+
+
+ASSET_VERSION = _asset_version()
 
 MONTH_NL = [
     "", "jan", "feb", "mrt", "apr", "mei", "jun",

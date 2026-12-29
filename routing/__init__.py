@@ -13,9 +13,8 @@ from routing.exporters import (
 )
 from routing.geometry import (
     compass_label_nl,
-    compute_geometry_metrics,
     cumulative_distances_m,
-    decode_polyline6,
+    decode_polyline5,
     encode_polyline5,
     haversine_m,
     initial_bearing_deg,
@@ -24,12 +23,10 @@ from routing.geometry import (
     signed_turn_angle_deg,
 )
 from routing.models import GeneratedRoute, RouteExporter, RouteExportResult, StartLocation
-from routing.scoring import count_zigzag_clusters, score_candidate
 from routing.service import RouteService
-from routing.valhalla import DEFAULT_VALHALLA_URL, ValhallaRouter, build_turn_waypoints
+from routing.turns import build_turn_waypoints
 
 __all__ = [
-    "DEFAULT_VALHALLA_URL",
     "GarminCourseExporter",
     "GeneratedRoute",
     "GpxExporter",
@@ -40,20 +37,16 @@ __all__ = [
     "RunGoExporter",
     "StartLocation",
     "TcxExporter",
-    "ValhallaRouter",
     "build_gpx_xml",
     "build_tcx_xml",
     "build_turn_waypoints",
     "compass_label_nl",
-    "compute_geometry_metrics",
-    "count_zigzag_clusters",
     "cumulative_distances_m",
-    "decode_polyline6",
+    "decode_polyline5",
     "encode_polyline5",
     "haversine_m",
     "initial_bearing_deg",
     "offset_latlon",
     "resample_track",
-    "score_candidate",
     "signed_turn_angle_deg",
 ]

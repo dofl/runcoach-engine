@@ -433,7 +433,38 @@ class TrajectoryOptimizer:
             safe_cap = min(safe_cap, 34)
         return max(28, safe_cap)
 
+    def requested_min(self, d: date) -> int:
+        """Minimum duration the athlete asked for on this day (0 = none), never above the day cap.
+
+        A minimum for one date always counts. The fixed weekday minimum gives way when the body needs an easy day.
+        """
+        if d == self.race_date:
+            return 0
+        ov = self.overrides.get(d)
+        floor = (ov.min_minutes or 0) if ov and not ov.blocked else 0
+        if not floor and not (ov and ov.max_minutes is not None):
+            easy_day = (
+                self.snap.risk_band in ("orange", "red")
+                or self.returning_from_break
+                or self.match_map.get(d - timedelta(days=1), 0) >= 40
+                or self.match_map.get(d + timedelta(days=1), 0) >= 40
+                or self.week_phases[self.day_to_week.get(d, 0)][0] in ("recovery", "taper")
+                or (ov and ov.requested_workout_type == "RECOVERY_RUN")
+            )
+            floor = 0 if easy_day else self.prefs.min_minutes_by_day.get(_wd(d), 0)
+        cap = self.day_cap_min.get(d)
+        return min(floor, cap) if cap is not None else floor
+
     def _allowed_types_for_day(
+        self, d: date, wi: int, is_long_slot: bool, run_index_from_start: int
+    ) -> list[str]:
+        types = self._base_types_for_day(d, wi, is_long_slot, run_index_from_start)
+        floor = self.requested_min(d)
+        if not floor:
+            return types
+        return [t for t in types if TYPE_SPECS[t][5] >= floor] or ["EASY_RUN"]
+
+    def _base_types_for_day(
         self, d: date, wi: int, is_long_slot: bool, run_index_from_start: int
     ) -> list[str]:
         if d == self.race_date:
@@ -643,6 +674,16 @@ class TrajectoryOptimizer:
         return _apply_filters(pool)
 
     def _clamp_dur(
+        self,
+        wtype: str,
+        minutes: int,
+        d: date,
+        max_30d_cap: int | None = None,
+    ) -> int:
+        """Safe duration for this day; an explicit minimum from the athlete goes before the guardrails."""
+        return max(self.requested_min(d), self._guarded_dur(wtype, minutes, d, max_30d_cap))
+
+    def _guarded_dur(
         self,
         wtype: str,
         minutes: int,
@@ -1324,7 +1365,9 @@ class TrajectoryOptimizer:
     ) -> list[date]:
         open_d = list(self.open_days_by_week[wi])
         done_w = len([d for d in self.weeks[wi] if d in self.completed_dates])
-        needed = max(0, self.week_target_runs[wi] - done_w)
+        # A run with a requested minimum duration always counts, also when the week target is already met
+        agreed = {d for d in open_d if d in self.overrides and self.overrides[d].min_minutes}
+        needed = max(0, self.week_target_runs[wi] - done_w, len(agreed))
         if needed == 0 or not open_d:
             return []
 
@@ -1332,6 +1375,7 @@ class TrajectoryOptimizer:
             d for d in open_d
             if d == self.race_date or (d in self.overrides and self.overrides[d].preferred)
         ]
+        forced.sort(key=lambda d: d not in agreed)
         if len(open_d) <= needed:
             return sorted(open_d)
 

@@ -16,42 +16,66 @@ web/routes/routes_api.py   cli.py   bot/telegram_coach.py
                 routing/service.py (RouteService)
                 ┌────────────┼────────────┐
                 ▼            ▼            ▼
-      routing/valhalla.py  routing/     routing/exporters.py
-      (OSM Loop Generator) scoring.py   ├── GpxExporter   (universal, always on)
-                │          geometry.py  ├── TcxExporter   (Garmin / WorkOutDoors)
-                ▼                       └── RunGoExporter (optional, opt-in)
-      Valhalla API (FOSSGIS
-      or self-hosted Docker)
+      routing/local_planner.py  routing/     routing/exporters.py
+      (loop search, scoring)    joint.py     ├── GpxExporter   (universal, always on)
+                │               turns.py     ├── TcxExporter   (Garmin / WorkOutDoors)
+                ▼               geometry.py  ├── GarminCourseExporter (optional)
+      routing/osm_area.py                    └── RunGoExporter (optional, opt-in)
+      (cached OpenStreetMap extract)
 ```
 
 ### Module Breakdown
 - **`routing/models.py`** — Domain dataclasses (`StartLocation`, `GeneratedRoute`, `RouteExportResult`) and the `RouteExporter` protocol.
-- **`routing/geometry.py`** — Pure spherical geometry, Google Polyline5/6 codecs, resampling, backtrack/spur detection, and loop convexity (isoperimetric quotient).
-- **`routing/scoring.py`** — 0–100 multi-factor quality scorer and dense turn-cluster (zigzag) detector.
-- **`routing/valhalla.py`** — `ValhallaRouter` adapter supporting both a **self-hosted local Valhalla server** (~15–40 ms/query, zero rate limit; see [docs/LOCAL_OSM_VALHALLA.md](LOCAL_OSM_VALHALLA.md)) and automatic **FOSSGIS fallback** (`https://valhalla1.openstreetmap.de`) when offline or traveling outside your local map extract. In local mode it leverages **multi-ring road-distance `/isochrone` anchor pools** (3 concentric contours in one ~35 ms call snapped via `/locate`), **dual costing** (`bicycle` Hybrid + runner-tuned `pedestrian` on easy runs to unlock off-road forest paths), **verified non-deadend `/locate` snapping** during bracketed secant distance convergence, **outbound + `exclude_locations` excluded-return loop synthesis**, **spur-tip `exclude_locations` healing**, full-precision `encoded_polyline` `/trace_attributes` auditing (including `traffic_signals` and `busy_crossings`), batched `/height` elevation, and chicane/split-turn smoothing.
-- **`routing/osm_features.py`** — Lightweight read-only 200 m grid SQLite index (`data/osm_env.sqlite`, built from the local `netherlands-latest.osm.pbf` via `scripts/build_osm_env_index.py`) providing `< 2 ms` lookups of forest/heath/park (`nature_pct`), rivers/canals/water (`water_pct`), and street lighting (`lit_pct`) to steer waypoint discovery and route scoring toward greener corridors.
+- **`routing/geometry.py`** — Pure spherical geometry, Google Polyline5 codec, resampling, track similarity, and U-turn / dead-end detour detection.
+- **`routing/osm_area.py`** — Downloads and caches the OpenStreetMap extract around the start (Overpass API).
+- **`routing/local_planner.py`** — Street graph, cost per street, turn-aware path search, loop generation and 0–100 scoring.
+- **`routing/map_tiles.py`** — Background map images for the browser, fetched and cached by this server.
+- **`routing/turns.py`** — Turn-by-turn cues with chicane smoothing.
 - **`routing/exporters.py`** — Pluggable `RouteExporter` implementations:
   - **`GpxExporter`** (`key="gpx"`) — Universal GPX 1.1 with trackpoints, elevation, and turn waypoints. Always enabled for every athlete.
   - **`TcxExporter`** (`key="tcx"`) — Garmin TCX Course with embedded `<CoursePoint>` turn-by-turn cues (`Left`/`Right` + street notes). Always enabled; works directly with Garmin Connect and Apple Watch apps such as WorkOutDoors.
   - **`RunGoExporter`** (`key="rungo"`) — **Strictly optional** Parse REST exporter for [RunGo](https://rungoapp.com), useful for Apple Watch / iPhone runners who want spoken turn-by-turn navigation via AirPods. Only active when server credentials are configured **and** the individual athlete opts in under *Instellingen → Automatische Hardlooproutes*.
   - **`GarminCourseExporter`** (`key="garmin"`) — **Optional** Garmin Connect Course exporter for Garmin watch athletes (`watch_platform == "garmin"`). Uploads the route as a native Garmin running course (`activityTypePk=1`, private, turn detection enabled) and queues it for device sync; automatically enabled once `requirements-garmin.txt` is installed and the athlete completes the one-time login under *Instellingen → Garmin Connect*.
     - **Opt-in past-course cleanup (`garmin_cleanup_old_courses`, default `False`):** Disabled by default so existing users never unexpectedly lose courses. When explicitly enabled per athlete under *Instellingen → Automatische Hardlooproutes*, pushing a new Garmin course also removes older **non-favorite RunCoach-created courses** from past dates (`scheduled_date < today`) tracked in `workout_routes`. Manually created Garmin Connect courses, favorited routes, today's route, and future routes are **never** touched.
-- **`routing/joint.py`** — Joint Run ("Samenloopdag") branch-out route matcher & stitcher. When two athletes schedule a Joint Run on the same date (via Planning, Dashboard day sheet, CLI `joint`, or AI Coach/Telegram), `RouteService.generate_for_workout()` automatically generates paired route options: the shorter runner gets the clean shared loop (`role="shared_only"`, with split pin & dashed cooldown tail), while the longer runner runs the **exact same shared prefix** up to the pace-weighted, intersection-snapped split point where their partner begins cooling down and immediately **branches off** onto a fresh, countryside-first, spur-healed solo extension arc back home (`mode="branch"`, low/zero overlap with the shared piece via hard `exclude_locations`, never passing home twice, with automatic nearby-intersection split retry in local mode, purple split pin, and protected split cue in GPX/TCX). Falls back to figure-8 only if no clean branch arc exists. Combined routes are audited end-to-end for geometry/spurs and ranked by pair quality; selecting option 1/2/3 on either athlete's screen automatically mirrors the selection to the linked partner route.
-- **`routing/service.py`** — `RouteService`: start-location & preset resolution, multi-candidate loop generation (including synchronized Joint Run branch-out generation with multi-split retry on local Valhalla), SQLite persistence (`workout_routes`), exporter selection, idempotent push, and automatic cleanup of superseded non-favorite cloud routes.
+- **`routing/joint.py`** — Joint Run ("Samenloopdag") branch-out route matcher & stitcher. When two athletes schedule a Joint Run on the same date (via Planning, Dashboard day sheet, CLI `joint`, or AI Coach/Telegram), `RouteService.generate_for_workout()` automatically generates paired route options: the shorter runner gets the clean shared loop (`role="shared_only"`, with split pin & dashed cooldown tail), while the longer runner runs the **exact same shared prefix** up to the pace-weighted, intersection-snapped split point where their partner begins cooling down and immediately **branches off** onto a fresh, countryside-first, spur-healed solo extension arc back home (`mode="branch"`, little overlap with the shared piece, never passing home twice, purple split pin, and protected split cue in GPX/TCX). Falls back to figure-8 only if no clean branch arc exists. Combined routes are audited end-to-end for geometry/spurs and ranked by pair quality; selecting option 1/2/3 on either athlete's screen automatically mirrors the selection to the linked partner route.
+- **`routing/service.py`** — `RouteService`: start-location & preset resolution, multi-candidate loop generation (including synchronized Joint Run branch-out generation), SQLite persistence (`workout_routes`), exporter selection, idempotent push, and automatic cleanup of superseded non-favorite cloud routes.
 
 ---
 
-## 2. Route Quality Model (0–100 Score)
+## 2. How Routes Are Calculated
 
-Every generation request starts with a cached 360° Valhalla `/locate` **buitengebied radar** scan (upgraded to a 2-ring road-distance `/isochrone` + `/locate` verified anchor pool on local N100 Valhalla) that discovers verified, non-dead-end rural roads (`unclassified`, `cycleway`, `track`, low OSM edge density, excluding `deadend=True` and `culdesac`), routes diverse rural waypoint pairs with loop-tangent headings and high `maneuver_penalty`, snaps secant distance-tuning steps onto verified non-deadend roads, automatically detects and **prunes mid-route dead-end spurs** (re-routing the clean loop body with spur-tip `exclude_locations`), audits OSM road classes, graph road density (`edge.density`), traffic lights (`node.type == traffic_signal`), and busy road crossings via `trace_attributes`, deduplicates the top 3 options by core track similarity (`< 55%` shared path), and ranks candidates on five weighted dimensions:
+All calculation happens on this machine; no routing server is used.
 
-| Dimension | Weight | Design Rule |
-| :--- | :---: | :--- |
-| **Distance Accuracy** | 28 pt | **Asymmetric bias:** ideal band is **`+0.5%` to `+5.5%`** above planned distance (slightly longer is preferred over cutting a workout short); `< 0%` is penalized steeply. |
-| **Loop Cleanliness** | 22 pt | Strictly prioritizes spur-free loops: penalizes mid-route backtracking/spurs (`mid_overlap_m > 75 m`, ignoring the normal `<= 275 m` home-street stem), sharp reversals (`>= 146°` multi-scale geometric check, `>= 152°` turn reversal), explicit U-turns (`-20 pt`), hairpins, and residential zigzag clusters (`-5 pt`). |
-| **Buitengebied, Safety & Surface** | 30 pt | Strongly rewards rural country roads (`unclassified`), dedicated cycleways/forest tracks, OSM forest/water corridors (`osm_env.sqlite`), and low OSM graph density (`edge.density <= 5.6`) while penalizing dense residential neighborhoods (`residential_pct > 26%`, `avg_density > 6.2`), busy `primary`/`secondary`/`trunk` roads (`-2.8 pt/%`), traffic lights (`-2.0 pt`, max `-8`), and crossings over busy roads (`-1.2 pt`, max `-6`). Fast sessions require `>= 94%` paved surfaces; easy/long runs allow scenic hardened/forest trails. |
-| **Smoothness & Flow** | 15 pt | Targets flowing low-turn loops (`<= 2.7` turns/km, `<= 2.4` for fast sessions), penalizes rapid `< 140 m` short turns and `< 220 m` side-street jogs, and rewards healthy loop roundness. Straight-ahead bends (`< 20°`) and split road-crossing chicanes (`< 75 m`) are automatically filtered/smoothed. |
-| **Novelty** | 5 pt | Varies compass direction AND checks track-level overlap against recently selected routes (`workout_routes.encoded_path`) so runners explore fresh roads. |
+- **Map data:** one rounded box is downloaded from the Overpass API (`RUNCOACH_OVERPASS_URL`) and cached in `<data>/osm` for 90 days. The exact start point is not sent. An expired map stays in use when the refresh fails. Distances over 12.5 km use a larger box, up to 43 km.
+- **Preference** (`Settings → Voorkeur voor routes`): **Groen**, **Gemengd** (default) or **Verhard en verlicht**.
+- **Street cost:** surroundings (woods, parks, water, country lanes), traffic, surface, lighting after sunset, turns, and streets used in the last 21 days. Tempo workouts get fewer turns and more paved surface.
+- **Nature area at the start:** with **Groen** and a start in or next to a forest, heath or nature reserve of at least 1 km², most loops are searched inside that area. The score puts nature above farmland.
+- **Daylight:** the route box has **Overdag** / **In het donker**, preset from the usual running hour. In the dark, unlit paths are avoided.
+- **History (opt-in):** GPS tracks of past Garmin runs (Personal API key) are stored in `run_tracks`, and can be wiped in Settings.
+- **Score (0–100):** distance (ideal 0–5% over target), green compared with the best this area offers, turns, repeated or parallel stretches, busy roads, industrial areas, motorway noise, recently used streets, and unlit streets after sunset. The best loop comes first, followed by two alternatives. Alternatives should overlap less than 50% and score close to the best; those demands drop step by step (`PICK_STEPS`) until there are 3 options. A route with a U-turn, sharp reversal or dead-end detour (`detect_spurs_and_reversals`) is the last resort. Only an area with very few streets can still give fewer.
+- **Map images:** the browser loads tiles from `/tiles/{z}/{x}/{y}.png` (login required). This server fetches them from `RUNCOACH_TILE_URL` and caches them according to the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/), up to 200 MB. The map therefore also works in browsers that send no Referer, and the tile server doesn't see the runner's IP address.
+- **Elevation:** see below. When the heights can't be downloaded, routes are still planned, with `elevation_gain_m` 0.
+
+### What leaves this machine
+
+| Service | What it receives | When |
+| :--- | :--- | :--- |
+| Overpass API | A box rounded to 0.05°, never the start point | First route in an area, then at most every 90 days |
+| Terrain Tiles (AWS) | The name of a 1x1 degree tile | Once per tile |
+| Tile server | The map images being viewed, and this server's public address as Referer | Not in the cache |
+| Nominatim | A place someone searches for, or a picked / current location to look up its name | Only on that action |
+
+GPS history and generated routes are not sent to any of these services.
+
+### Elevation (`routing/elevation.py`)
+
+- **Source:** the public [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) dataset on AWS (skadi/HGT, 1 arc second, whole metres). One file of 2-8 MB per 1x1 degree is downloaded once and kept in `<data>/elevation`. A request only names that tile, never the start point. After a failed download the tile is not requested again for 15 minutes.
+- **Noise:** the data is a surface model, so trees and buildings look like hills. Heights are averaged over a window of ~200 m, and ups and downs under 3 m are not counted. Checked against the Dutch AHN lidar terrain model on ~10 km loops (median gain, AHN / this method / raw tile data): Utrecht 17 / 18 / 130 m, wooded Heuvelrug 71 / 75 / 177 m, Valkenburg 164 / 144 / 225 m. So steep, short climbs come out somewhat low.
+- **Street cost:** every climbed metre above a 3% grade adds cost in that direction only, and counts more on steeper streets. Tempo workouts avoid hills clearly, easy runs mildly, long runs lightly. In Utrecht 2% of the street length is affected.
+- **Score:** a penalty for gain above 4 m/km and for the steepest 100 m above 4%: at most 30 points for tempo, 8 for easy, 4 for long runs. Metrics: `climb_m`, `climb_per_km`, `max_grade_pct`.
+- **Track:** `Ele` is the cleaned profile, so the sum of its rises matches `elevation_gain_m` in exports as well.
+- **Limits:** bridges and tunnels follow the ground, and the sea floor counts as height right next to the coast.
+- **Attribution** (required by some sources, see the [full list](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)): Terrain Tiles by Mapzen, a Linux Foundation project. SRTM and GMTED2010 data courtesy of the U.S. Geological Survey; ETOPO1 by U.S. National Oceanic and Atmospheric Administration; Europe terrain data produced using Copernicus data and information funded by the European Union - EU-DEM layers; Austria (c) offene Daten Österreichs - DGM; Norway (c) Kartverket; United Kingdom (c) Environment Agency copyright and/or database right 2015. Outside Europe, check the full list.
 
 ---
 
@@ -74,11 +98,11 @@ All endpoints require an authenticated session and enforce per-athlete access co
 
 ## 4. Configuration (Optional)
 
-Routing works **out of the box with zero API keys** using public OSM Valhalla + GPX/TCX exports and self-hosted Leaflet (`/static/leaflet.js`). Optional environment variables in `config/env` (`chmod 600`):
+Routing works **out of the box with zero API keys** using OpenStreetMap data, GPX/TCX exports and self-hosted Leaflet (`/static/leaflet.js`). Optional environment variables in `config/env` (`chmod 600`):
 
 ```env
-# Optional: point to a self-hosted Valhalla instance instead of public FOSSGIS
-# RUNCOACH_VALHALLA_URL=http://127.0.0.1:8002
+# Optional: another Overpass API server for the map data
+# RUNCOACH_OVERPASS_URL=https://overpass-api.de/api/interpreter
 
 # Optional: enable RunGo push exporter (per-athlete opt-in in Settings; ideal for Apple Watch voice nav)
 # Default account (fallback) and/or independent per-athlete accounts:

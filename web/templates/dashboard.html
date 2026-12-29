@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}RunCoach — {{ athlete.name }}{% endblock %}
+{% block title %}RunCoach{% if athletes|length > 1 %} — {{ athlete.name }}{% endif %}{% endblock %}
 {% block body %}
   <!-- Authentic 2026 TrainAsONE Light/Charcoal Top Header with Orange Pill Nav -->
   <header class="topbar">
@@ -44,8 +44,10 @@
       <div class="subbar-left">
         <h1 id="page-title" class="page-h1">{{ view_title }}</h1>
         <div class="context-meta">
+          {% if athletes|length > 1 %}
           <span>{{ athlete.name }}</span>
           <span>·</span>
+          {% endif %}
           <span>{{ icon('watch') }} {{ athlete.watch_model }}</span>
           <span>·</span>
           {{ watch_pill_html|safe }}

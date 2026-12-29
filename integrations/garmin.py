@@ -278,16 +278,65 @@ class GarminClient:
             ) if raw.get(k) is not None} | {"activity_type": type_key},
         )
 
+    def _download_fit(self, athlete: Athlete, activity_id: str) -> bytes:
+        return self._get(
+            athlete,
+            f"/download-service/files/activity/{int(activity_id)}",
+            accept="application/zip, application/x-zip-compressed, application/octet-stream",
+        ).content
+
+    def import_run_tracks(self, athlete: Athlete, *, days_back: int | None = None, limit: int | None = None) -> tuple[int, int]:
+        """Store the GPS tracks of runs that aren't stored yet, newest first. Returns (added, still to do).
+
+        ``days_back=None`` looks at the complete Garmin history.
+        """
+        from integrations.fit_streams import parse_fit_track
+        from routing.geometry import encode_polyline5, resample_track
+
+        params: dict[str, Any] = {"limit": 100}
+        if days_back is not None:
+            params |= {"startDate": (date.today() - timedelta(days=days_back)).isoformat(), "endDate": date.today().isoformat()}
+        have = self.db.list_run_track_ids(athlete.athlete_id)
+        todo: list[tuple[str, date]] = []
+        for page in range(50):
+            batch = _rows(
+                self._get_json(athlete, "/activitylist-service/activities/search/activities", {**params, "start": page * 100}),
+                "activityList",
+            )
+            for raw in batch:
+                ext_id = str(raw.get("activityId") or "")
+                if (
+                    ext_id
+                    and ext_id not in have
+                    and str(_first(raw, "activityType.typeKey") or "") in _RUN_TYPES
+                    and raw.get("startLatitude") is not None
+                ):
+                    todo.append((ext_id, date.fromisoformat(str(raw["startTimeLocal"])[:10])))
+            if len(batch) < 100:
+                break
+        added = 0
+        for ext_id, run_date in todo[:limit]:
+            try:
+                pts = parse_fit_track(self._download_fit(athlete, ext_id))
+            except GarminError:
+                raise  # rate limit or rejected key: stop, the next sync continues
+            except requests.RequestException as exc:
+                logger.warning("Garmin GPS track %s not downloaded, will be retried: %s", ext_id, exc)
+                continue
+            except Exception as exc:
+                logger.warning("Garmin GPS track %s could not be read: %s", ext_id, exc)
+                pts = []
+            path = encode_polyline5(resample_track(pts, 10.0)) if len(pts) >= 60 else ""
+            self.db.save_run_track(athlete.athlete_id, ext_id, run_date, path)
+            added += 1
+            time.sleep(0.3)  # be gentle with the Personal API
+        return added, len(todo) - added
+
     def _stream_metrics(self, athlete: Athlete, act: Activity) -> dict[str, Any]:
         from integrations.intervals_icu import analyze_run_streams  # local import avoids a cycle
         from integrations.fit_streams import parse_fit_streams
 
-        resp = self._get(
-            athlete,
-            f"/download-service/files/activity/{int(act.external_id)}",
-            accept="application/zip, application/x-zip-compressed, application/octet-stream",
-        )
-        streams = parse_fit_streams(resp.content)
+        streams = parse_fit_streams(self._download_fit(athlete, act.external_id))
         if not streams:
             return {}
         planned = self.db.get_workout_for_date(athlete.athlete_id, act.run_date)

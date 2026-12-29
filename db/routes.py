@@ -300,3 +300,45 @@ class RoutesMixin:
                 (athlete_id, limit),
             ).fetchall()
         return [self._row_to_route_dict(r) for r in rows]
+
+    # --- GPS history of past runs (input for the local route planner) ---
+
+    def save_run_track(self, athlete_id: str, external_id: str, run_date: date, path: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO run_tracks (athlete_id, external_id, run_date, path) VALUES (?,?,?,?)",
+                (athlete_id, external_id, run_date.isoformat(), path),
+            )
+
+    def list_run_track_ids(self, athlete_id: str) -> set[str]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT external_id FROM run_tracks WHERE athlete_id = ?", (athlete_id,)).fetchall()
+        return {r["external_id"] for r in rows}
+
+    def list_run_tracks(self, athlete_id: str) -> list[tuple[date, str]]:
+        """(run date, Polyline5) of every run with GPS."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT run_date, path FROM run_tracks WHERE athlete_id = ? AND path != '' ORDER BY run_date",
+                (athlete_id,),
+            ).fetchall()
+        return [(date.fromisoformat(r["run_date"]), r["path"]) for r in rows]
+
+    def delete_run_tracks(self, athlete_id: str) -> int:
+        with self.connect() as conn:
+            return int(conn.execute("DELETE FROM run_tracks WHERE athlete_id = ?", (athlete_id,)).rowcount or 0)
+
+    def list_selected_route_paths(
+        self, athlete_id: str, start_date: date, end_date: date, exclude_date: date
+    ) -> list[tuple[date, str]]:
+        """(date, Polyline5) of the routes chosen for other days in a period."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT scheduled_date, encoded_path FROM workout_routes
+                WHERE athlete_id = ? AND is_selected = 1 AND encoded_path != ''
+                  AND scheduled_date BETWEEN ? AND ? AND scheduled_date != ?
+                """,
+                (athlete_id, start_date.isoformat(), end_date.isoformat(), exclude_date.isoformat()),
+            ).fetchall()
+        return [(date.fromisoformat(r["scheduled_date"]), r["encoded_path"]) for r in rows]

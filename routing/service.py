@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date
+import gc
+from datetime import date, timedelta
 from typing import Any
 
 from config import Settings
 from db import Database
-from models import Athlete
+from models import Athlete, PlannedWorkout
+from routing.elevation import ElevationStore
 from routing.exporters import (
     GarminCourseExporter,
     GpxExporter,
@@ -23,10 +25,10 @@ from routing.joint import (
     find_branch_split_point,
     pick_best_solo_extension,
 )
+from routing.local_planner import REST_DAYS, ROUTE_STYLES, STYLE_MIXED, LocalPlanner, PlannerSession, _PLAN_LOCK
 from routing.models import GeneratedRoute, RouteExporter, StartLocation
-from routing.osm_features import LocalOsmEnvIndex
-from routing.valhalla import DEFAULT_VALHALLA_URL, ValhallaRouter
-
+from routing.map_tiles import DEFAULT_TILE_URL, TileStore
+from routing.osm_area import DEFAULT_OVERPASS_URL, OsmAreaStore
 
 class RouteService:
     """Standalone routing domain service (mirrors `coach.service.CoachService`).
@@ -41,20 +43,16 @@ class RouteService:
         db: Database,
         settings: Settings | None = None,
         *,
-        router: ValhallaRouter | None = None,
         exporters: list[RouteExporter] | None = None,
         garmin_client: Any = None,
     ) -> None:
         self.db = db
         self.settings = settings
-        valhalla_url = getattr(settings, "valhalla_base_url", "") if settings else ""
-        fallback_url = getattr(settings, "valhalla_fallback_url", DEFAULT_VALHALLA_URL) if settings else DEFAULT_VALHALLA_URL
-        osm_env_path = getattr(settings, "osm_env_db_path", None) if settings else None
-        osm_env = LocalOsmEnvIndex(osm_env_path) if osm_env_path else None
-        self.router = router or ValhallaRouter(
-            base_url=valhalla_url or DEFAULT_VALHALLA_URL,
-            fallback_url=fallback_url or DEFAULT_VALHALLA_URL,
-            osm_env=osm_env,
+        overpass_url = getattr(settings, "overpass_url", "") if settings else ""
+        self.tiles = TileStore(db.db_path.parent / "tiles", getattr(settings, "tile_url", "") or DEFAULT_TILE_URL)
+        self.planner = LocalPlanner(
+            OsmAreaStore(db.db_path.parent / "osm", overpass_url or DEFAULT_OVERPASS_URL),
+            elevation=ElevationStore(db.db_path.parent / "elevation"),
         )
 
         if exporters is not None:
@@ -104,7 +102,8 @@ class RouteService:
         gm = self.garmin_exporter
         return bool(gm and gm.is_available_for(athlete))
 
-    def resolve_start_location(self, athlete: Athlete, preset_name: str = "") -> StartLocation:
+    @staticmethod
+    def resolve_start_location(athlete: Athlete, preset_name: str = "") -> StartLocation:
         """Resolve start (lat, lon, name) from explicit preset, saved preferences, or weather coords."""
         prefs = athlete.preferences
         if preset_name:
@@ -202,6 +201,7 @@ class RouteService:
         count: int = 3,
         preferred_bearing: float | None = None,
         seed: int | None = None,
+        dark: bool | None = None,
     ) -> list[dict[str, Any]]:
         """Generate synchronized figure-8 routes for a Joint Run day.
 
@@ -228,176 +228,47 @@ class RouteService:
         short_m = max(1800.0, float(short_w.estimated_distance_m or 5000.0))
         long_m = max(short_m, float(long_w.estimated_distance_m or short_m))
 
-        # Clean up any previously pushed non-favorite cloud routes for BOTH partners
-        self._cleanup_cloud_routes_for_date(short_ath, scheduled_date)
-        self._cleanup_cloud_routes_for_date(long_ath, scheduled_date)
-
-        recent_bearings = self.db.list_recent_route_bearings(requester.athlete_id, limit=4)
-        recent_tracks = [
-            decode_polyline5(ep)
-            for ep in self.db.list_recent_selected_paths(
-                requester.athlete_id, exclude_date=scheduled_date, limit=4
-            )
-            if ep
-        ]
         needs_solo = (long_m - short_m) >= MIN_SOLO_EXTENSION_M
-
-        # Run shared-loop generation first, then branch extensions sequentially
-        # (avoids public Valhalla HTTP 429 bursts while keeping shared loops high-quality).
-        gen_kwargs: dict[str, Any] = {
-            "start_lat": start.lat,
-            "start_lon": start.lon,
-            "target_distance_m": short_m,
-            "intensity_bucket": short_w.intensity_bucket or "easy",
-            "count": count,
-            "seed": seed,
-            "recent_bearings": recent_bearings,
-            "preferred_bearing": preferred_bearing,
-        }
-        if recent_tracks:
-            gen_kwargs["recent_tracks"] = recent_tracks
-        try:
-            shared_candidates = self.router.generate_candidates(**gen_kwargs)
-        except TypeError:
-            gen_kwargs.pop("recent_tracks", None)
-            shared_candidates = self.router.generate_candidates(**gen_kwargs)
+        # The map only has to cover the shared loop and the way home after the split
+        session = self._planner_session(
+            requester, scheduled_date, start, max(short_m, long_m - 0.6 * short_m), seed, dark
+        )
+        shared_candidates = session.loops(
+            short_m, self._route_kind(short_w), count=count, preferred_bearing=preferred_bearing
+        )
         if not shared_candidates:
-            raise RuntimeError("Kon geen geschikte samenlooproutes genereren via OpenStreetMap/Valhalla.")
+            raise RuntimeError("Geen geschikte samenlooproutes gevonden. Probeer een andere richting of startplek.")
 
-        short_routes: list[GeneratedRoute] = []
-        long_routes: list[GeneratedRoute] = []
+        paired_built: list[tuple[GeneratedRoute, GeneratedRoute]] = []
         fallback_solo_pool: list[GeneratedRoute] | None = None
 
-        # Pre-fetch ONE cached 360-degree rural ring around Start for remote FOSSGIS branch extensions
-        # (local N100 router builds a cached 2-ring isochrone anchor pool inside generate_branch_extension)
-        is_local_router = bool(getattr(self.router, "is_local", False))
-        shared_branch_sectors: list[dict[str, Any]] | None = None
-        if needs_solo and not is_local_router and hasattr(self.router, "locate_rural_ring"):
-            est_rem = max(1200.0, long_m - short_m * 0.85)
-            ring_d = max(400.0, min(est_rem * 0.28, max(est_rem - 450.0, 1100.0) * 0.28))
-            try:
-                shared_branch_sectors = self.router.locate_rural_ring(
-                    start.lat, start.lon, ring_dist_m=ring_d, n_sectors=16
-                )
-            except Exception:
-                shared_branch_sectors = None
-
-        pending_pairs: list[tuple[GeneratedRoute, GeneratedRoute | None, int | None]] = []
-        branch_needing_elev: list[GeneratedRoute] = []
-
-        # Pass 1: Primary mode — branch-out directly from P_split (where partner starts cooling down)
-        # -> Longer runner NEVER passes home twice and explores fresh non-overlapping roads!
         for idx, sh in enumerate(shared_candidates):
             solo_choice: GeneratedRoute | None = None
             split_idx: int | None = None
             if needs_solo:
+                # Primary mode: Branch-out directly from P_split (where partner starts cooling down)
+                # -> Longer runner NEVER passes home twice and explores fresh non-overlapping roads!
                 target_split_m = estimate_shared_portion_m(short_w, long_w, sh.distance_m)
-                can_branch = target_split_m < (sh.distance_m - 120.0)
-                if can_branch and hasattr(self.router, "generate_branch_extension"):
-                    # Local N100 mode: if primary split point produces a U-turn/reversal or weak score,
-                    # try up to 2 nearby distinct intersections along the shared loop (~150ms extra)!
-                    split_offsets = (0.0, -240.0, 200.0) if is_local_router else (0.0,)
-                    tried_s_idx: list[int] = []
-                    best_branch_rank: tuple[bool, float] | None = None
-                    for off_i, off_m in enumerate(split_offsets):
-                        cand_target_m = target_split_m + off_m
-                        s_idx, s_pt, actual_split_m, split_hdg = find_branch_split_point(sh, cand_target_m)
-                        if any(abs(s_idx - prev_i) <= 3 for prev_i in tried_s_idx):
-                            continue
-                        tried_s_idx.append(s_idx)
-                        rem_branch_m = long_m - actual_split_m
-                        if rem_branch_m < MIN_SOLO_EXTENSION_M:
-                            continue
-                        sh_prefix_pts = [(float(p["Lat"]), float(p["Lon"])) for p in sh.track[: s_idx + 1]]
-                        kwargs_branch: dict[str, Any] = {
-                            "split_lat": s_pt[0],
-                            "split_lon": s_pt[1],
-                            "home_lat": start.lat,
-                            "home_lon": start.lon,
-                            "target_solo_m": rem_branch_m,
-                            "shared_prefix_pts": sh_prefix_pts,
-                            "shared_bearing_deg": sh.bearing_deg,
-                            "split_heading_deg": split_hdg,
-                            "intensity_bucket": long_w.intensity_bucket or "easy",
-                            "seed": ((seed + 97 + idx + off_i * 17) if seed is not None else None),
-                        }
-                        try:
-                            cand_solo = self.router.generate_branch_extension(
-                                **kwargs_branch,
-                                rural_sectors=shared_branch_sectors,
-                                skip_elevation=True,
-                            )
-                        except TypeError:
-                            cand_solo = self.router.generate_branch_extension(**kwargs_branch)
-                        if cand_solo is None:
-                            continue
-                        if not is_local_router:
-                            solo_choice = cand_solo
-                            split_idx = s_idx
-                            break
-                        # Evaluate actual stitched cleanliness (catches split-junction U-turns too!)
-                        _, preview_lg = build_joint_route_pair(
-                            sh,
-                            cand_solo,
-                            short_athlete_name=short_ath.name,
-                            long_athlete_name=long_ath.name,
-                            long_target_distance_m=long_m,
-                            split_index_on_shared=s_idx,
-                        )
-                        pm = preview_lg.metrics or {}
-                        cand_clean = (
-                            int(pm.get("u_turns", 0)) == 0
-                            and int(pm.get("geo_reversals", 0)) == 0
-                            and int(pm.get("mid_overlap_m", 0)) <= 125
-                        )
-                        cand_rank = (cand_clean, float(preview_lg.quality_score))
-                        if best_branch_rank is None or cand_rank > best_branch_rank:
-                            best_branch_rank = cand_rank
-                            solo_choice = cand_solo
-                            split_idx = s_idx
-                        # Stop immediately if first split point already produced a clean, strong branch
-                        if cand_clean and float(preview_lg.quality_score) >= 68.0:
-                            break
+                s_idx, s_pt, actual_split_m, split_hdg = find_branch_split_point(sh, target_split_m)
+                rem_branch_m = long_m - actual_split_m
+                # When both run the short workout to the end, the split is at home: no branch, a second loop
+                if target_split_m < sh.distance_m - 120.0 and rem_branch_m >= MIN_SOLO_EXTENSION_M:
+                    sh_prefix_pts = [(float(p["Lat"]), float(p["Lon"])) for p in sh.track[: s_idx + 1]]
+                    solo_choice = session.branch(s_pt, split_hdg, sh_prefix_pts, rem_branch_m, self._route_kind(long_w))
                     if solo_choice is not None:
-                        branch_needing_elev.append(solo_choice)
-            pending_pairs.append((sh, solo_choice, split_idx))
+                        split_idx = s_idx
 
-        # Pass 2: Expensive figure-8 fallback ONLY if fewer than 2 clean branch pairs were found
-        # (never waste +35s generating a mediocre figure-8 #3 when 2 clean branch-outs already exist!)
-        if needs_solo:
-            branch_ok = sum(1 for _, solo, _ in pending_pairs if solo is not None)
-            if branch_ok < min(2, len(pending_pairs)):
-                avg_shared_m = sum(r.distance_m for r in shared_candidates) / len(shared_candidates)
-                solo_target_m = max(1400.0, long_m - avg_shared_m)
-                fallback_solo_pool = self.router.generate_candidates(
-                    start_lat=start.lat,
-                    start_lon=start.lon,
-                    target_distance_m=solo_target_m,
-                    intensity_bucket=long_w.intensity_bucket or "easy",
-                    count=count,
-                    seed=((seed + 211) if seed is not None else None),
-                    fast_mode=True,
-                )
-                if fallback_solo_pool:
-                    patched: list[tuple[GeneratedRoute, GeneratedRoute | None, int | None]] = []
-                    for sh, solo, sp_i in pending_pairs:
-                        if solo is None and (long_m - sh.distance_m) >= MIN_SOLO_EXTENSION_M:
-                            solo = pick_best_solo_extension(sh, fallback_solo_pool, long_m)
-                        patched.append((sh, solo, sp_i))
-                    pending_pairs = patched
-            elif branch_ok < len(pending_pairs):
-                # Keep only the clean branch pairs (skip the unbranched shared loop whose distance misses long_m)
-                pending_pairs = [p for p in pending_pairs if p[1] is not None]
+                # Fallback to figure-8 second loop only if branch-out could not find a clean arc
+                if solo_choice is None and (long_m - sh.distance_m) >= MIN_SOLO_EXTENSION_M:
+                    if fallback_solo_pool is None:
+                        avg_shared_m = sum(r.distance_m for r in shared_candidates) / len(shared_candidates)
+                        solo_target_m = max(1400.0, long_m - avg_shared_m)
+                        fallback_solo_pool = session.loops(
+                            solo_target_m, self._route_kind(long_w), count=max(4, count + 1), budget_s=8.0
+                        )
+                    if fallback_solo_pool:
+                        solo_choice = pick_best_solo_extension(sh, fallback_solo_pool, long_m)
 
-        # Fetch elevation for all branch arcs in ONE single batched /height HTTP call
-        if branch_needing_elev and hasattr(self.router, "fetch_elevations_for_routes"):
-            try:
-                self.router.fetch_elevations_for_routes(branch_needing_elev)
-            except Exception:
-                pass
-
-        paired_built: list[tuple[GeneratedRoute, GeneratedRoute]] = []
-        for sh, solo_choice, split_idx in pending_pairs:
             sh_rt, lg_rt = build_joint_route_pair(
                 sh,
                 solo_choice,
@@ -406,6 +277,7 @@ class RouteService:
                 long_target_distance_m=long_m,
                 split_index_on_shared=split_idx,
             )
+            sh_rt.metrics["dark"] = lg_rt.metrics["dark"] = session.dark
             paired_built.append((sh_rt, lg_rt))
 
         # Rank paired options by combined quality for BOTH runners (clean, on-target branch-outs first!)
@@ -432,9 +304,12 @@ class RouteService:
             return (both_clean, on_target, blended)
 
         paired_built.sort(key=_pair_rank, reverse=True)
-        for sh_rt, lg_rt in paired_built:
-            short_routes.append(sh_rt)
-            long_routes.append(lg_rt)
+        short_routes = [p[0] for p in paired_built]
+        long_routes = [p[1] for p in paired_built]
+
+        # Clean up any previously pushed non-favorite cloud routes for BOTH partners
+        self._cleanup_cloud_routes_for_date(short_ath, scheduled_date)
+        self._cleanup_cloud_routes_for_date(long_ath, scheduled_date)
 
         short_saved = self.db.replace_workout_routes(
             athlete_id=short_ath.athlete_id,
@@ -505,8 +380,12 @@ class RouteService:
         start_lat: float | None = None,
         start_lon: float | None = None,
         start_name: str = "",
+        dark: bool | None = None,
     ) -> list[dict[str, Any]]:
-        """Generate `count` scored running loops for a planned workout and persist them."""
+        """Generate `count` scored running loops for a planned workout and persist them.
+
+        `dark` avoids unlit paths; None = decide from the date and the athlete's usual running hour.
+        """
         athlete = self.db.get_athlete(athlete_id)
         if not athlete:
             raise ValueError(f"Onbekende atleet: {athlete_id}")
@@ -530,52 +409,39 @@ class RouteService:
                 partner = self.db.get_athlete(partner_id)
                 partner_w = self.db.get_workout_for_date(partner_id, scheduled_date) if partner else None
                 if partner and partner_w and partner_w.status in ("planned", "completed"):
-                    return self._generate_joint_for_workout(
-                        requester=athlete,
-                        partner=partner,
-                        req_w=w,
-                        partner_w=partner_w,
-                        scheduled_date=scheduled_date,
-                        start=start,
-                        count=count,
-                        preferred_bearing=preferred_bearing,
-                        seed=seed,
-                    )
+                    with _PLAN_LOCK:
+                        try:
+                            return self._generate_joint_for_workout(
+                                requester=athlete,
+                                partner=partner,
+                                req_w=w,
+                                partner_w=partner_w,
+                                scheduled_date=scheduled_date,
+                                start=start,
+                                count=count,
+                                preferred_bearing=preferred_bearing,
+                                seed=seed,
+                                dark=dark,
+                            )
+                        finally:
+                            gc.collect()
 
         target_m = float(distance_override_m or (w.estimated_distance_m if w else 7000))
-        bucket = w.intensity_bucket if w else "easy"
-        recent_bearings = self.db.list_recent_route_bearings(athlete_id, limit=4)
-        recent_tracks = [
-            decode_polyline5(ep)
-            for ep in self.db.list_recent_selected_paths(
-                athlete_id, exclude_date=scheduled_date, limit=4
-            )
-            if ep
-        ]
-
-        # Clean up any previously pushed (non-favorite) RunGo or Garmin routes for this date
-        self._cleanup_cloud_routes_for_date(athlete, scheduled_date)
-
-        solo_kwargs: dict[str, Any] = {
-            "start_lat": start.lat,
-            "start_lon": start.lon,
-            "target_distance_m": target_m,
-            "intensity_bucket": bucket,
-            "count": count,
-            "seed": seed,
-            "recent_bearings": recent_bearings,
-            "preferred_bearing": preferred_bearing,
-        }
-        if recent_tracks:
-            solo_kwargs["recent_tracks"] = recent_tracks
-        try:
-            candidates = self.router.generate_candidates(**solo_kwargs)
-        except TypeError:
-            solo_kwargs.pop("recent_tracks", None)
-            candidates = self.router.generate_candidates(**solo_kwargs)
+        with _PLAN_LOCK:
+            try:
+                session = self._planner_session(athlete, scheduled_date, start, target_m, seed, dark)
+                candidates = session.loops(target_m, self._route_kind(w), count=count, preferred_bearing=preferred_bearing)
+                dark_flag = session.dark
+            finally:
+                session = None  # release graph before GC
+                gc.collect()
+        for c in candidates:
+            c.metrics["dark"] = dark_flag
         if not candidates:
-            raise RuntimeError("Kon geen geschikte hardlooproutes genereren via OpenStreetMap/Valhalla.")
+            raise RuntimeError("Geen geschikte hardlooproutes gevonden. Probeer een andere richting of startplek.")
 
+        # Only now remove previously pushed (non-favorite) RunGo or Garmin routes for this date
+        self._cleanup_cloud_routes_for_date(athlete, scheduled_date)
         saved = self.db.replace_workout_routes(
             athlete_id=athlete_id,
             scheduled_date=scheduled_date,
@@ -592,6 +458,45 @@ class RouteService:
             athlete_id,
         )
         return saved
+
+    @staticmethod
+    def _route_kind(w: PlannedWorkout | None) -> str:
+        if w and w.intensity_bucket in ("hard", "moderate"):
+            return "fast"
+        return "long" if w and w.workout_type.upper().startswith("LONG_RUN") else "easy"
+
+    @staticmethod
+    def expects_dark(athlete: Athlete, day: date, start: StartLocation, tz_name: str = "") -> bool:
+        """Default to daylight routes (buitengebied); athletes can toggle 'In het donker' per workout."""
+        return False
+
+    def _planner_session(
+        self,
+        athlete: Athlete,
+        scheduled_date: date,
+        start: StartLocation,
+        max_target_m: float,
+        seed: int | None,
+        dark: bool | None = None,
+    ) -> PlannerSession:
+        """Planner around `start` with this athlete's preference, run history and routes for other days."""
+        prefs = athlete.preferences
+        if dark is None:
+            dark = self.expects_dark(athlete, scheduled_date, start, getattr(self.settings, "timezone", ""))
+        aid = athlete.athlete_id
+        runs = self.db.list_run_tracks(aid) if prefs.route_history else []
+        other_days = self.db.list_selected_route_paths(
+            aid, scheduled_date - timedelta(days=REST_DAYS), scheduled_date + timedelta(days=REST_DAYS), scheduled_date
+        )
+        return self.planner.session(
+            (start.lat, start.lon),
+            max_target_m,
+            style=prefs.route_style if prefs.route_style in ROUTE_STYLES else STYLE_MIXED,
+            dark=dark,
+            runs=[(max(0, (scheduled_date - d).days), decode_polyline5(p)) for d, p in runs],
+            planned=[(abs((scheduled_date - d).days), decode_polyline5(p)) for d, p in other_days],
+            seed=seed,
+        )
 
     def export_file(
         self,
@@ -778,7 +683,11 @@ class RouteService:
             or partner_stale
             or abs(existing["target_distance_m"] - w.estimated_distance_m) > max(300.0, w.estimated_distance_m * 0.06)
         ):
-            routes = self.generate_for_workout(athlete_id, scheduled_date, count=3)
+            # A changed distance needs a new route, from the start the athlete picked for this day
+            start = {k: existing[k] for k in ("start_lat", "start_lon", "start_name")} if existing else {}
+            if existing:
+                start["dark"] = (existing.get("metrics") or {}).get("dark")
+            routes = self.generate_for_workout(athlete_id, scheduled_date, count=3, **start)
             existing = routes[0] if routes else None
         if existing and athlete.preferences.rungo_auto_push:
             if self.is_rungo_enabled_for(athlete) and not existing.get("rungo_url"):

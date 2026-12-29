@@ -190,6 +190,7 @@ def _render_inline_day_panel(
             run_status = "preferred"
 
         max_m_val = str(ov.max_minutes) if (ov and ov.max_minutes is not None) else ""
+        min_m_val = str(ov.min_minutes) if (ov and ov.min_minutes is not None) else ""
         cur_type = (ov.requested_workout_type if ov else "") or "auto"
 
         if has_match_ov:
@@ -268,10 +269,14 @@ def _render_inline_day_panel(
               <label><input type="radio" name="run_setting" value="blocked" {'checked' if run_status == 'blocked' else ''}><span class="is-r">✕ Niet lopen</span></label>
             </div>
 
-            <div class="tao-edit-2col">
+            <div class="tao-edit-row">
               <div>
-                <label class="fld">Max duur (min)</label>
-                <input class="tnum" type="number" name="max_minutes" min="15" max="180" step="5" value="{max_m_val}" placeholder="Auto">
+                <label class="fld">Min duur</label>
+                <input class="tnum" title="Minimale duur in minuten" type="number" name="min_minutes" min="15" max="180" step="1" value="{min_m_val}" placeholder="min.">
+              </div>
+              <div>
+                <label class="fld">Max duur</label>
+                <input class="tnum" title="Maximale duur in minuten" type="number" name="max_minutes" min="15" max="180" step="1" value="{max_m_val}" placeholder="min.">
               </div>
               <div>
                 <label class="fld">Type training</label>
@@ -708,6 +713,63 @@ def render_planning_view(
     )
     ov_badge_txt = f"{active_ov_count} uitzondering{'' if active_ov_count == 1 else 'en'}"
 
+    return f"""
+    <!-- Authentic TrainAsONE 2-Week Calendar Strip (Unlimited History + Live Inline Day View) -->
+    <div class="tao-card tao-cal-card" id="tao-calendar-widget"
+         data-athlete-id="{aid}"
+         data-today="{today.isoformat()}"
+         data-window-start="{cal_payload['window_start']}"
+         data-current-week="{week_start.isoformat()}"
+         data-min-week="{min_week_start.isoformat()}"
+         data-max-end="{max_week_end.isoformat()}"
+         data-mode="2weeks">
+      <div class="tcal-header">
+        <button type="button" class="tcal-nav-btn" id="tcal-prev" aria-label="Vorige periode" title="Terug in de tijd">‹</button>
+        <h2 id="tcal-month-title" class="tcal-month-title">{esc(cal_payload['title'])}</h2>
+        <div class="tcal-right-tools">
+          <button type="button" class="tcal-mode-btn" id="tcal-mode-toggle" title="Wissel tussen 2 weken, 3 weken en 1 week">2 Weken</button>
+          <button type="button" class="tcal-nav-btn" id="tcal-next" aria-label="Volgende periode" title="Vooruit in de tijd">›</button>
+        </div>
+      </div>
+      <div class="tcal-subtools">
+        <button type="button" class="tcal-today-btn" id="tcal-today-btn" style="display:none" title="Spring direct terug naar vandaag">↩ Vandaag</button>
+        <span class="pill {'pill-brand' if active_ov_count else 'pill-neutral'} tnum">{ov_badge_txt}</span>
+        {f'<form method="post" action="/actions/clear_overrides" style="margin:0"><input type="hidden" name="athlete_id" value="{aid}"><button class="btn btn-danger-soft btn-sm" type="submit" title="Wis alle eenmalige wijzigingen">Wis uitz.</button></form>' if active_ov_count else ''}
+      </div>
+
+      <div class="tcal-dow-row">{dow_headers}</div>
+      <div class="tcal-weeks-wrap" id="tcal-weeks-wrap">{cal_payload['weeks_html']}</div>
+      <div class="tcal-legend">
+        <span><i class="tcal-leg-today"></i> Vandaag</span>
+        <span><i class="tcal-leg-dot is-ok"></i> Beschikbaar</span>
+        <span><i class="tcal-leg-dot is-no"></i> Geen loop</span>
+        <span><i class="tcal-leg-run">{icon('runner')}</i> Gelopen</span>
+      </div>
+
+      <!-- Instant Selected Day Stage (Completed Runs / Adherence / Workout Steps / Per-Day Controls) -->
+      <div class="tao-day-stage" id="tao-day-stage">
+        {cal_payload['panels_html']}
+      </div>
+    </div>
+
+    {joint_planner_html}
+
+    <p class="cal-prefs-link"><a href="/?athlete={aid}&amp;tab=settings&amp;section=training">{icon('settings')} Vast weekrooster, doel en trainingsstijl aanpassen</a></p>"""
+
+
+def _hour_options(current: int, first: int) -> str:
+    return "".join(
+        f"<option value='{h}'{' selected' if h == current else ''}>{h:02d}:00</option>" for h in range(first, 23)
+    )
+
+
+def render_training_settings(athlete: Athlete) -> str:
+    """Settings page "Training": fixed week, goal, style, usual running time and football."""
+    pref_set = set(athlete.preferences.preferred_days)
+    unavail_set = set(athlete.preferences.unavailable_weekdays)
+    ext = athlete.preferences.external_sport
+    aid = esc(athlete.athlete_id)
+
     # ---- Fixed Mon-Sun Matrix & Preferences (below TAO Calendar) ----
     day_rows_html: list[str] = []
     open_count = 0
@@ -740,9 +802,11 @@ def render_planning_view(
             f"<label><input type='radio' name='day_status_{wd}' value='unavailable' {'checked' if st == 'unavailable' else ''}><span class='s-off'>Vrij</span></label>"
             f"</div>"
             f"<div class='min-field'>"
-            f"<span>Max duur</span>"
-            f"<input class='tnum' type='number' name='max_min_{wd}' min='15' max='180' step='5' value='{max_val}' placeholder='Auto'>"
-            f"<span>min</span>"
+            f"<span>Min</span>"
+            f"<input class='tnum' type='number' name='min_min_{wd}' min='15' max='180' step='1' value='{athlete.preferences.min_minutes_by_day.get(wd, '')}' placeholder='Auto' title='Minimale duur in minuten'>"
+            f"<span>Runner A</span>"
+            f"<input class='tnum' type='number' name='max_min_{wd}' min='15' max='180' step='1' title='Maximale duur in minuten' value='{max_val}' placeholder='Auto'>"
+            f"<span>minuten</span>"
             f"</div>"
             f"</div>"
         )
@@ -869,46 +933,6 @@ def render_planning_view(
     </div>"""
 
     return f"""
-    <!-- Authentic TrainAsONE 2-Week Calendar Strip (Unlimited History + Live Inline Day View) -->
-    <div class="tao-card tao-cal-card" id="tao-calendar-widget"
-         data-athlete-id="{aid}"
-         data-today="{today.isoformat()}"
-         data-window-start="{cal_payload['window_start']}"
-         data-current-week="{week_start.isoformat()}"
-         data-min-week="{min_week_start.isoformat()}"
-         data-max-end="{max_week_end.isoformat()}"
-         data-mode="2weeks">
-      <div class="tcal-header">
-        <button type="button" class="tcal-nav-btn" id="tcal-prev" aria-label="Vorige periode" title="Terug in de tijd">‹</button>
-        <h2 id="tcal-month-title" class="tcal-month-title">{esc(cal_payload['title'])}</h2>
-        <div class="tcal-right-tools">
-          <button type="button" class="tcal-mode-btn" id="tcal-mode-toggle" title="Wissel tussen 2 weken, 3 weken en 1 week">2 Weken</button>
-          <button type="button" class="tcal-nav-btn" id="tcal-next" aria-label="Volgende periode" title="Vooruit in de tijd">›</button>
-        </div>
-      </div>
-      <div class="tcal-subtools">
-        <button type="button" class="tcal-today-btn" id="tcal-today-btn" style="display:none" title="Spring direct terug naar vandaag">↩ Vandaag</button>
-        <span class="pill {'pill-brand' if active_ov_count else 'pill-neutral'} tnum">{ov_badge_txt}</span>
-        {f'<form method="post" action="/actions/clear_overrides" style="margin:0"><input type="hidden" name="athlete_id" value="{aid}"><button class="btn btn-danger-soft btn-sm" type="submit" title="Wis alle eenmalige wijzigingen">Wis uitz.</button></form>' if active_ov_count else ''}
-      </div>
-
-      <div class="tcal-dow-row">{dow_headers}</div>
-      <div class="tcal-weeks-wrap" id="tcal-weeks-wrap">{cal_payload['weeks_html']}</div>
-      <div class="tcal-legend">
-        <span><i class="tcal-leg-today"></i> Vandaag</span>
-        <span><i class="tcal-leg-dot is-ok"></i> Beschikbaar</span>
-        <span><i class="tcal-leg-dot is-no"></i> Geen loop</span>
-        <span><i class="tcal-leg-run">{icon('runner')}</i> Gelopen</span>
-      </div>
-
-      <!-- Instant Selected Day Stage (Completed Runs / Adherence / Workout Steps / Per-Day Controls) -->
-      <div class="tao-day-stage" id="tao-day-stage">
-        {cal_payload['panels_html']}
-      </div>
-    </div>
-
-    {joint_planner_html}
-
     <form method="post" action="/actions/preferences">
       <input type="hidden" name="athlete_id" value="{aid}">
       <input type="hidden" name="return_tab" value="schedule">
@@ -917,7 +941,7 @@ def render_planning_view(
         <div class="card-head">
           <div>
             <h2 class="card-title">Vast weekrooster (Maandag t/m Zondag)</h2>
-            <p class="card-sub">Geef je standaard beschikbaarheid aan. Laat <strong>Max duur</strong> leeg (Auto) zodat het algoritme zelf de optimale trainingsduur bepaalt.</p>
+            <p class="card-sub">Wanneer kun je lopen, en hoe lang? Leeg = RunCoach kiest de duur. Een minimum geldt alleen als er die dag een training staat, en vervalt als je lichaam rust nodig heeft.</p>
           </div>
           <span id="avail-counter" class="pill pill-neutral tnum">{open_count} open · {pref_count} voorkeur</span>
         </div>
@@ -949,7 +973,7 @@ def render_planning_view(
 
         <div class="tao-card" style="display:flex;flex-direction:column;justify-content:space-between">
           <div>
-            <h2 class="card-title" style="margin-bottom:14px">Trainingsdoel &amp; Agenda-tijden</h2>
+            <h2 class="card-title" style="margin-bottom:14px">Doel &amp; tijden</h2>
 
             <label class="fld">Doel</label>
             <select name="goal_type">{goal_opts}</select>
@@ -957,14 +981,15 @@ def render_planning_view(
             <label class="fld">Naam van wedstrijd (optioneel)</label>
             <input type="text" name="race_name" value="{esc(goal.race_name)}" placeholder="Bijv. Eindhoven Halve Marathon">
 
-            <label class="fld">Wedstrijddatum (optioneel — activeert automatische taper)</label>
+            <label class="fld">Wedstrijddatum (optioneel; je schema bouwt er vanzelf naartoe af)</label>
             <input type="date" name="race_date" value="{goal.race_date.isoformat() if goal.race_date else ''}">
 
-            <label class="fld">Standaard startuur in iOS Agenda (doordeweeks / weekend)</label>
+            <label class="fld">Hoe laat loop je meestal?</label>
             <div class="grid-2" style="gap:10px">
-              <input class="tnum" type="number" name="preferred_workout_hour" min="5" max="22" value="{athlete.preferences.preferred_workout_hour}">
-              <input class="tnum" type="number" name="weekend_workout_hour" min="6" max="22" value="{athlete.preferences.weekend_workout_hour}">
+              <div><span class="muted" style="font-size:12.5px">Doordeweeks</span><select name="preferred_workout_hour">{_hour_options(athlete.preferences.preferred_workout_hour, 5)}</select></div>
+              <div><span class="muted" style="font-size:12.5px">Weekend</span><select name="weekend_workout_hour">{_hour_options(athlete.preferences.weekend_workout_hour, 6)}</select></div>
             </div>
+            <p class="muted" style="font-size:12.5px;margin:6px 0 0">Op dit tijdstip komt de training in je agenda, welke app je ook gebruikt. Is het dan donker, dan kiest de route verlichte wegen.</p>
           </div>
 
           <button class="btn btn-navy btn-block" type="submit" style="margin-top:22px">Vast weekrooster &amp; voorkeuren opslaan</button>

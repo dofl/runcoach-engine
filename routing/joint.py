@@ -29,7 +29,7 @@ from routing.geometry import (
     track_similarity,
 )
 from routing.models import GeneratedRoute
-from routing.valhalla import _smooth_waypoint_chicanes
+from routing.turns import _smooth_waypoint_chicanes
 
 # Minimum remaining distance required before adding a dedicated second solo loop.
 # Below this threshold both athletes simply share the exact same loop.
@@ -450,17 +450,10 @@ def stitch_joint_route(
         "hairpins": int(real_geom["hairpins"]),
         "geo_reversals": int(real_spurs["geo_reversals"]),
         "busy_road_pct": _wavg("busy_road_pct", 0.0),
-        "rural_pct": _wavg("rural_pct", 0.0),
-        "residential_pct": _wavg("residential_pct", 0.0),
+        "green_pct": _wavg("green_pct", 0.0),
+        "wood_pct": _wavg("wood_pct", 0.0),
+        "nature_pct": _wavg("nature_pct", 0.0),
         "paved_pct": _wavg("paved_pct", 100.0),
-        "unpaved_pct": _wavg("unpaved_pct", 0.0),
-        "quiet_road_pct": _wavg("quiet_road_pct", 0.0),
-        "nature_pct": _wavg_opt("nature_pct"),
-        "water_pct": _wavg_opt("water_pct"),
-        "lit_pct": _wavg_opt("lit_pct"),
-        "traffic_signals": int(m_sh.get("traffic_signals") or 0) + int(m_so.get("traffic_signals") or 0),
-        "busy_crossings": int(m_sh.get("busy_crossings") or 0) + int(m_so.get("busy_crossings") or 0),
-        "backend": m_so.get("backend") or m_sh.get("backend"),
         "avg_leg_m": round(total_dist_m / max(1, n_turns + 1)),
         "turns_per_km": round(n_turns / max(0.5, total_dist_m / 1000.0), 2),
         "u_turns": int(real_spurs["wp_reversals"]),

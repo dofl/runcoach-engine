@@ -89,7 +89,7 @@ def dashboard():
     aid = requested_aid if can_access_athlete(user, requested_aid) else user["athlete_id"]
     msg = request.args.get("msg") or ""
     tab = request.args.get("tab") or "plan"
-    page = render_dashboard(svc, aid, session_user=user, flash_msg=msg, active_tab=tab)
+    page = render_dashboard(svc, aid, session_user=user, flash_msg=msg, active_tab=tab, section=request.args.get("section") or "")
     resp = Response(page.encode("utf-8"), status=200, content_type="text/html; charset=utf-8")
     resp.headers["Cache-Control"] = "no-store"
     return resp

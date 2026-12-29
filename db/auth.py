@@ -91,6 +91,13 @@ class AuthMixin:
         with self.connect() as conn:
             conn.execute("DELETE FROM sessions WHERE session_token = ?", (session_token,))
 
+    def delete_athlete_sessions(self, athlete_id: str) -> None:
+        """Log out every account of this athlete."""
+        with self.connect() as conn:
+            conn.execute(
+                "DELETE FROM sessions WHERE username IN (SELECT username FROM users WHERE athlete_id = ?)", (athlete_id,)
+            )
+
     def delete_user_sessions(self, username: str, except_token: str = "") -> None:
         """Invalidate all sessions for a user (e.g. after password change)."""
         uname = username.strip().lower()
