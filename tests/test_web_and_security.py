@@ -471,6 +471,11 @@ class WebAndSecurityTests(RunCoachTestCase):
                 self.assertEqual(r.status, 200)
                 self.assertIn("application/javascript", r.headers.get("Content-Type", ""))
                 self.assertIn("rc_theme", js_body)
+                # OSM tile policy: canonical host, Referer allowed despite the app-wide policy, attribution shown
+                self.assertIn("https://tile.openstreetmap.org/{z}/{x}/{y}.png", js_body)
+                self.assertIn("referrerPolicy: 'origin'", js_body)
+                self.assertIn("openstreetmap.org/copyright", js_body)
+                self.assertNotIn("attributionControl: false", js_body)
             try:
                 urlopen(f"{base}/static/../server.py")
                 self.fail("Path traversal should return 404")
