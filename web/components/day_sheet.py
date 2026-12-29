@@ -44,6 +44,8 @@ def render_day_sheet_template(
     routes: list[dict] | None = None,
     rungo_enabled: bool = False,
     garmin_enabled: bool = False,
+    joint_partner_name: str | None = None,
+    is_joint_day: bool = False,
 ) -> str:
     """Render a <template id=...> containing the unified slide-over panel for date `d`."""
     aid = esc(athlete.athlete_id)
@@ -53,7 +55,7 @@ def render_day_sheet_template(
     match_min = get_match_minutes_for_date(athlete.preferences, d)
     brk_name = get_active_break_name(athlete.preferences, d)
     unavail_set = set(athlete.preferences.unavailable_weekdays)
-    has_custom_ov = bool(ov_day or (d_iso in ext.date_overrides))
+    has_custom_ov = bool(ov_day or (d_iso in ext.date_overrides) or is_joint_day)
 
     # Current running override state
     if ov_day and ov_day.blocked:
@@ -193,6 +195,20 @@ def render_day_sheet_template(
         else ""
     )
 
+    joint_controls = ""
+    if joint_partner_name:
+        jp = esc(joint_partner_name)
+        joint_controls = (
+            f"<input type='hidden' name='has_joint_toggle' value='1'>"
+            f"<label class='tao-joint-toggle {'is-active' if is_joint_day else ''}'>"
+            f"<input type='checkbox' name='joint_run' value='1' {'checked' if is_joint_day else ''}>"
+            f"<span class='tao-joint-body'>"
+            f"<strong>Samen hardlopen met {jp}</strong>"
+            f"<span>Zelfde schema &amp; tempo tot de splitsing; de langere loper pakt direct een solo-vervolg op.</span>"
+            f"</span>"
+            f"</label>"
+        )
+
     settings_form = (
         f"<div class='sheet-divider'>"
         f"<div class='sheet-sec-title'>Specifieke instellingen voor deze dag</div>"
@@ -218,6 +234,7 @@ def render_day_sheet_template(
         f"<label><input type='radio' name='workout_focus' value='FILTER:INTERVALS' {'checked' if focus_state == 'FILTER:INTERVALS' else ''}><span>Intervallen / Tempo</span></label>"
         f"<label><input type='radio' name='workout_focus' value='LONG_RUN' {'checked' if focus_state == 'LONG_RUN' else ''}><span>Lange duurloop</span></label>"
         f"</div>"
+        f"{joint_controls}"
         f"{football_controls}"
         f"<button class='btn btn-primary btn-block' type='submit' style='margin-top:16px'>Opslaan &amp; schema herberekenen</button>"
         f"</form>"

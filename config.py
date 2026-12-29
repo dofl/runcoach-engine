@@ -113,6 +113,8 @@ class Settings:
     login_quick_users: tuple[tuple[str, str], ...] = ()
     tg_notify_bin: str = ""
     valhalla_base_url: str = "https://valhalla1.openstreetmap.de"
+    valhalla_fallback_url: str = "https://valhalla1.openstreetmap.de"
+    osm_env_db_path: Path = field(default_factory=lambda: BASE_DIR / "data" / "osm_env.sqlite")
     rungo_email: str = ""
     rungo_password: str = ""
     rungo_accounts: dict[str, tuple[str, str]] = field(default_factory=dict)
@@ -218,6 +220,12 @@ def get_settings() -> Settings:
         valhalla_base_url=os.environ.get(
             "RUNCOACH_VALHALLA_URL", "https://valhalla1.openstreetmap.de"
         ).strip().rstrip("/"),
+        valhalla_fallback_url=os.environ.get(
+            "RUNCOACH_VALHALLA_FALLBACK_URL", "https://valhalla1.openstreetmap.de"
+        ).strip().rstrip("/"),
+        osm_env_db_path=Path(
+            os.environ.get("RUNCOACH_OSM_ENV_DB", str(BASE_DIR / "data" / "osm_env.sqlite"))
+        ),
         rungo_email=os.environ.get("RUNCOACH_RUNGO_EMAIL", "").strip(),
         rungo_password=os.environ.get("RUNCOACH_RUNGO_PASSWORD", "").strip(),
         rungo_accounts=per_athlete_rungo,

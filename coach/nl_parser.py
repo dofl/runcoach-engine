@@ -108,6 +108,11 @@ def _extract_weekdays(text: str) -> list[str]:
 
 
 def _extract_target_date(low: str, today: date) -> date:
+    m_iso = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", low)
+    if m_iso:
+        resolved = _resolve_day_token(m_iso.group(1), today)
+        if resolved:
+            return resolved
     for tok in ("overmorgen", "morgen", "vandaag", *FULL_DAY_NAMES, *SHORT_SAFE_DAYS):
         if re.search(rf"\b{tok}\b", low):
             resolved = _resolve_day_token(tok, today)
@@ -208,6 +213,15 @@ def parse_dutch_message(text: str, today: date | None = None) -> ParsedIntent:
         if 10 <= mins <= 240:
             target_d = _extract_target_date(low, today)
             return ParsedIntent("max_minutes", {"target_date": target_d, "minutes": mins})
+
+    if any(k in low for k in ("samenlopen", "samen lopen", "samen hardlopen", "samen rennen", "samenloop", "apart lopen")):
+        target_d = _extract_target_date(low, today)
+        disable = (
+            "apart lopen" in low
+            or any(k in low for k in ("niet samen", "geen samen", "uitzetten", "uit ", "annuleer", "stop samen", "toch niet"))
+            or low.endswith(" uit")
+        )
+        return ParsedIntent("joint_run", {"target_date": target_d, "enabled": not disable})
 
     if any(k in low for k in ("kan niet", "niet lopen", "geen tijd", "sla ", "overslaan", "druk", "lukt niet", "rustdag")):
         target_d = _extract_target_date(low, today)

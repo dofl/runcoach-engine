@@ -26,7 +26,7 @@
           {% endfor %}
         </div>
         {% endif %}
-        <button type="button" class="nav-icon-btn sq mobile-only-btn" data-view-target="notifications" data-athlete-id="{{ athlete.athlete_id }}" title="AI Coach &amp; Meldingen">{{ icon('coach_ai') }}{% if unread_notifs > 0 %}<span class="notif-badge" style="display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;margin-left:4px">{{ unread_notifs }}</span>{% endif %}</button>
+        <button type="button" class="nav-icon-btn sq mobile-only-btn" data-view-target="notifications" data-athlete-id="{{ athlete.athlete_id }}" title="AI Coach &amp; Meldingen">{{ icon('coach_ai') }}{% if unread_notifs > 0 %}<span class="notif-badge" style="display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:#ef4444;color:#fff;font-size:10px;font-weight:800">{{ unread_notifs }}</span>{% endif %}</button>
         <button type="button" class="nav-icon-btn sq mobile-only-btn" data-view-target="settings" title="Instellingen">{{ icon('settings') }}</button>
         <button type="button" class="nav-icon-btn desktop-only-btn" data-toggle-theme title="Wissel licht/donker thema">
           {{ icon('moon') }} <span class="theme-lbl-txt" data-theme-label>Donker</span>

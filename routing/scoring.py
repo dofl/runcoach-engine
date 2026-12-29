@@ -68,6 +68,8 @@ def score_candidate(
     intensity_bucket: str,
     bearing_deg: float,
     recent_bearings: list[float] | None = None,
+    env_metrics: dict[str, float] | None = None,
+    recent_track_overlap: float | None = None,
 ) -> tuple[float, dict[str, Any]]:
     """Compute a 0-100 quality score for a candidate running loop.
 
@@ -86,19 +88,20 @@ def score_candidate(
     diff_pct = ((dist_m / max(1.0, target_m)) - 1.0) * 100.0
     is_fast = intensity_bucket in ("hard", "moderate")
 
-    # 1. Distance accuracy (28 pts)
+    # 1. Distance accuracy (28 pts): smooth transition at 0% (no cliff at -0.1%) while
+    # preserving strong asymmetric bias favoring >= target (+0.5% to +5.5% full points)
     if 0.5 <= diff_pct <= 5.5:
         dist_score = 28.0
     elif 0.0 <= diff_pct < 0.5:
-        dist_score = 25.0 + (diff_pct / 0.5) * 3.0
+        dist_score = 26.5 + (diff_pct / 0.5) * 1.5
     elif 5.5 < diff_pct <= 9.0:
         dist_score = max(13.0, 28.0 - (diff_pct - 5.5) * 3.8)
     elif diff_pct > 9.0:
         dist_score = max(0.0, 13.0 - (diff_pct - 9.0) * 2.5)
     elif -1.5 <= diff_pct < 0.0:
-        dist_score = max(3.0, 20.0 + diff_pct * 11.0)
+        dist_score = max(11.5, 26.5 + diff_pct * 10.0)
     else:
-        dist_score = max(-25.0, 3.0 + (diff_pct + 1.5) * 8.0)
+        dist_score = max(-25.0, 11.5 + (diff_pct + 1.5) * 8.0)
 
     # 2. Overlap / Spur / Hairpin / Reversal / U-turn / Zigzag cleanliness (22 pts)
     ov = float(geom.get("overlap_pct", 0.0))
@@ -153,6 +156,25 @@ def score_candidate(
     else:
         if paved < 60.0:
             road_score -= (60.0 - paved) * 0.30
+
+    # Optional local OSM nature/water enrichment bonus (+0..+3.5 pts within the 30-pt cap)
+    nature_pct = float((env_metrics or {}).get("nature_pct", 0.0))
+    water_pct = float((env_metrics or {}).get("water_pct", 0.0))
+    lit_pct = float((env_metrics or {}).get("lit_pct", 0.0))
+    if env_metrics:
+        if nature_pct >= 20.0:
+            road_score += min(2.5, (nature_pct - 20.0) * 0.05)
+        if water_pct >= 8.0:
+            road_score += min(1.0, (water_pct - 8.0) * 0.04)
+
+    # Penalize traffic lights and crossings over busy primary/secondary/trunk roads (kills running flow)
+    traffic_signals = int(attrs.get("traffic_signals", 0)) if has_attrs else 0
+    busy_crossings = int(attrs.get("busy_crossings", 0)) if has_attrs else 0
+    if traffic_signals > 0:
+        road_score -= min(8.0, traffic_signals * 2.0)
+    if busy_crossings > 0:
+        road_score -= min(6.0, busy_crossings * 1.2)
+
     road_score = max(-15.0, min(30.0, road_score))
 
     # 4. Smoothness & Flow: low turns/km, few short turns/jogs, loop roundness (15 pts)
@@ -180,7 +202,7 @@ def score_candidate(
         round_score = min(4.0, (rnd - 0.24) / 0.42 * 4.0)
     flow_score = turn_score + smooth_score + round_score
 
-    # 5. Novelty vs recent bearings (5 pts)
+    # 5. Novelty vs recent bearings & recent selected route tracks (5 pts)
     nov_score = 5.0
     if recent_bearings:
         min_ang_diff = min(
@@ -189,6 +211,9 @@ def score_candidate(
         )
         if min_ang_diff < 38.0:
             nov_score = 1.5 + (min_ang_diff / 38.0) * 3.5
+    if recent_track_overlap is not None and recent_track_overlap > 0.35:
+        track_nov = max(0.5, 5.0 - (recent_track_overlap - 0.35) * 9.0)
+        nov_score = min(nov_score, track_nov)
 
     total = round(max(0.0, min(100.0, dist_score + spur_score + road_score + flow_score + nov_score)), 1)
     breakdown = {
@@ -212,6 +237,11 @@ def score_candidate(
         "avg_density": round(avg_density, 1),
         "high_density_pct": round(high_density_pct, 1),
         "quiet_road_pct": quiet,
+        "traffic_signals": traffic_signals,
+        "busy_crossings": busy_crossings,
+        "nature_pct": round(nature_pct, 1) if env_metrics else None,
+        "water_pct": round(water_pct, 1) if env_metrics else None,
+        "lit_pct": round(lit_pct, 1) if env_metrics else None,
         "road_classes": attrs.get("road_classes") or {},
         "surfaces": attrs.get("surfaces") or {},
         "subscores": {

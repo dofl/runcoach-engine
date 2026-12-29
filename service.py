@@ -283,6 +283,13 @@ class RunCoachService:
 
         return workouts, snap, cal_notes
 
+    def default_joint_partner(self, athlete_id: str) -> Athlete | None:
+        """Return the default active joint-run partner for `athlete_id` (if another active athlete exists)."""
+        for a in self.db.list_athletes(active_only=True):
+            if a.athlete_id != athlete_id:
+                return a
+        return None
+
     def set_joint_run_day(
         self,
         athlete_id: str,
@@ -333,12 +340,13 @@ class RunCoachService:
                     self.db.delete_day_override(ath_id, target_date)
 
         # Recalculate partner first (so partner's fresh plan exists in DB), then athlete (which aligns both!)
+        # When disabling, push partner directly too since athlete recalc won't see target_date as a joint day anymore.
         self.recalculate_plan(
             partner_id,
             as_of=today,
             fetch_weather=fetch_weather,
             sync_external_calendar=False,
-            push_to_watch=False,
+            push_to_watch=(False if enabled else push_to_watch),
         )
         self.recalculate_plan(
             athlete_id,
@@ -409,9 +417,26 @@ class RunCoachService:
 
     # --- Interactive coaching mutations (used by Telegram bot & Web UI) ---
 
+    def _clear_joint_if_broken(self, athlete_id: str, target_date: date) -> str | None:
+        """If `target_date` was a Joint Run day and `athlete_id` cancels/moves it, detach cleanly."""
+        partner_id = self.db.get_joint_partner_for_date(athlete_id, target_date)
+        if not partner_id:
+            return None
+        self.db.delete_joint_run_day(target_date)
+        for aid in (athlete_id, partner_id):
+            ov = self.db.list_day_overrides(aid, target_date, target_date).get(target_date)
+            if ov and ov.source == "joint":
+                self.db.delete_day_override(aid, target_date)
+            try:
+                self.routing.clear_routes_for_date(aid, target_date)
+            except Exception:
+                pass
+        return partner_id
+
     def move_workout(
         self, athlete_id: str, from_date: date, to_date: date, reason: str = "Verplaatst"
     ) -> list[PlannedWorkout]:
+        broken_partner = self._clear_joint_if_broken(athlete_id, from_date)
         self.db.upsert_day_override(
             DayOverride(
                 override_date=from_date,
@@ -431,14 +456,23 @@ class RunCoachService:
                 source="user",
             )
         )
+        try:
+            self.routing.clear_routes_for_date(athlete_id, from_date)
+        except Exception:
+            pass
         workouts, _, _ = self.recalculate_plan(
             athlete_id, as_of=min(date.today(), from_date), fetch_weather=False, sync_external_calendar=False
         )
+        if broken_partner:
+            self.recalculate_plan(
+                broken_partner, as_of=min(date.today(), from_date), fetch_weather=False, sync_external_calendar=False
+            )
         return workouts
 
     def block_day(
         self, athlete_id: str, target_date: date, reason: str = "Geblokkeerd door gebruiker"
     ) -> list[PlannedWorkout]:
+        broken_partner = self._clear_joint_if_broken(athlete_id, target_date)
         self.db.upsert_day_override(
             DayOverride(
                 override_date=target_date,
@@ -448,9 +482,17 @@ class RunCoachService:
                 source="user",
             )
         )
+        try:
+            self.routing.clear_routes_for_date(athlete_id, target_date)
+        except Exception:
+            pass
         workouts, _, _ = self.recalculate_plan(
             athlete_id, as_of=min(date.today(), target_date), fetch_weather=False, sync_external_calendar=False
         )
+        if broken_partner:
+            self.recalculate_plan(
+                broken_partner, as_of=min(date.today(), target_date), fetch_weather=False, sync_external_calendar=False
+            )
         return workouts
 
     def set_day_max_minutes(
@@ -467,6 +509,12 @@ class RunCoachService:
                 source="user",
             )
         )
+        partner_id = self.db.get_joint_partner_for_date(athlete_id, target_date)
+        for aid in filter(None, (athlete_id, partner_id)):
+            try:
+                self.routing.clear_routes_for_date(aid, target_date)
+            except Exception:
+                pass
         workouts, _, _ = self.recalculate_plan(
             athlete_id, as_of=min(date.today(), target_date), fetch_weather=False, sync_external_calendar=False
         )
@@ -492,6 +540,12 @@ class RunCoachService:
                 source="user",
             )
         )
+        partner_id = self.db.get_joint_partner_for_date(athlete_id, target_date)
+        for aid in filter(None, (athlete_id, partner_id)):
+            try:
+                self.routing.clear_routes_for_date(aid, target_date)
+            except Exception:
+                pass
         workouts, _, _ = self.recalculate_plan(
             athlete_id, as_of=min(date.today(), target_date), fetch_weather=False, sync_external_calendar=False
         )

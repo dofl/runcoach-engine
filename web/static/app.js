@@ -1309,6 +1309,8 @@ document.addEventListener('click', (e) => {
       const busyCls = busy <= 1.0 ? 'is-good' : 'is-warn';
       const rural = Math.round(Number(m.rural_pct || 0));
       const ruralCls = rural >= 55 ? 'is-good' : '';
+      const nature = m.nature_pct != null ? Math.round(Number(m.nature_pct)) : null;
+      const lit = m.lit_pct != null ? Math.round(Number(m.lit_pct)) : null;
       const paved = Math.round(Number(m.paved_pct || 100));
       const turns = Number(m.n_turns || 0);
       const tpk = Number(m.turns_per_km || 0).toFixed(1).replace('.', ',');
@@ -1328,8 +1330,10 @@ document.addEventListener('click', (e) => {
         jointBadge,
         `<span class="rc-route-badge ${distCls}">${SVG.dist} ${km} km (${diffTxt})</span>`,
         rural > 0 ? `<span class="rc-route-badge ${ruralCls}">${SVG.rural} ${rural}% buitengebied</span>` : '',
+        nature != null && nature >= 20 ? `<span class="rc-route-badge ${nature >= 60 ? 'is-good' : ''}">${SVG.rural} ${nature}% natuur</span>` : '',
         `<span class="rc-route-badge ${busyCls}">${SVG.shield} ${busy.toFixed(1).replace('.', ',')}% drukke weg</span>`,
         `<span class="rc-route-badge">${SVG.road} ${paved}% verhard</span>`,
+        lit != null && lit >= 25 ? `<span class="rc-route-badge">${lit}% verlicht</span>` : '',
         `<span class="rc-route-badge">${SVG.turn} ${turns} cues (${tpk}/km)</span>`,
         gain > 0 ? `<span class="rc-route-badge">${SVG.elev} +${gain}m</span>` : '',
       ].join('');

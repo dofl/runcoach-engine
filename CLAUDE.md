@@ -9,7 +9,7 @@ This file gives coding agents (Claude Code, etc.) a fast, accurate map of the Ru
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 
-# Run full test suite (42 tests)
+# Run full test suite (64 tests)
 pytest -v
 
 # Lint
@@ -31,13 +31,13 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and refacto
 | **Models & Config** | `models.py`, `config.py` | Pure dataclasses & env-driven `Settings` | Stdlib only |
 | **Persistence** | `db/` (`schema.py`, `base.py`, `athletes.py`, `activities.py`, `workouts.py`, `routes.py`, `auth.py`, `notifications.py`) | SQLite (WAL) + `PRAGMA user_version` migrations; unified `Database` facade in `db/__init__.py` | `models`, stdlib |
 | **Physiology Engine** | `engine/` (`calibration.py`, `stream_metrics.py`, `metrics.py`, `digital_twin.py`, `wellness.py`, `external_sport.py`, `optimizer.py`, `planner.py`, `workouts.py`, `joint_run.py`, `adherence.py`, `audit.py`) | Pure training science, 1 Hz stream analysis, 21-day trajectory optimization, adherence & sanity audits | `models`, `engine/*` (only `audit.py` orchestrates `service` / `coach.claude`) |
-| **Routing Service** | `routing/` (`models.py`, `geometry.py`, `scoring.py`, `valhalla.py`, `exporters.py`, `service.py`) | Automated OSM/Valhalla loop generator, quality scoring, GPX/TCX exporters & optional per-athlete RunGo push (see `docs/ROUTING.md`) | `config`, `db`, `models`, `routing/*` |
+| **Routing Service** | `routing/` (`models.py`, `geometry.py`, `scoring.py`, `valhalla.py`, `osm_features.py`, `joint.py`, `exporters.py`, `service.py`) | Automated OSM/Valhalla loop & Joint Run branch-out generator (public FOSSGIS or local self-hosted Valhalla + optional `osm_env.sqlite`), quality scoring, GPX/TCX/Garmin/RunGo exporters (see `docs/ROUTING.md` & `docs/LOCAL_OSM_VALHALLA.md`) | `config`, `db`, `models`, `routing/*` |
 | **Integrations** | `integrations/` (`watch_providers.py`, `intervals_icu.py`, `garmin.py`, `fit_streams.py`, `strava.py`, `strava_archive.py`, `weather.py`, `calendar_ics.py`, `garmin_export.py`, `web_push.py`) | External watch/calendar/weather/push APIs | `models`, `db`, `engine` |
 | **Application Service** | `service.py` (`RunCoachService`) | Orchestrates sync, calibration, planning, week-lock policy, joint runs, per-athlete thread + `fcntl.flock` locks; composes `routing.RouteService` | `config`, `db`, `engine`, `integrations`, `routing`, `models` |
 | **AI Coach** | `coach/` (`service.py`, `guard.py`, `claude.py`, `nl_parser.py`) | Transport-agnostic AI coach (Claude tool use, CLI bridge, Dutch NL fallback, running-only scope guard) | `config`, `models`, `engine`, `service` (never imports `web` or `bot`) |
 | **Web App** | `web/` (`app.py`, `state.py`, `server.py`, `templating.py`, `ui.py`, `routes/*.py`, `templates/`, `components/`, `static/`) | Flask app factory (`create_app`), 6 domain Blueprints (incl. `routes_api.py`), Jinja2 templates (`autoescape=True`), self-hosted Leaflet, Waitress WSGI | `service`, `coach`, `integrations`, `routing`, `models` (never imports `bot` for chat) |
 | **Telegram Bot** | `bot/telegram_coach.py` | Optional Telegram polling, inline keyboards & notification delivery; delegates coaching to `coach.service.CoachService` | `coach`, `service`, `models` |
-| **CLI & Scheduler** | `cli.py`, `docker/scheduler.py` | CLI subcommands (`web`, `bot`, `sync`, `plan`, `weekly-plan`, `briefing`, `daily-briefing`, `audit`, `simulate`, `set-password`) | Any layer |
+| **CLI & Scheduler** | `cli.py`, `docker/scheduler.py` | CLI subcommands (`web`, `bot`, `sync`, `plan`, `weekly-plan`, `briefing`, `daily-briefing`, `route-push`, `audit`, `simulate`, `set-password`) | Any layer |
 
 ## Key Invariants — Do Not Break
 

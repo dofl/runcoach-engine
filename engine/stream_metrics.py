@@ -602,6 +602,34 @@ def detect_cadence_lock_stream(
                 if p_n >= 60 and prev_locked_frac < 0.15 and abs(mean_hr - p_hr) <= 6.5 and abs(mean_v - p_v) <= 0.25:
                     gradual_drift = True
 
+        # Post-effort recovery lag guard (HR physiologically decaying through cadence after a faster block/interval)
+        # Requires the prior faster effort's HR to be physiologically consistent with its own speed,
+        # so an already-elevated optical lock dropping back onto cadence is never excused.
+        post_effort_recovery = False
+        if (times[start] - t0) >= 180.0:
+            rec_lo = _idx_at_offset(start, -180.0)
+            rec_hi = _idx_at_offset(start, -30.0)
+            if rec_lo is not None and rec_hi is not None and rec_hi > rec_lo:
+                prev_locked_frac = sum(1 for k in range(rec_lo, rec_hi) if locked_mask[k]) / max(
+                    1, rec_hi - rec_lo
+                )
+                if prev_locked_frac < 0.15:
+                    rec_hrs = sorted(hrs[k] for k in range(rec_lo, rec_hi) if active_flags[k])
+                    rec_vs = sorted(vs[k] for k in range(rec_lo, rec_hi) if active_flags[k])
+                    if len(rec_hrs) >= 30 and len(rec_vs) >= 30:
+                        p75_hr = rec_hrs[int(len(rec_hrs) * 0.75)]
+                        p75_v = rec_vs[int(len(rec_vs) * 0.75)]
+                        exp_prev = _expected_hr_for_speed(p75_v, athlete)
+                        prev_hr_legit = exp_prev is None or (p75_hr - exp_prev) <= 10.0
+                        imm_hr, _imm_v, _imm_c, imm_n = _seg_medians(rec_hi, start)
+                        if (
+                            prev_hr_legit
+                            and p75_v >= mean_v + 0.18
+                            and p75_hr >= mean_hr + 2.5
+                            and (imm_n < 10 or mean_hr <= imm_hr + 3.0)
+                        ):
+                            post_effort_recovery = True
+
         r_hc = 0.0
         if std_hr >= 0.4 and std_cad >= 0.8:
             cov = sum((hrs_w[k] - mean_hr) * (cads_w[k] - mean_cad) for k in range(cnt_w)) / cnt_w
@@ -613,11 +641,13 @@ def detect_cadence_lock_stream(
             and mean_hr >= 158.0
             and (hr_excess is None or hr_excess >= 10.0)
             and not gradual_drift
+            and not post_effort_recovery
         )
         is_excess_lock = (
             mean_abs_d <= 3.5
             and std_d <= 2.6
             and not gradual_drift
+            and not post_effort_recovery
             and hr_excess is not None
             and hr_excess >= 14.0
         )
@@ -626,6 +656,7 @@ def detect_cadence_lock_stream(
             and std_d <= 3.0
             and r_hc >= 0.55
             and not gradual_drift
+            and not post_effort_recovery
             and (
                 (hr_excess is not None and hr_excess >= 10.0)
                 or (hr_excess is None and mean_hr >= 158.0)

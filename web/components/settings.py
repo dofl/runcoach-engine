@@ -277,7 +277,7 @@ def render_settings_view(
             </label>''' if service.routing.rungo_configured_for(athlete) else ''}
             {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
               <input type="checkbox" name="rungo_auto_push" value="1" {'checked' if athlete.preferences.rungo_auto_push else ''}>
-              <span>Automatisch beste route klaarzetten op loopdagen (07:30) in {'Garmin Connect &amp; RunGo' if (service.routing.is_garmin_enabled_for(athlete) and service.routing.rungo_configured_for(athlete)) else ('Garmin Connect' if service.routing.is_garmin_enabled_for(athlete) else 'RunGo')}</span>
+              <span>Automatisch je route klaarzetten, de avond voor een loopdag (20:00), in {'Garmin Connect &amp; RunGo' if (service.routing.is_garmin_enabled_for(athlete) and service.routing.rungo_configured_for(athlete)) else ('Garmin Connect' if service.routing.is_garmin_enabled_for(athlete) else 'RunGo')}</span>
             </label>''' if (service.routing.rungo_configured_for(athlete) or service.routing.is_garmin_enabled_for(athlete)) else "<p class='muted' style='font-size:12px;margin:10px 0 0'>GPX &amp; TCX downloads werken altijd. Koppel Garmin Connect hierboven (of stel optioneel RunGo in) voor 1-klik push.</p>"}
             {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
               <input type="checkbox" name="garmin_cleanup_old_courses" value="1" {'checked' if athlete.preferences.garmin_cleanup_old_courses else ''}>

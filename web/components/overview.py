@@ -85,6 +85,8 @@ def render_overview_view(
     routes_by_date: dict[date, list[dict]] | None = None,
     rungo_enabled: bool = False,
     garmin_enabled: bool = False,
+    joint_partner_name: str | None = None,
+    joint_dates: set[date] | None = None,
 ) -> tuple[str, str]:
     """Returns (section_html, hidden_sheet_templates_html)."""
     _, risk_pill, risk_label = RISK_META.get(snap.risk_band, ("var(--text-2)", "pill-neutral", snap.risk_band))
@@ -547,6 +549,7 @@ def render_overview_view(
             sheet_head_title = f"{WEEKDAY_NL[wd_code].capitalize()} {d.day} {MONTH_NL[d.month]}"
             day_tpl_id = f"tpl-day-{d_iso}"
 
+            is_joint_d = d in (joint_dates or set())
             if not is_past:
                 sheet_templates.append(
                     render_day_sheet_template(
@@ -558,6 +561,8 @@ def render_overview_view(
                         routes=(routes_by_date or {}).get(d, []),
                         rungo_enabled=rungo_enabled,
                         garmin_enabled=garmin_enabled,
+                        joint_partner_name=joint_partner_name,
+                        is_joint_day=is_joint_d,
                     )
                 )
 
@@ -585,12 +590,13 @@ def render_overview_view(
                 cls.append("is-run")
                 km = w.estimated_distance_m / 1000.0
                 ov_dot = " · Aangepast" if has_custom_ov else ""
+                j_pill = "<span class='tcal-joint-tag' title='Samenloopdag'>2×</span>" if is_joint_d else ""
                 cells.append(
                     f"<div class='{' '.join(cls)}' role='button' tabindex='0' "
                     f"data-open-sheet='{day_tpl_id}' data-sheet-title='{esc(sheet_head_title)}'>"
                     f"{date_top}"
                     f"<div class='cal-mid'>"
-                    f"<div class='cal-w-title'><i class='dot' style='background:{b_col}'></i> {esc(w.title)}</div>"
+                    f"<div class='cal-w-title'><i class='dot' style='background:{b_col}'></i> {esc(w.title)}{j_pill}</div>"
                     f"<div class='cal-w-sub tnum'>{w.total_duration_sec//60}m · {km:.1f} km{ov_dot}</div>"
                     f"</div>"
                     f"<div class='cal-day-foot'>{render_profile_bar(w, small=True)}</div>"

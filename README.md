@@ -33,9 +33,12 @@ See [docs/DOCKER.md](docs/DOCKER.md): `cp .env.example .env && docker compose up
 
 Set `RUNCOACH_COACH_PROVIDER=claude` and `ANTHROPIC_API_KEY` to use Claude (tool use, scoped per athlete) for the coach chat, the Telegram bot and the weekly AI audit. See [docs/COACH_CLAUDE_SETUP.md](docs/COACH_CLAUDE_SETUP.md).
 
-## Automated Running Routes
+## Automated Running Routes & Self-Hosted Local OSM
 
-RunCoach includes a decoupled routing service (`routing/`) powered by OpenStreetMap/Valhalla (zero API keys required, or point `RUNCOACH_VALHALLA_URL` to a self-hosted instance). It generates 3 scored running loops per planned workout (biased slightly longer than target, avoiding busy primary/secondary roads, smoothing turn chicanes) with interactive self-hosted Leaflet maps and pluggable exporters: universal **GPX 1.1**, **Garmin TCX Course** (embedded turn-by-turn `<CoursePoint>` cues for Garmin & WorkOutDoors), and an **optional per-athlete RunGo push** for Apple Watch spoken turn-by-turn navigation. See [docs/ROUTING.md](docs/ROUTING.md).
+RunCoach includes a decoupled routing service (`routing/`) powered by OpenStreetMap/Valhalla — working out of the box with zero API keys via public FOSSGIS Valhalla, **or** up to 5–10× faster and greener with a **self-hosted local Valhalla container + optional OSM nature/water/lighting index** (`RUNCOACH_VALHALLA_URL`, with automatic public fallback when traveling outside your local map). It generates 3 scored running loops per planned workout (plus non-overlapping branch-out routes for Joint Runs / "Samenlopen") with interactive self-hosted Leaflet maps and pluggable exporters: universal **GPX 1.1**, **Garmin TCX Course**, direct **Garmin Connect Courses** push, and optional per-athlete **RunGo** spoken turn-by-turn push.
+
+- Architecture & scoring details: [docs/ROUTING.md](docs/ROUTING.md)
+- Local self-hosted OSM/Valhalla setup & comparison vs. online OSM: [docs/LOCAL_OSM_VALHALLA.md](docs/LOCAL_OSM_VALHALLA.md)
 
 ## Architecture Overview
 
@@ -59,7 +62,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full layer diagram, mod
 ### Backend, CLI, AI Coach & Integrations
 - `config.py`, `models.py`, `service.py`, `cli.py` — Environment-driven configuration loader, domain models, orchestration service (`recalculate_plan`, week-lock policy, sync, joint-run alignment), and CLI (`web`, `bot`, `sync`, `plan`, `weekly-plan`, `briefing`, `daily-briefing`, `audit`, `simulate`, `set-password`).
 - `db/` — Modular SQLite (WAL) persistence package with versioned migrations (`schema.py`, `base.py`, `athletes.py`, `activities.py`, `workouts.py`, `routes.py`, `auth.py`, `notifications.py`).
-- `routing/` — Decoupled running route service (`service.py`, `valhalla.py`, `scoring.py`, `geometry.py`, `exporters.py`, `models.py`) with GPX/TCX exports and optional per-athlete RunGo push. See [docs/ROUTING.md](docs/ROUTING.md).
+- `routing/` — Decoupled running route service (`service.py`, `valhalla.py`, `osm_features.py`, `joint.py`, `scoring.py`, `geometry.py`, `exporters.py`, `models.py`) supporting both public FOSSGIS and self-hosted local Valhalla (multi-ring `/isochrone` anchors, dual `bicycle`+`pedestrian` costing, `exclude_locations` anti-overlap, spur-tip healing, traffic-light/busy-crossing scoring, optional `osm_env.sqlite` nature/water/lit index via `scripts/build_osm_env_index.py`), GPX/TCX/Garmin/RunGo exporters. See [docs/ROUTING.md](docs/ROUTING.md) & [docs/LOCAL_OSM_VALHALLA.md](docs/LOCAL_OSM_VALHALLA.md).
 - `coach/` — Transport-agnostic AI running coach service (`service.py`, `guard.py`, `claude.py`, `nl_parser.py`) shared by both the Web UI and Telegram bot.
 - `integrations/intervals_icu.py` — Intervals.icu bi-directional sync: pulls activities, 1 Hz streams (`time, distance, fixed_altitude, velocity_smooth, heartrate, cadence, stance_time, vertical_oscillation, step_length`), FIT laps (`/intervals`), optical cadence-lock filter, wellness (HRV/RHR/sleep), and pushes structured pace-targeted workouts to Garmin & Apple Watch.
 - `integrations/watch_providers.py` — Generic watch layer (Garmin & Apple Watch): every linked connection is read, exactly one push connection per runner. See `docs/WATCHES.md`.

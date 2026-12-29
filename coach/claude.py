@@ -124,6 +124,18 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["goal_type"],
         },
     },
+    {
+        "name": "set_joint_run",
+        "description": "Schakel 'Samenlopen' met de gekoppelde looppartner in of uit op een specifieke datum en synchroniseer beide schema's.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "date": _DATE,
+                "enabled": {"type": "boolean", "description": "true om samenlopen in te schakelen, false om uit te schakelen"},
+            },
+            "required": ["date", "enabled"],
+        },
+    },
 ]
 
 
@@ -240,6 +252,18 @@ class ClaudeCoach:
             rd = date.fromisoformat(args["race_date"]) if args.get("race_date") else None
             svc.set_goal(athlete_id, args["goal_type"], race_date=rd, race_name=str(args.get("race_name") or ""))
             return f"OK: doel {args['goal_type']} ingesteld."
+        if name == "set_joint_run":
+            partner = svc.default_joint_partner(athlete_id)
+            if not partner:
+                return "Fout: geen samenloop-partner gevonden."
+            td = _d("date")
+            en = bool(args.get("enabled", True))
+            w_a, w_b = svc.set_joint_run_day(athlete_id, partner.athlete_id, td, enabled=en)
+            if en:
+                t_a = w_a.title if w_a else "gepland"
+                t_b = w_b.title if w_b else "gepland"
+                return f"OK: samenlopen met {partner.name} op {td.isoformat()} ingeschakeld ({t_a} / {partner.name}: {t_b})."
+            return f"OK: samenlopen op {td.isoformat()} uitgeschakeld voor jou en {partner.name}."
         return f"Onbekende tool: {name}"
 
     def _call(self, system: str, messages: list[dict[str, Any]], tools: list[dict] | None) -> dict[str, Any]:

@@ -121,6 +121,12 @@ def cmd_daily_briefing(_args: argparse.Namespace) -> None:
     print(f"Dagelijkse ochtendmeldingen verzonden: {sent}")
 
 
+def cmd_route_push(_args: argparse.Namespace) -> None:
+    """Evening before a run: put tomorrow's route on Garmin Connect / RunGo (opt-in per athlete)."""
+    ready = RunCoachService().routing.push_routes_for_date(date.today() + timedelta(days=1))
+    print(f"Routes klaargezet voor morgen: {', '.join(f'{a} ({r})' for a, r in ready.items()) or 'geen'}")
+
+
 def cmd_weekly_plan(_args: argparse.Namespace) -> None:
     """Sunday-evening final plan calculation for the upcoming week (Mon-Sun + 2 weeks)."""
     svc = RunCoachService()
@@ -226,6 +232,7 @@ def main() -> None:
 
     sub.add_parser("briefing", help="Send weekly Monday morning Telegram briefings")
     sub.add_parser("daily-briefing", help="Send daily morning workout reminders for today's planned runs")
+    sub.add_parser("route-push", help="Put tomorrow's route on Garmin Connect / RunGo for athletes who enabled it")
     p_audit = sub.add_parser("audit", help="Run algorithm sanity & optional AI coach audit")
     p_audit.add_argument("--ai", action="store_true", help="Include Antigravity AI coach review")
     p_audit.add_argument("--notify", action="store_true", help="Send summary via tg-notify")
@@ -251,6 +258,11 @@ def main() -> None:
     p_easy = sub.add_parser("easier", help="Make a date's workout an easy recovery run")
     p_easy.add_argument("athlete")
     p_easy.add_argument("target_date")
+
+    p_joint = sub.add_parser("joint", help="Enable or disable a Joint Run ('Samenlopen') on a date")
+    p_joint.add_argument("athlete")
+    p_joint.add_argument("target_date")
+    p_joint.add_argument("--off", action="store_true", help="Disable joint run on this date")
 
     p_days = sub.add_parser("set-days", help="Set running weekdays (e.g. mon,wed,sat)")
     p_days.add_argument("athlete")
@@ -302,6 +314,8 @@ def main() -> None:
         cmd_briefing(args)
     elif args.cmd == "daily-briefing":
         cmd_daily_briefing(args)
+    elif args.cmd == "route-push":
+        cmd_route_push(args)
     elif args.cmd == "audit":
         svc = RunCoachService()
         rep = run_full_audit(svc, include_ai=args.ai, notify_max=args.notify)
@@ -330,6 +344,20 @@ def main() -> None:
         svc = RunCoachService()
         svc.make_day_easier(args.athlete, date.fromisoformat(args.target_date))
         print(f"OK: {args.target_date} aangepast naar rustige herstelloop")
+    elif args.cmd == "joint":
+        svc = RunCoachService()
+        partner = svc.default_joint_partner(args.athlete)
+        if not partner:
+            sys.exit("Geen samenloop-partner gevonden.")
+        td = date.fromisoformat(args.target_date)
+        enabled = not bool(args.off)
+        w_a, w_b = svc.set_joint_run_day(args.athlete, partner.athlete_id, td, enabled=enabled)
+        state = f"ingeschakeld met {partner.name}" if enabled else "uitgeschakeld"
+        print(f"OK: samenlopen op {args.target_date} {state}")
+        if w_a:
+            print(f"  - {args.athlete}: {w_a.title} (~{w_a.estimated_distance_m/1000:.1f} km)")
+        if w_b:
+            print(f"  - {partner.athlete_id}: {w_b.title} (~{w_b.estimated_distance_m/1000:.1f} km)")
     elif args.cmd == "set-days":
         svc = RunCoachService()
         days = [d.strip().lower() for d in args.days.split(",") if d.strip()]

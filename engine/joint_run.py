@@ -277,7 +277,7 @@ def align_joint_workout_pair(
                         notes=f"Zodra {slower_ath.name} gaat uitlopen, schakel jij direct door naar jouw eigen Sub-Threshold kwaliteitsblok.",
                     )
                 )
-                solo_load = _estimate_load(solo_work_sec, 0.86) + _estimate_load(solo_cd_sec, 0.65)
+                solo_load = _estimate_load(solo_work_sec, 0.86, faster_ath) + _estimate_load(solo_cd_sec, 0.65, faster_ath)
                 faster_w.intensity_bucket = "moderate"
                 faster_w.workout_type = "SUB_THRESHOLD_CRUISE"
                 rpe_solo = "RPE 2–3/10 samen • RPE 6–7/10 solo kwaliteit"
@@ -295,7 +295,7 @@ def align_joint_workout_pair(
                         notes=f"Zodra {slower_ath.name} gaat uitlopen, loop jij direct door op jouw eigen gecontroleerde steady-tempo.",
                     )
                 )
-                solo_load = _estimate_load(solo_work_sec, 0.81) + _estimate_load(solo_cd_sec, 0.65)
+                solo_load = _estimate_load(solo_work_sec, 0.81, faster_ath) + _estimate_load(solo_cd_sec, 0.65, faster_ath)
                 faster_w.intensity_bucket = "moderate"
                 faster_w.workout_type = "PROGRESSION_RUN"
                 rpe_solo = "RPE 2–3/10 samen • RPE 4–6/10 solo steady"
@@ -329,13 +329,69 @@ def align_joint_workout_pair(
                     )
                 )
                 solo_load = (
-                    _estimate_load(easy_solo_sec, 0.72)
-                    + _estimate_load(steady_sec, 0.81)
-                    + _estimate_load(solo_cd_sec, 0.65)
+                    _estimate_load(easy_solo_sec, 0.72, faster_ath)
+                    + _estimate_load(steady_sec, 0.81, faster_ath)
+                    + _estimate_load(solo_cd_sec, 0.65, faster_ath)
                 )
                 faster_w.intensity_bucket = "moderate"
                 faster_w.workout_type = "LONG_RUN_STEADY"
                 rpe_solo = "RPE 2–3/10 samen • RPE 3–4/10 solo easy • RPE 5–6/10 steady finish"
+            elif orig_faster_type == "STRIDES_EASY" and solo_work_sec >= 10 * 60:
+                n_strides = 4
+                stride_block_sec = n_strides * (20 + 45)
+                easy_before_sec = max(4 * 60, solo_work_sec - stride_block_sec)
+                faster_steps.append(
+                    WorkoutStep(
+                        label="Solo vervolg (eigen easy-tempo)",
+                        step_type="active",
+                        duration_sec=easy_before_sec,
+                        target_type=easy_t,
+                        hr_low=z2_lo,
+                        hr_high=z2_hi,
+                        pace_fast_sec=faster_paces.easy_fast_sec,
+                        pace_slow_sec=faster_paces.easy_slow_sec,
+                        notes=f"Zodra {slower_ath.name} gaat uitlopen, pak jij eerst je eigen Z2-tempo op vóór je strides.",
+                    )
+                )
+                stride_fast = max(180, faster_paces.repetition_sec - 10)
+                stride_slow = faster_paces.threshold_fast_sec
+                faster_steps.append(
+                    WorkoutStep(
+                        label=f"{n_strides}× Strides (solo)",
+                        step_type="stride",
+                        duration_sec=0,
+                        target_type="pace",
+                        repeat=n_strides,
+                        substeps=[
+                            WorkoutStep(
+                                label="Stride (soepel snel)",
+                                step_type="active",
+                                duration_sec=20,
+                                target_type="pace",
+                                pace_fast_sec=stride_fast,
+                                pace_slow_sec=stride_slow,
+                            ),
+                            WorkoutStep(
+                                label="Rustig dribbelen",
+                                step_type="recovery",
+                                duration_sec=45,
+                                target_type=easy_t,
+                                hr_low=z1_lo,
+                                hr_high=z2_lo,
+                                pace_fast_sec=faster_paces.easy_slow_sec + 10,
+                                pace_slow_sec=faster_paces.easy_slow_sec + 45,
+                            ),
+                        ],
+                    )
+                )
+                solo_load = (
+                    _estimate_load(easy_before_sec, 0.72, faster_ath)
+                    + _estimate_load(stride_block_sec, 0.78, faster_ath)
+                    + _estimate_load(solo_cd_sec, 0.65, faster_ath)
+                )
+                faster_w.intensity_bucket = "easy"
+                faster_w.workout_type = "STRIDES_EASY"
+                rpe_solo = "RPE 2–3/10 samen • RPE 3–4/10 solo + soepele strides"
             else:
                 faster_steps.append(
                     WorkoutStep(
@@ -350,7 +406,7 @@ def align_joint_workout_pair(
                         notes=f"Zodra {slower_ath.name} gaat uitlopen, pak jij direct jouw eigen Z2-duurloopvervolg op.",
                     )
                 )
-                solo_load = _estimate_load(solo_work_sec, 0.72) + _estimate_load(solo_cd_sec, 0.65)
+                solo_load = _estimate_load(solo_work_sec, 0.72, faster_ath) + _estimate_load(solo_cd_sec, 0.65, faster_ath)
                 faster_w.intensity_bucket = "easy"
                 faster_w.workout_type = "LONG_RUN" if orig_faster_type in ("LONG_RUN", "LONG_RUN_STEADY") else "EASY_RUN"
                 rpe_solo = "RPE 2–3/10 samen • RPE 3–4/10 solo vervolg"
@@ -505,7 +561,8 @@ def align_joint_workout_pair(
                         pace_slow_sec=slower_paces.easy_slow_sec + 10,
                     )
                 )
-            slower_w.title = f"Samenloop met {faster_ath.name} ({actual_shared_min}m + {extra_s_min}m solo)"
+            tot_s_min = int(round(sum(s.total_duration_sec() for s in s_steps) / 60.0))
+            slower_w.title = f"Samenloop met {faster_ath.name} ({tot_s_min} min · +{extra_s_min}m solo)"
             slower_w.reasoning = (
                 f"Samenloopdag met {faster_ath.name}: de eerste {actual_shared_min} minuten lopen jullie samen "
                 f"op jouw tempo ({shared_pace_lbl}), daarna loop je zelf nog {extra_s_min} min door voor jouw lange duurloop."

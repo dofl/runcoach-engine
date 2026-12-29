@@ -87,6 +87,33 @@ def decode_polyline6(encoded: str) -> list[tuple[float, float]]:
     return pts
 
 
+def decode_polyline5(encoded: str) -> list[tuple[float, float]]:
+    """Decode Google Polyline5 into (lat, lon) pairs."""
+    pts: list[tuple[float, float]] = []
+    idx = 0
+    lat = 0
+    lon = 0
+    n = len(encoded)
+    while idx < n:
+        for is_lon in (False, True):
+            shift = 0
+            result = 0
+            while idx < n:
+                b = ord(encoded[idx]) - 63
+                idx += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            d = ~(result >> 1) if (result & 1) else (result >> 1)
+            if is_lon:
+                lon += d
+            else:
+                lat += d
+        pts.append((lat / 1e5, lon / 1e5))
+    return pts
+
+
 def encode_polyline5(pts: list[tuple[float, float]]) -> str:
     """Encode (lat, lon) points to Google Polyline5 (used by map preview & RunGo)."""
     out: list[str] = []
@@ -298,3 +325,34 @@ def track_similarity(
         return 0.0
     shared = sum(1 for pa in core_a if any(haversine_m(pa, pb) < 50.0 for pb in core_b))
     return shared / len(core_a)
+
+
+def point_to_track_min_dist_m(
+    pt: tuple[float, float],
+    track_pts: list[tuple[float, float]],
+    step_m: float = 50.0,
+) -> float:
+    """Return minimum haversine distance (m) from `pt` to any point on `track_pts`."""
+    if not track_pts:
+        return 1e9
+    sampled = resample_track(track_pts, step_m=step_m) if len(track_pts) > 20 else track_pts
+    return min(haversine_m(pt, tp) for tp in sampled)
+
+
+def segment_min_dist_to_point_m(
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    target: tuple[float, float],
+) -> float:
+    """Approximate minimum distance (m) from `target` to straight segment `p1 -> p2`."""
+    lat0 = math.radians(target[0])
+    m_lat = 111132.92
+    m_lon = 111412.84 * math.cos(lat0)
+    x1, y1 = (p1[1] - target[1]) * m_lon, (p1[0] - target[0]) * m_lat
+    x2, y2 = (p2[1] - target[1]) * m_lon, (p2[0] - target[0]) * m_lat
+    dx, dy = x2 - x1, y2 - y1
+    seg_len2 = dx * dx + dy * dy
+    if seg_len2 < 1e-6:
+        return math.hypot(x1, y1)
+    t = max(0.0, min(1.0, -(x1 * dx + y1 * dy) / seg_len2))
+    return math.hypot(x1 + t * dx, y1 + t * dy)

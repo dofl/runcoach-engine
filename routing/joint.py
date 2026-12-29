@@ -18,7 +18,9 @@ from copy import deepcopy
 from typing import Any
 
 from routing.geometry import (
+    compute_geometry_metrics,
     cumulative_distances_m,
+    detect_spurs_and_reversals,
     encode_polyline5,
     haversine_m,
     initial_bearing_deg,
@@ -27,6 +29,7 @@ from routing.geometry import (
     track_similarity,
 )
 from routing.models import GeneratedRoute
+from routing.valhalla import _smooth_waypoint_chicanes
 
 # Minimum remaining distance required before adding a dedicated second solo loop.
 # Below this threshold both athletes simply share the exact same loop.
@@ -147,23 +150,48 @@ def pick_best_solo_extension(
     return best
 
 
+def _steps_distance_m(steps: list[Any], fallback_pace_sec: float = 420.0) -> float:
+    """Estimate pace-weighted distance (m) of WorkoutStep objects (duck-typed for tests)."""
+    tot = 0.0
+    for s in steps:
+        subs = getattr(s, "substeps", None) or []
+        rep = max(1, int(getattr(s, "repeat", 1) or 1))
+        if subs:
+            tot += rep * _steps_distance_m(subs, fallback_pace_sec=fallback_pace_sec)
+            continue
+        dur = max(0, int(s.total_duration_sec()))
+        if dur <= 0:
+            continue
+        pf = getattr(s, "pace_fast_sec", None)
+        ps = getattr(s, "pace_slow_sec", None)
+        if pf and ps:
+            pace = (float(pf) + float(ps)) / 2.0
+        elif pf:
+            pace = float(pf)
+        else:
+            pace = fallback_pace_sec
+        tot += (dur / max(180.0, pace)) * 1000.0
+    return tot
+
+
 def estimate_shared_portion_m(
     short_workout: Any,
     long_workout: Any,
     shared_route_distance_m: float,
 ) -> float:
-    """Estimate how far the two athletes run together before the longer runner accelerates.
+    """Estimate how far the two athletes run together before the longer runner branches off.
 
-    When the longer runner's aligned Joint Run workout skips the shorter runner's trailing
-    cooldown (`Solo vervolg` starts immediately after the shared main block), the split
-    happens right where the shorter runner begins cooling down (~12-18% before home).
+    Uses pace-weighted step distances (accurate even for Progression / Sub-Threshold
+    intervals where the main block is faster than the trailing cooldown). When the
+    longer runner runs 100% of the shorter runner's workout including cooldown (Case 2),
+    returns `shared_route_distance_m` so routing uses figure-8 at Start/Home.
     """
     d_sh = max(500.0, float(shared_route_distance_m))
-    # Inspect aligned workout steps if available
     short_steps = getattr(short_workout, "steps", None) or []
     long_steps = getattr(long_workout, "steps", None) or []
     short_tot_sec = max(1, int(getattr(short_workout, "total_duration_sec", 0) or 0))
     if short_steps and long_steps:
+        shared_steps: list[Any] = []
         shared_sec = 0
         found_solo = False
         for s in long_steps:
@@ -171,9 +199,17 @@ def estimate_shared_portion_m(
             if "solo" in lbl:
                 found_solo = True
                 break
+            shared_steps.append(s)
             shared_sec += int(s.total_duration_sec())
-        if found_solo and 0 < shared_sec < short_tot_sec:
-            frac = shared_sec / float(short_tot_sec)
+        if found_solo and shared_sec > 0:
+            if shared_sec >= short_tot_sec - 30:
+                return d_sh
+            sh_dist = _steps_distance_m(shared_steps)
+            full_dist = _steps_distance_m(short_steps)
+            if sh_dist > 0 and full_dist > 0:
+                frac = sh_dist / full_dist
+            else:
+                frac = shared_sec / float(short_tot_sec)
             return d_sh * max(0.65, min(0.90, frac))
     # Default: split ~600m before home (typical 4-5 min partner cooldown)
     return max(d_sh * 0.65, min(d_sh * 0.88, d_sh - 600.0))
@@ -186,8 +222,9 @@ def find_branch_split_point(
     """Locate the ideal split point `P_split` on `shared_route` before returning home.
 
     Returns ``(split_index, (lat, lon), actual_split_dist_m, incoming_bearing_deg)``.
-    Ensures `P_split` is at least 220 m away from home when possible so the longer
-    runner branches off cleanly without running past home first.
+    Prefers snapping to an existing intersection/turn waypoint within ±180 m of
+    `target_split_m` (while staying >= 220 m away from home) so the split happens at
+    a memorable, natural corner instead of mid-straight.
     """
     pts = _route_pts(shared_route)
     if len(pts) < 6:
@@ -195,15 +232,38 @@ def find_branch_split_point(
     cum = cumulative_distances_m(pts)
     total_m = cum[-1]
     home = pts[0]
-    desired_m = max(total_m * 0.62, min(total_m * 0.90, float(target_split_m)))
+    min_m = total_m * 0.62
+    max_m = total_m * 0.90
+    desired_m = max(min_m, min(max_m, float(target_split_m)))
 
-    # Find index closest to desired_m that stays >= 220m from home
-    best_idx = min(range(2, len(pts) - 2), key=lambda i: abs(cum[i] - desired_m))
-    if haversine_m(pts[best_idx], home) < 220.0:
-        for i in range(best_idx, max(2, int(len(pts) * 0.55)), -1):
-            if haversine_m(pts[i], home) >= 220.0:
-                best_idx = i
-                break
+    # Prefer a nearby real turn/intersection within ±180m of desired_m
+    best_wp_idx: int | None = None
+    best_wp_err = 185.0
+    for wp in shared_route.waypoints:
+        if wp.get("type") != "turn":
+            continue
+        idx_w = int(wp.get("trackIndex", -1))
+        if not (2 <= idx_w < len(pts) - 2):
+            continue
+        d_w = float(cum[idx_w])
+        if not (min_m <= d_w <= max_m):
+            continue
+        if haversine_m(pts[idx_w], home) < 220.0:
+            continue
+        err = abs(d_w - desired_m)
+        if err < best_wp_err:
+            best_wp_err = err
+            best_wp_idx = idx_w
+
+    if best_wp_idx is not None:
+        best_idx = best_wp_idx
+    else:
+        best_idx = min(range(2, len(pts) - 2), key=lambda i: abs(cum[i] - desired_m))
+        if haversine_m(pts[best_idx], home) < 220.0:
+            for i in range(best_idx, max(2, int(len(pts) * 0.55)), -1):
+                if haversine_m(pts[i], home) >= 220.0:
+                    best_idx = i
+                    break
 
     b_in, _ = track_bearing_around(pts, cum, best_idx, window_m=30.0)
     return best_idx, pts[best_idx], float(cum[best_idx]), b_in
@@ -327,8 +387,9 @@ def stitch_joint_route(
         "heading": 0,
         "continue": False,
     })
+    stitched_wps = _smooth_waypoint_chicanes(stitched_wps, combined_pts, combined_cum)
 
-    # Combine road/quality metrics weighted by segment length
+    # Combine road/quality metrics weighted by segment length & audit REAL stitched geometry
     w_sh = max(1.0, shared_dist_m)
     w_so = max(1.0, solo_dist_m)
     w_tot = w_sh + w_so
@@ -341,20 +402,26 @@ def stitch_joint_route(
             1,
         )
 
+    real_geom = compute_geometry_metrics(combined_pts)
+    real_spurs = detect_spurs_and_reversals(combined_pts, stitched_wps)
     n_turns = sum(1 for w in stitched_wps if w.get("type") == "turn")
     target_m = max(1000.0, float(long_target_distance_m))
     diff_pct = round(((total_dist_m - target_m) / target_m) * 100.0, 1)
-    # Re-evaluate total distance score fairly on the stitched total (the solo loop's standalone
-    # score may have been penalized when solo_m differed slightly from solo_target_m even if
-    # shared + solo hits long_target_distance_m cleanly).
+    # Re-evaluate total distance score fairly on the stitched total & penalize real stitched spurs/overlap
     solo_base_q = float(solo_route.quality_score)
     solo_diff = abs(float(m_so.get("diff_pct", 0.0)))
     if solo_diff > 7.0 and -1.0 <= diff_pct <= 8.5:
         solo_base_q = min(92.0, solo_base_q + min(18.0, (solo_diff - 5.0) * 1.4))
-    combined_score = round(
-        min(99.0, max(10.0, (shared_route.quality_score * w_sh + solo_base_q * w_so) / w_tot)),
-        1,
-    )
+    raw_combined = (shared_route.quality_score * w_sh + solo_base_q * w_so) / w_tot
+    if diff_pct < -1.5:
+        raw_combined -= min(22.0, (-1.5 - diff_pct) * 3.5)
+    elif diff_pct > 8.5:
+        raw_combined -= min(18.0, (diff_pct - 8.5) * 2.5)
+    if real_spurs["mid_overlap_m"] > 125:
+        raw_combined -= min(18.0, (real_spurs["mid_overlap_m"] - 125) * 0.06)
+    if real_spurs["wp_reversals"] > 0:
+        raw_combined -= real_spurs["wp_reversals"] * 12.0
+    combined_score = round(min(99.0, max(10.0, raw_combined)), 1)
     sh_dir = shared_route.compass_dir or "Start"
     so_dir = solo_route.compass_dir or "Vervolg"
     km_str = f"{total_dist_m / 1000.0:.1f}".replace(".", ",")
@@ -365,18 +432,38 @@ def stitch_joint_route(
         label = f"{sh_dir} (2 lussen) · {km_str} km"
         compass = sh_dir
 
+    def _wavg_opt(key: str) -> float | None:
+        v_sh = m_sh.get(key)
+        v_so = m_so.get(key)
+        if v_sh is None and v_so is None:
+            return None
+        if v_sh is None:
+            return round(float(v_so), 1)
+        if v_so is None:
+            return round(float(v_sh), 1)
+        return round((float(v_sh) * w_sh + float(v_so) * w_so) / w_tot, 1)
+
     metrics: dict[str, Any] = {
         "diff_pct": diff_pct,
-        "overlap_pct": _wavg("overlap_pct", 0.0),
+        "overlap_pct": round(real_geom["overlap_pct"], 1),
+        "mid_overlap_m": int(real_spurs["mid_overlap_m"]),
+        "hairpins": int(real_geom["hairpins"]),
+        "geo_reversals": int(real_spurs["geo_reversals"]),
         "busy_road_pct": _wavg("busy_road_pct", 0.0),
         "rural_pct": _wavg("rural_pct", 0.0),
         "residential_pct": _wavg("residential_pct", 0.0),
         "paved_pct": _wavg("paved_pct", 100.0),
         "unpaved_pct": _wavg("unpaved_pct", 0.0),
         "quiet_road_pct": _wavg("quiet_road_pct", 0.0),
+        "nature_pct": _wavg_opt("nature_pct"),
+        "water_pct": _wavg_opt("water_pct"),
+        "lit_pct": _wavg_opt("lit_pct"),
+        "traffic_signals": int(m_sh.get("traffic_signals") or 0) + int(m_so.get("traffic_signals") or 0),
+        "busy_crossings": int(m_sh.get("busy_crossings") or 0) + int(m_so.get("busy_crossings") or 0),
+        "backend": m_so.get("backend") or m_sh.get("backend"),
         "avg_leg_m": round(total_dist_m / max(1, n_turns + 1)),
         "turns_per_km": round(n_turns / max(0.5, total_dist_m / 1000.0), 2),
-        "u_turns": sum(1 for w in stitched_wps if w.get("Turn") == "around"),
+        "u_turns": int(real_spurs["wp_reversals"]),
         "n_turns": n_turns,
         "joint": {
             "role": "shared_plus_solo",
@@ -429,12 +516,28 @@ def build_joint_route_pair(
     """
     short_rt = deepcopy(shared_route)
     short_rt.metrics = dict(short_rt.metrics or {})
+    is_branch_pair = (
+        solo_route is not None
+        and split_index_on_shared is not None
+        and 2 <= split_index_on_shared < len(short_rt.track) - 1
+    )
+    if is_branch_pair and split_index_on_shared is not None:
+        sh_pts_all = _route_pts(short_rt)
+        sh_cum_all = cumulative_distances_m(sh_pts_all)
+        sh_together_m = float(sh_cum_all[split_index_on_shared])
+        sh_cd_m = max(0.0, float(sh_cum_all[-1]) - sh_together_m)
+    else:
+        sh_together_m = float(short_rt.distance_m)
+        sh_cd_m = 0.0
+
     short_rt.metrics["joint"] = {
         "role": "shared_only",
-        "mode": "branch" if (split_index_on_shared is not None and solo_route is not None) else "figure8",
+        "mode": "branch" if is_branch_pair else "figure8",
         "partner_name": long_athlete_name,
-        "shared_distance_m": round(short_rt.distance_m, 1),
+        "shared_distance_m": round(sh_together_m, 1),
+        "cooldown_distance_m": round(sh_cd_m, 1),
         "solo_distance_m": 0.0,
+        "split_track_index": split_index_on_shared if is_branch_pair else None,
         "shared_compass_dir": short_rt.compass_dir,
         "solo_compass_dir": solo_route.compass_dir if solo_route else "",
     }

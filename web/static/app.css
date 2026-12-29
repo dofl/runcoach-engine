@@ -152,7 +152,7 @@
 
 /* ---------- Base Reset & Typography ---------- */
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; overflow-x: clip; }
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Roboto", "Inter", "Liberation Sans", "Segoe UI", sans-serif;
@@ -160,6 +160,8 @@ body {
   color: var(--text);
   font-size: 14.5px;
   line-height: 1.5;
+  overflow-x: clip;
+  max-width: 100%;
   -webkit-font-smoothing: antialiased;
 }
 .tnum { font-variant-numeric: tabular-nums; }
@@ -275,7 +277,19 @@ p { margin: 0; }
   cursor: pointer;
 }
 .nav-icon-btn:hover { background: var(--surface-subtle); color: var(--text); }
-.nav-icon-btn.sq { width: 32px; padding: 0; }
+.nav-icon-btn.sq { position: relative; width: 32px; padding: 0; gap: 0; }
+.nav-icon-btn.sq .notif-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  margin-left: 0 !important;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border: 2px solid var(--nav-bg);
+  box-sizing: border-box;
+  line-height: 1;
+}
 
 /* ---------- Sub-Header Utility Ribbon ---------- */
 .subbar {
@@ -485,6 +499,8 @@ p { margin: 0; }
   padding: 18px 20px;
   box-shadow: var(--shadow-card);
   margin-bottom: 16px;
+  min-width: 0;
+  max-width: 100%;
 }
 .tao-side-col .tao-card { margin-bottom: 0; }
 
@@ -524,13 +540,14 @@ p { margin: 0; }
   align-items: start;
   margin-bottom: 18px;
 }
-@media (max-width: 960px) { .tao-dash-grid { grid-template-columns: 1fr; } }
-.tao-side-col { display: flex; flex-direction: column; gap: 16px; }
+.tao-dash-grid > * { min-width: 0; }
+@media (max-width: 960px) { .tao-dash-grid { grid-template-columns: minmax(0, 1fr); } }
+.tao-side-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
 /* ---------- ICONIC TAO FIT SCORES TRIO (web_4.jpg & appstore_6.jpg) ---------- */
 .tao-fit-trio {
   display: grid;
-  grid-template-columns: 1fr 1.22fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr) minmax(0, 1fr);
   gap: 8px;
   align-items: center;
   margin-bottom: 14px;
@@ -561,7 +578,7 @@ p { margin: 0; }
 
 .tao-pred-strip {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 7px;
 }
 .tao-pred-mini {
@@ -825,12 +842,21 @@ p { margin: 0; }
 .tao-repeat-rows .tao-step-row:last-child { border-bottom: none; }
 
 @media (max-width: 560px) {
+  .card, .tao-card { padding: 14px 14px; }
+  .tao-run-title { font-size: 18px; }
+  .tao-run-head { gap: 8px; }
+  .tao-run-title-wrap { flex: 1 1 200px; }
   .tao-chart-strip { flex-direction: column; align-items: stretch; gap: 6px; }
   .tao-pbar { flex: none; width: 100%; height: 44px; min-height: 44px; }
   .tao-step-row { flex-wrap: wrap; gap: 8px; }
-  .tao-step-target { width: 100%; justify-content: space-between; padding-left: 39px; }
-  .tao-pace-main { text-align: left; }
-  .tao-slider-wrap { width: 132px; }
+  .tao-step-target { width: 100%; justify-content: space-between; padding-left: 36px; gap: 8px; }
+  .tao-pace-main { text-align: left; min-width: 0; }
+  .tao-slider-wrap { width: 120px; max-width: 48%; }
+  .tao-fit-num { font-size: 21px; }
+  .tao-fit-box.is-goal .tao-fit-num { font-size: 28px; }
+  .tao-pred-mini strong { font-size: 14px; }
+  .action-grid .btn { padding: 0 9px; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 }
 
 /* Coach Box, Meta Facts & Action Buttons */
@@ -1179,8 +1205,9 @@ p { margin: 0; }
   gap: 16px;
   align-items: start;
 }
-.tao-stage-grid.is-single-col { grid-template-columns: 1fr; }
-@media (max-width: 880px) { .tao-stage-grid { grid-template-columns: 1fr; } }
+.tao-stage-grid.is-single-col { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 880px) { .tao-stage-grid { grid-template-columns: minmax(0, 1fr); } }
+.tao-stage-grid > * { min-width: 0; }
 
 .tao-stage-main {
   background: var(--surface-alt);
@@ -1242,7 +1269,7 @@ p { margin: 0; }
 .tao-match-stage h3 { margin: 8px 0 6px; font-size: 18px; font-weight: 800; color: var(--teal-text); }
 .tao-match-stage p { font-size: 13.5px; color: var(--text-2); line-height: 1.5; margin-bottom: 14px; }
 .tao-match-stats {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
 }
 .tao-match-stats > div {
   background: var(--surface); border: 1px solid var(--teal-border); border-radius: 8px; padding: 9px 10px;
@@ -1278,7 +1305,7 @@ p { margin: 0; }
 
 .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 @media (max-width: 960px) { .cal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 520px) { .cal-grid { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .cal-grid { grid-template-columns: minmax(0, 1fr); } }
 
 .cal-day {
   padding: 9px 10px;
@@ -1355,7 +1382,8 @@ p { margin: 0; }
 
 /* ---------- Analytics, Weekly Duration, Gauges, Charts & Telemetry ---------- */
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-@media (max-width: 880px) { .grid-2 { grid-template-columns: 1fr; } }
+.grid-2 > * { min-width: 0; }
+@media (max-width: 880px) { .grid-2 { grid-template-columns: minmax(0, 1fr); } }
 
 .bio-kpi-grid {
   display: grid;
@@ -1431,12 +1459,12 @@ p { margin: 0; }
   margin-top: 2px;
 }
 @media (max-width: 480px) {
-  .tao-adh-stats { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .tao-adh-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 }
 
 .tao-adh-gauges {
   display: grid;
-  grid-template-columns: 1.35fr 1fr;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
   align-items: center;
   justify-items: center;
   gap: 10px;
@@ -1614,7 +1642,7 @@ p { margin: 0; }
 .score-fill { height: 100%; border-radius: 999px; }
 
 .twin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
-@media (max-width: 500px) { .twin-grid { grid-template-columns: 1fr; } }
+@media (max-width: 500px) { .twin-grid { grid-template-columns: minmax(0, 1fr); } }
 .twin-card { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; padding: 11px 13px; }
 .twin-k { font-size: 11.5px; font-weight: 700; color: var(--text-3); }
 .twin-v { font-size: 17px; font-weight: 800; color: var(--text); margin-top: 2px; }
@@ -1626,8 +1654,8 @@ p { margin: 0; }
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   padding: 9px 12px; background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; font-size: 13px;
 }
-.break-add-grid { display: grid; grid-template-columns: 1.3fr 1fr 1fr auto; gap: 8px; align-items: end; }
-@media (max-width: 720px) { .break-add-grid { grid-template-columns: 1fr; } }
+.break-add-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+@media (max-width: 720px) { .break-add-grid { grid-template-columns: minmax(0, 1fr); } }
 .sport-summary-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   padding: 10px 13px; background: var(--teal-soft); border: 1px solid var(--teal-border);
@@ -1812,8 +1840,9 @@ html[data-theme="dark"] .tcal-joint-tag {
 }
 
 /* --- Meldingen & Coach Chat (Test Environment) --- */
-.notif-layout { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; align-items: start; }
-@media (max-width: 900px) { .notif-layout { grid-template-columns: 1fr; } }
+.notif-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.notif-layout > * { min-width: 0; }
+@media (max-width: 900px) { .notif-layout { grid-template-columns: minmax(0, 1fr); } }
 .notif-side-col { display: flex; flex-direction: column; gap: 16px; }
 .chat-card { display: flex; flex-direction: column; padding: 16px; }
 .chat-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
@@ -2077,7 +2106,7 @@ html[data-theme="dark"] .tcal-joint-tag {
   margin-bottom: 14px;
 }
 @media (max-width: 820px) {
-  .rc-calc-controls { grid-template-columns: 1fr; gap: 10px; }
+  .rc-calc-controls { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 }
 .rc-calc-group {
   display: flex;
@@ -2091,7 +2120,7 @@ html[data-theme="dark"] .tcal-joint-tag {
   margin-bottom: 14px;
 }
 @media (max-width: 580px) {
-  .rc-calc-summary { grid-template-columns: 1fr; }
+  .rc-calc-summary { grid-template-columns: minmax(0, 1fr); }
 }
 .rc-calc-kpi {
   background: var(--surface-alt);
@@ -2572,6 +2601,11 @@ html[data-theme="dark"] .tcal-joint-tag {
   color: var(--text-3);
 }
 @media (max-width: 540px) {
+  .rc-route-box {
+    padding: 12px;
+    min-width: 0;
+    max-width: 100%;
+  }
   .rc-route-head {
     flex-direction: column;
     align-items: stretch;
@@ -2579,6 +2613,8 @@ html[data-theme="dark"] .tcal-joint-tag {
   }
   .rc-route-title {
     justify-content: space-between;
+    flex-wrap: wrap;
+    white-space: normal;
   }
   .rc-route-controls {
     width: 100%;
@@ -2586,17 +2622,29 @@ html[data-theme="dark"] .tcal-joint-tag {
     gap: 6px;
   }
   .rc-route-controls .rc-route-select {
+    flex: 1 1 110px;
+    max-width: 100%;
+    min-width: 0;
     padding: 5px 6px !important;
     font-size: 11.5px !important;
   }
   .rc-route-controls .rc-btn-gen {
-    margin-left: auto;
+    flex: 1 1 auto;
     white-space: nowrap;
     padding: 5px 9px;
     font-size: 11.5px;
   }
+  .rc-route-badge {
+    max-width: 100%;
+    white-space: normal;
+  }
   .rc-route-pill {
     flex: 1 1 auto;
+    max-width: 100%;
     justify-content: space-between;
+  }
+  .rc-route-actions .btn {
+    min-width: 0;
+    padding: 0 10px;
   }
 }

@@ -79,6 +79,8 @@ def build_gpx_xml(
         turn_lbl = str(wp.get("Turn") or "turn")
         street = str(wp.get("Street1") or "")
         ET.SubElement(w_el, "name").text = f"{turn_lbl} {street}".strip()
+        if wp.get("joint_split"):
+            ET.SubElement(w_el, "desc").text = "Splitsing samenloop: start solo vervolg"
 
     trk = ET.SubElement(gpx, "trk")
     ET.SubElement(trk, "name").text = name
@@ -151,13 +153,19 @@ def build_tcx_xml(
         dist_here = float(wp.get("dist") or 0.0)
         dt = t0 + timedelta(seconds=dist_here / speed_mps)
         cp = ET.SubElement(course, "CoursePoint")
-        ET.SubElement(cp, "Name").text = (f"{turn_nl} {street}" if street else turn_nl)[:20]
+        if wp.get("joint_split"):
+            cp_name = f"Solo {turn_nl}"[:20]
+            cp_notes = f"Splitsing samenloop: {turn_nl} {street}".strip()
+        else:
+            cp_name = (f"{turn_nl} {street}" if street else turn_nl)[:20]
+            cp_notes = f"{turn_nl} {street}".strip()
+        ET.SubElement(cp, "Name").text = cp_name
         ET.SubElement(cp, "Time").text = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         pos = ET.SubElement(cp, "Position")
         ET.SubElement(pos, "LatitudeDegrees").text = f"{float(wp['wLat']):.6f}"
         ET.SubElement(pos, "LongitudeDegrees").text = f"{float(wp['wLon']):.6f}"
         ET.SubElement(cp, "PointType").text = _TCX_POINT_TYPES.get(turn_raw, "Generic")
-        ET.SubElement(cp, "Notes").text = f"{turn_nl} {street}".strip()
+        ET.SubElement(cp, "Notes").text = cp_notes
 
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
 

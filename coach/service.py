@@ -239,6 +239,7 @@ class CoachService:
             f"   - Dag blokkeren/rustdag: {cli} block {athlete.athlete_id} YYYY-MM-DD --reason \"...\"\n"
             f"   - Max minuten op dag: {cli} max-min {athlete.athlete_id} YYYY-MM-DD <min>\n"
             f"   - Dag lichter maken: {cli} easier {athlete.athlete_id} YYYY-MM-DD\n"
+            f"   - Samen hardlopen aan/uit: {cli} joint {athlete.athlete_id} YYYY-MM-DD [--off]\n"
             f"   - Loopdagen wijzigen: {cli} set-days {athlete.athlete_id} mon,wed,sun [--this-week-only]\n"
             f"   - Standaard aantal runs/week: {cli} set-runs {athlete.athlete_id} <aantal>\n"
             f"   - Readiness/pijntje/ziek: {cli} readiness {athlete.athlete_id} --energy 1-5 --soreness 0-3 --sleep 1-5 [--sick] --note \"...\"\n"
@@ -364,6 +365,26 @@ class CoachService:
                     workout_for_keyboard=w,
                 )
             return CoachReply(text=f"⏱ Tijdslimiet van {mins} min opgeslagen voor {td.strftime('%d-%m')}.", parse_markdown=True)
+
+        if intent.action == "joint_run":
+            td = intent.params["target_date"]
+            en = bool(intent.params.get("enabled", True))
+            partner = self.service.default_joint_partner(athlete.athlete_id)
+            if not partner:
+                return CoachReply(text="Geen samenloop-partner gevonden in RunCoach.", parse_markdown=False)
+            w_a, _ = self.service.set_joint_run_day(athlete.athlete_id, partner.athlete_id, td, enabled=en)
+            if en:
+                detail = f"\n\n{format_workout_human(w_a)}" if w_a else ""
+                return CoachReply(
+                    text=f"🤝 Samenloop met {partner.name} op {td.strftime('%d-%m')} ingeschakeld! Beide schema's zijn gesynchroniseerd.{detail}",
+                    parse_markdown=True,
+                    workout_for_keyboard=w_a,
+                )
+            return CoachReply(
+                text=f"🔀 Samenloop op {td.strftime('%d-%m')} uitgeschakeld. Beide schema's zijn weer apart berekend.\n\n"
+                + self.format_week_overview(athlete, today),
+                parse_markdown=True,
+            )
 
         if intent.action == "easier":
             td = intent.params["target_date"]

@@ -231,11 +231,12 @@ def _render_inline_day_panel(
         if joint_partner_name:
             jp = esc(joint_partner_name)
             joint_controls_html = f"""
+            <input type="hidden" name="has_joint_toggle" value="1">
             <label class="tao-joint-toggle {'is-active' if is_joint_day else ''}">
               <input type="checkbox" name="joint_run" value="1" {'checked' if is_joint_day else ''}>
               <span class="tao-joint-body">
                 <strong>Samen hardlopen met {jp}</strong>
-                <span>Zelfde schema &amp; rustige tempo tot het einde van de kortere loper; de ander loopt daarna eventueel zelf door.</span>
+                <span>Zelfde schema &amp; rustige tempo tot de splitsing; de langere loper loopt daarna zelf door.</span>
               </span>
             </label>"""
 

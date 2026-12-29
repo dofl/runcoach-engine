@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -315,6 +315,7 @@ class RouteServiceAndApiTests(unittest.TestCase):
         self.assertEqual(res.url, "https://routes.rungoapp.com/route/rtXYZ")
         self.assertEqual(mock_post.call_count, 2)
 
+    @patch.dict("os.environ", {"RUNCOACH_RUNGO_EMAIL": "", "RUNCOACH_RUNGO_PASSWORD": ""})
     @patch("routing.exporters.requests.post")
     def test_rungo_exporter_per_athlete_credentials_isolation(self, mock_post: MagicMock) -> None:
         r_a = MagicMock(status_code=200)
@@ -495,6 +496,54 @@ class RouteServiceAndApiTests(unittest.TestCase):
                 self.assertEqual(r2.get_json()["garmin_course_id"], "9002")
                 mock_del.assert_called_once()
                 self.assertEqual(mock_del.call_args[0][1], "9001")
+
+    def test_evening_route_push_is_opt_in_idempotent_and_follows_new_selection(self) -> None:
+        from datetime import timedelta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "evening.db"
+            svc = RunCoachService(db=Database(db_path), settings=self._make_settings(db_path))
+            svc.db.upsert_user("runner_b", "runner_b", "pwB", is_admin=False)
+            svc.recalculate_plan("runner_b", fetch_weather=False, sync_external_calendar=False, push_to_watch=False)
+            today = date.today()
+            planned = svc.db.list_planned_workouts("runner_b", start_date=today + timedelta(days=1))
+            w = next(x for x in planned if x.status == "planned")
+            routes = [self._sample_route("Zuid · 8,2 km", 180.0), self._sample_route("West · 8,3 km", 270.0)]
+            for r in routes:
+                r.target_distance_m = float(w.estimated_distance_m)
+            saved = svc.db.replace_workout_routes("runner_b", w.scheduled_date, routes, 52.09, 5.12, "Utrecht")
+            old = svc.db.replace_workout_routes("runner_b", today, [self._sample_route("Vandaag · 8,2 km")], 52.09, 5.12, "Utrecht")[0]
+            svc.db.set_workout_route_garmin(old["route_id"], "7000", "https://connect.garmin.com/modern/course/7000")
+            ids = iter(range(9001, 9010))
+            with (
+                patch.object(svc.garmin, "push_library_available", return_value=True),
+                patch.object(svc.garmin, "push_configured", return_value=True),
+                patch.object(svc.garmin, "upload_course", side_effect=lambda *a, **k: (str(n := next(ids)), f"https://x/{n}")) as up,
+                patch.object(svc.garmin, "delete_course", return_value=True) as delete,
+            ):
+                self.assertEqual(svc.routing.push_routes_for_date(w.scheduled_date), {})  # off by default
+                up.assert_not_called()
+
+                ath = svc.db.get_athlete("runner_b")
+                ath.preferences.rungo_auto_push = ath.preferences.garmin_cleanup_old_courses = True
+                svc.db.upsert_athlete(ath)
+                self.assertEqual(svc.routing.push_routes_for_date(w.scheduled_date), {"runner_b": "Zuid · 8,2 km"})
+                svc.routing.push_routes_for_date(w.scheduled_date)
+                self.assertEqual(up.call_count, 1)
+                delete.assert_not_called()  # today's course is still in use the evening before
+
+                c = create_app(service=svc).test_client()
+                c.post("/login", data={"username": "runner_b", "password": "pwB"})
+                body = {"athlete_id": "runner_b", "date": w.scheduled_date.isoformat(), "route_id": saved[1]["route_id"]}
+                self.assertEqual(c.post("/api/routes/select", json=body).status_code, 200)
+                self.assertEqual(delete.call_args[0][1], "9001")
+                self.assertEqual(svc.db.get_selected_workout_route("runner_b", w.scheduled_date)["garmin_course_id"], "9002")
+
+                # A Garmin failure is logged and does not stop the job
+                svc.db.clear_workout_route_garmin(saved[1]["route_id"])
+                up.side_effect = RuntimeError("offline")
+                self.assertEqual(svc.routing.push_routes_for_date(w.scheduled_date), {})
+                self.assertEqual(svc.db.last_sync_log("runner_b", "garmin_push")["status"], "error")
 
     def test_garmin_past_course_cleanup_is_strictly_opt_in_and_preserves_favorites(self) -> None:
         from datetime import timedelta
@@ -789,6 +838,365 @@ class RouteServiceAndApiTests(unittest.TestCase):
         streets = [w.get("Street1", "") for w in lg_rt.waypoints if w.get("type") == "turn"]
         self.assertNotIn("Thuisstraat", streets)
         self.assertIn("Boslaan", streets)
+        # Shorter runner also receives split_track_index & cooldown_distance_m for their own map!
+        self.assertEqual(sh_rt.metrics["joint"]["split_track_index"], s_idx)
+        self.assertGreater(sh_rt.metrics["joint"]["cooldown_distance_m"], 0.0)
+        self.assertLess(sh_rt.metrics["joint"]["shared_distance_m"], sh_rt.distance_m)
+
+    def test_same_direction_split_turn_collapse_and_favorite_replace_selection(self) -> None:
+        from routing.geometry import offset_latlon
+        from routing.valhalla import _smooth_waypoint_chicanes, build_turn_waypoints
+        from routing.exporters import build_tcx_xml
+
+        # Two consecutive same-direction left turns 15 m apart on the same street -> merged into 1 cue!
+        p0 = (52.0907, 5.1214)
+        p1 = offset_latlon(p0[0], p0[1], 120.0, 0.0)
+        p2 = offset_latlon(p1[0], p1[1], 15.0, 315.0)
+        p3 = offset_latlon(p2[0], p2[1], 160.0, 270.0)
+        pts = [p0, p1, p2, p3]
+        maneuvers = [
+            {"type": 1, "begin_shape_index": 0, "street_names": ["Startstraat"]},
+            {"type": 15, "begin_shape_index": 1, "street_names": ["Vloeieindseweg"]},
+            {"type": 15, "begin_shape_index": 2, "street_names": ["Vloeieindseweg"]},
+            {"type": 4, "begin_shape_index": 3, "street_names": []},
+        ]
+        wps = build_turn_waypoints(pts, maneuvers)
+        turns = [w for w in wps if w.get("type") == "turn"]
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(turns[0]["Turn"], "left")
+        self.assertEqual(turns[0]["Street1"], "Vloeieindseweg")
+
+        # Joint split waypoint is NEVER swallowed by chicane smoothing and gets explicit TCX label
+        split_wps = [
+            {"type": "start", "dist": 0.0, "trackIndex": 0, "wLat": p0[0], "wLon": p0[1], "angle": 0, "heading": 0},
+            {"type": "turn", "Turn": "left", "Street1": "Solo vervolg", "dist": 120.0, "trackIndex": 1, "wLat": p1[0], "wLon": p1[1], "angle": -70.0, "heading": 290.0, "joint_split": True},
+            {"type": "turn", "Turn": "right", "Street1": "Solo vervolg", "dist": 135.0, "trackIndex": 2, "wLat": p2[0], "wLon": p2[1], "angle": 70.0, "heading": 0.0},
+            {"type": "end", "dist": 295.0, "trackIndex": 3, "wLat": p3[0], "wLon": p3[1], "angle": 0, "heading": 0},
+        ]
+        cum = [0.0, 120.0, 135.0, 295.0]
+        smoothed = _smooth_waypoint_chicanes(split_wps, pts, cum)
+        self.assertTrue(any(w.get("joint_split") for w in smoothed))
+        tcx = build_tcx_xml("Joint", [{"Lat": p[0], "Lon": p[1], "Ele": 10.0} for p in pts], split_wps)
+        self.assertIn("Splitsing samenloop", tcx)
+
+        # Favorite + replace_workout_routes MUST leave exactly one is_selected=True route
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "fav_sel.db")
+            db.seed_default_athletes()
+            aid = db.list_athletes()[0].athlete_id
+            d = date(2026, 12, 30)
+            first = db.replace_workout_routes(aid, d, [self._sample_route("Noord · 8,2 km", 0.0)], 52.09, 5.12, "Utrecht")
+            db.toggle_workout_route_favorite(first[0]["route_id"])
+            second = db.replace_workout_routes(aid, d, [self._sample_route("Oost · 8,3 km", 90.0)], 52.09, 5.12, "Utrecht")
+            selected_rows = [r for r in second if r["is_selected"]]
+            self.assertEqual(len(selected_rows), 1)
+            self.assertEqual(selected_rows[0]["label"], "Oost · 8,3 km")
+
+    def test_day_sheet_preserves_joint_run_and_block_detaches_partner(self) -> None:
+        from datetime import timedelta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "joint_ui.db"
+            settings = self._make_settings(db_path)
+            svc = RunCoachService(db=Database(db_path), settings=settings)
+            svc.db.upsert_user("runner_a", "runner_a", "pwA", is_admin=True)
+            svc.db.upsert_user("runner_b", "runner_b", "pwB", is_admin=False)
+
+            d = date.today() + timedelta(days=2)
+            svc.set_joint_run_day("runner_a", "runner_b", d, enabled=True, push_to_watch=False)
+            self.assertEqual(svc.db.get_joint_partner_for_date("runner_a", d), "runner_b")
+
+            app = create_app(service=svc)
+            c = app.test_client()
+            c.post("/login", data={"username": "runner_a", "password": "pwA"})
+
+            # 1. Dashboard day_sheet HTML contains joint_run checkbox AND has_joint_toggle
+            dash = c.get("/?athlete=runner_a&tab=plan").data.decode("utf-8")
+            self.assertIn('name="has_joint_toggle"', dash)
+            self.assertIn('name="joint_run"', dash)
+
+            # 2. Submitting save_day_settings WITHOUT has_joint_toggle must NOT silently delete the Joint Run!
+            r_save = c.post(
+                "/actions/day_quick_edit",
+                data={
+                    "athlete_id": "runner_a",
+                    "target_date": d.isoformat(),
+                    "return_tab": "plan",
+                    "day_op": "save_day_settings",
+                    "run_setting": "preferred",
+                    "max_minutes": "45",
+                    "workout_focus": "auto",
+                },
+            )
+            self.assertEqual(r_save.status_code, 303)
+            self.assertEqual(svc.db.get_joint_partner_for_date("runner_a", d), "runner_b")
+
+            # 3. Blocking the Joint Run day via service cleanly detaches partner so no ghost joint workout remains
+            svc.block_day("runner_a", d, reason="Test blokkeren")
+            self.assertIsNone(svc.db.get_joint_partner_for_date("runner_a", d))
+            self.assertIsNone(svc.db.get_joint_partner_for_date("runner_b", d))
+
+    def test_locate_cache_pace_weighted_split_and_strides_joint_preservation(self) -> None:
+        from engine.joint_run import align_joint_workout_pair
+        from engine.workouts import build_workout
+        from routing.joint import estimate_shared_portion_m
+        from routing.valhalla import ValhallaRouter
+
+        # 1. Valhalla /locate cache: different preferred_bearing reuses cached raw sectors (only 1 POST!)
+        router = ValhallaRouter()
+        fake_resp = MagicMock(status_code=200)
+        fake_resp.json.return_value = [
+            {
+                "edges": [
+                    {
+                        "correlated_lat": 51.46,
+                        "correlated_lon": 5.79,
+                        "outbound_reach": 200,
+                        "inbound_reach": 200,
+                        "distance": 10.0,
+                        "edge": {"deadend": False, "classification": {"classification": "unclassified", "use": "road"}},
+                        "edge_info": {"names": ["Buitenweg"]},
+                    }
+                ]
+            }
+            for _ in range(16)
+        ]
+        with patch.object(router._session, "post", return_value=fake_resp) as mock_post:
+            s1 = router.locate_rural_ring(52.0907, 5.1214, ring_dist_m=1200.0, preferred_bearing=None)
+            s2 = router.locate_rural_ring(52.0907, 5.1214, ring_dist_m=1200.0, preferred_bearing=180.0)
+            self.assertEqual(mock_post.call_count, 1)
+            self.assertEqual(len(s1), 16)
+            self.assertEqual(len(s2), 16)
+
+        # 2. Pace-weighted split estimation + STRIDES_EASY preservation on Joint Run
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "j_strides.db")
+            db.seed_default_athletes()
+            a_fast = db.get_athlete("runner_a")
+            a_slow = db.get_athlete("runner_b")
+            assert a_fast and a_slow
+            a_fast.vdot = 40.0
+            a_slow.vdot = 32.0
+            d = date(2026, 12, 30)
+            w_fast = build_workout(a_fast, d, "STRIDES_EASY", 42, "build", "Strides")
+            w_slow = build_workout(a_slow, d, "SUB_THRESHOLD_CRUISE", 35, "base", "SubT")
+            wf_j, ws_j = align_joint_workout_pair(a_fast, w_fast, a_slow, w_slow)
+            self.assertEqual(wf_j.workout_type, "STRIDES_EASY")
+            self.assertTrue(any(s.step_type == "stride" for s in wf_j.steps))
+
+            # Pace-weighted split exceeds naive time ratio when main block is faster than cooldown
+            split_m = estimate_shared_portion_m(ws_j, wf_j, 5000.0)
+            shared_sec = sum(s.total_duration_sec() for s in wf_j.steps if "solo" not in s.label.lower() and s.step_type != "stride")
+            naive_time_m = 5000.0 * (shared_sec / ws_j.total_duration_sec)
+            self.assertGreater(split_m, naive_time_m)
+
+    def test_coach_nl_parser_and_claude_tool_toggle_joint_run(self) -> None:
+        from coach.claude import ClaudeCoach
+        from coach.nl_parser import parse_dutch_message
+        from coach.service import CoachService
+
+        base = date(2026, 12, 29)  # Tuesday
+        p_on = parse_dutch_message("Zaterdag samen hardlopen", today=base)
+        self.assertEqual(p_on.action, "joint_run")
+        self.assertTrue(p_on.params["enabled"])
+        self.assertEqual(p_on.params["target_date"], date(2027, 1, 2))
+
+        p_off = parse_dutch_message("Zaterdag toch niet samenlopen", today=base)
+        self.assertEqual(p_off.action, "joint_run")
+        self.assertFalse(p_off.params["enabled"])
+        self.assertEqual(p_off.params["target_date"], date(2027, 1, 2))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "coach_joint.db"
+            settings = self._make_settings(db_path)
+            svc = RunCoachService(db=Database(db_path), settings=settings)
+            coach_svc = CoachService(svc, settings)
+            ath = svc.db.get_athlete("runner_a")
+            assert ath is not None
+            td = date.today() + timedelta(days=3)
+
+            # Local NL parser toggles joint run ON & syncs both athletes
+            rep_on = coach_svc.handle_with_local_parser(ath, f"Samenlopen op {td.isoformat()}", today=date.today())
+            self.assertIn("Samenloop", rep_on.text)
+            self.assertEqual(svc.db.get_joint_partner_for_date("runner_a", td), "runner_b")
+
+            # Claude tool toggles joint run OFF cleanly
+            cc = ClaudeCoach(svc, settings)
+            out_off = cc._run_tool("runner_a", "set_joint_run", {"date": td.isoformat(), "enabled": False})
+            self.assertIn("uitgeschakeld", out_off)
+            self.assertIsNone(svc.db.get_joint_partner_for_date("runner_a", td))
+
+    def test_local_valhalla_fallback_osm_env_and_exclude_locations(self) -> None:
+        from routing.osm_features import FLAG_GREEN, FLAG_LIT, FLAG_WATER, LocalOsmEnvIndex, cell_key, create_empty_env_db
+        from routing.valhalla import DEFAULT_VALHALLA_URL, ValhallaRouter, _sample_exclude_points
+
+        # 1. Local backend detection (localhost & Docker service name) + dynamic /locate coverage & fallback
+        router_docker = ValhallaRouter(base_url="http://valhalla:8002", fallback_url=DEFAULT_VALHALLA_URL)
+        self.assertTrue(router_docker.is_local)
+
+        router = ValhallaRouter(base_url="http://localhost:8002", fallback_url=DEFAULT_VALHALLA_URL)
+        self.assertTrue(router.is_local)
+        in_bounds_resp = MagicMock(status_code=200)
+        in_bounds_resp.json.return_value = [{"edges": [{"edge_id": 1}]}]
+        out_of_bounds_resp = MagicMock(status_code=200)
+        out_of_bounds_resp.json.return_value = [{"edges": None}]
+
+        def _fake_locate(url: str, **kwargs: Any) -> MagicMock:
+            lat = kwargs["json"]["locations"][0]["lat"]
+            return in_bounds_resp if lat > 50.5 else out_of_bounds_resp
+
+        with patch.object(router._session, "post", side_effect=_fake_locate):
+            # Inside local extract (Utrecht) & healthy -> local
+            url_nl, is_loc_nl = router._resolve_backend(52.0907, 5.1214)
+            self.assertEqual(url_nl, "http://localhost:8002")
+            self.assertTrue(is_loc_nl)
+            # Outside local extract (Paris vacation) -> automatic FOSSGIS fallback
+            url_fr, is_loc_fr = router._resolve_backend(48.8566, 2.3522)
+            self.assertEqual(url_fr, DEFAULT_VALHALLA_URL)
+            self.assertFalse(is_loc_fr)
+
+        # Unreachable local server -> automatic FOSSGIS fallback even inside extract
+        router_down = ValhallaRouter(base_url="http://localhost:8002", fallback_url=DEFAULT_VALHALLA_URL)
+        with patch.object(router_down._session, "post", side_effect=OSError("connection refused")):
+            url_fb, is_loc_fb = router_down._resolve_backend(52.0907, 5.1214)
+            self.assertEqual(url_fb, DEFAULT_VALHALLA_URL)
+            self.assertFalse(is_loc_fb)
+
+        # 2. Local OSM nature/water/lit grid index & scoring bonus + track novelty
+        with tempfile.TemporaryDirectory() as tmp:
+            env_db = Path(tmp) / "osm_env.sqlite"
+            conn = create_empty_env_db(env_db)
+            gx, gy = cell_key(52.0907, 5.1214)
+            conn.execute("INSERT INTO env_cells (gx, gy, flags) VALUES (?,?,?)", (gx, gy, FLAG_GREEN | FLAG_WATER | FLAG_LIT))
+            conn.commit()
+            conn.close()
+
+            idx = LocalOsmEnvIndex(env_db)
+            self.assertTrue(idx.available)
+            ev = idx.evaluate_track([(52.0907, 5.1214), (52.09071, 5.12141)])
+            self.assertEqual(ev["nature_pct"], 100.0)
+            self.assertEqual(ev["water_pct"], 100.0)
+            self.assertEqual(ev["lit_pct"], 100.0)
+            idx.close()
+
+            base_geom = {"overlap_pct": 0.0, "hairpins": 0, "u_turns": 0, "roundness": 0.6}
+            base_attrs = {"busy_road_pct": 0.0, "paved_pct": 95.0, "rural_pct": 55.0, "residential_pct": 15.0, "avg_density": 5.0}
+            s_plain, _ = score_candidate(5100, 5000, base_geom, base_attrs, 1.8, "easy", 90.0)
+            s_green, m_green = score_candidate(5100, 5000, base_geom, base_attrs, 1.8, "easy", 90.0, env_metrics=ev)
+            self.assertGreater(s_green, s_plain)
+            self.assertEqual(m_green["nature_pct"], 100.0)
+
+            # High overlap with a recent track lowers novelty score
+            s_repeat, _ = score_candidate(5100, 5000, base_geom, base_attrs, 1.8, "easy", 90.0, recent_track_overlap=0.85)
+            self.assertLess(s_repeat, s_plain)
+
+        # 3. _sample_exclude_points stays clear of origin & home while sampling interior track points
+        p0 = (52.0907, 5.1214)
+        pts = [offset_latlon(p0[0], p0[1], d, 90.0) for d in range(0, 2200, 100)]
+        ex = _sample_exclude_points(pts, max_pts=6, avoid_pts=(pts[0], pts[-1]), min_clear_m=220.0)
+        self.assertGreaterEqual(len(ex), 3)
+        self.assertLessEqual(len(ex), 6)
+        from routing.geometry import haversine_m
+        for ep in ex:
+            self.assertGreaterEqual(haversine_m(ep, pts[0]), 220.0)
+            self.assertGreaterEqual(haversine_m(ep, pts[-1]), 220.0)
+
+    def test_phase3_isochrone_spur_excludes_signals_and_verified_snapping(self) -> None:
+        from routing.geometry import haversine_m, offset_latlon
+        from routing.valhalla import ValhallaRouter, _extract_spur_excludes
+
+        start = (52.0907, 5.1214)
+
+        # 1. Multi-contour /isochrone parsing aligns each ring to its requested distance
+        router = ValhallaRouter(base_url="http://localhost:8002")
+        ring_outer_coords = [
+            [offset_latlon(start[0], start[1], 1900.0, deg)[1], offset_latlon(start[0], start[1], 1900.0, deg)[0]]
+            for deg in range(0, 360, 15)
+        ]
+        ring_inner_coords = [
+            [offset_latlon(start[0], start[1], 1100.0, deg)[1], offset_latlon(start[0], start[1], 1100.0, deg)[0]]
+            for deg in range(0, 360, 15)
+        ]
+        iso_resp = MagicMock(status_code=200)
+        iso_resp.json.return_value = {
+            "type": "FeatureCollection",
+            "features": [
+                {"properties": {"contour": 2.0}, "geometry": {"type": "LineString", "coordinates": ring_outer_coords}},
+                {"properties": {"contour": 1.2}, "geometry": {"type": "LineString", "coordinates": ring_inner_coords}},
+            ],
+        }
+        with patch.object(router._session, "post", return_value=iso_resp) as mock_iso:
+            rings = router._isochrone_multi_ring_probes(
+                router._session, start, [1200.0, 2000.0], n_sectors=8, local_fast=True
+            )
+            self.assertEqual(mock_iso.call_count, 1)
+            self.assertEqual(len(rings), 2)
+            self.assertEqual(len(rings[0]), 8)
+            self.assertEqual(len(rings[1]), 8)
+            d_in = haversine_m(start, (rings[0][0][1], rings[0][0][2]))
+            d_out = haversine_m(start, (rings[1][0][1], rings[1][0][2]))
+            self.assertGreater(d_out, d_in + 500.0)
+
+        # 2. _snap_verified_vias rejects dead-end / busy roads and picks verified rural edge
+        loc_resp = MagicMock(status_code=200)
+        loc_resp.json.return_value = [
+            {
+                "edges": [
+                    {
+                        "correlated_lat": 52.0960,
+                        "correlated_lon": 5.1250,
+                        "outbound_reach": 200,
+                        "inbound_reach": 200,
+                        "distance": 5.0,
+                        "edge": {"deadend": True, "classification": {"classification": "unclassified", "use": "road"}},
+                        "edge_info": {"names": ["Doodlopend Pad"]},
+                    },
+                    {
+                        "correlated_lat": 52.0975,
+                        "correlated_lon": 5.1265,
+                        "outbound_reach": 200,
+                        "inbound_reach": 200,
+                        "distance": 35.0,
+                        "edge": {"deadend": False, "classification": {"classification": "unclassified", "use": "road"}},
+                        "edge_info": {"names": ["Buitenweg"]},
+                    },
+                ]
+            }
+        ]
+        with patch.object(router._session, "post", return_value=loc_resp):
+            snapped = router._snap_verified_vias(router._session, [(52.0961, 5.1251)], local_fast=True)
+            self.assertEqual(snapped, [(52.0975, 5.1265)])
+
+        # 3. _extract_spur_excludes finds U-turn tip & pruned spur points while staying clear of start
+        clean_pts = [offset_latlon(start[0], start[1], d, 90.0) for d in range(0, 1200, 100)]
+        spur_tip = offset_latlon(clean_pts[6][0], clean_pts[6][1], 240.0, 0.0)
+        spurred_pts = clean_pts[:7] + [spur_tip] + clean_pts[6:]
+        wps = [
+            {"type": "start", "dist": 0.0, "wLat": start[0], "wLon": start[1]},
+            {"type": "turn", "Turn": "around", "angle": 178.0, "dist": 840.0, "wLat": spur_tip[0], "wLon": spur_tip[1]},
+        ]
+        excl = _extract_spur_excludes(spurred_pts, clean_pts, wps, avoid_pts=(start,), max_pts=3)
+        self.assertGreaterEqual(len(excl), 1)
+        self.assertLess(haversine_m(excl[0], spur_tip), 10.0)
+
+        # 4. Traffic signals & busy crossings reduce quality score & appear in metrics
+        base_geom = {"overlap_pct": 0.0, "hairpins": 0, "u_turns": 0, "roundness": 0.6}
+        clean_attrs = {
+            "busy_road_pct": 0.0,
+            "paved_pct": 95.0,
+            "rural_pct": 60.0,
+            "residential_pct": 15.0,
+            "avg_density": 5.0,
+            "traffic_signals": 0,
+            "busy_crossings": 0,
+        }
+        busy_attrs = {**clean_attrs, "traffic_signals": 3, "busy_crossings": 2}
+        s_clean, m_clean = score_candidate(5150, 5000, base_geom, clean_attrs, 1.8, "easy", 90.0)
+        s_sig, m_sig = score_candidate(5150, 5000, base_geom, busy_attrs, 1.8, "easy", 90.0)
+        self.assertGreater(s_clean, s_sig)
+        self.assertEqual(m_clean["traffic_signals"], 0)
+        self.assertEqual(m_sig["traffic_signals"], 3)
+        self.assertEqual(m_sig["busy_crossings"], 2)
 
 
 if __name__ == "__main__":

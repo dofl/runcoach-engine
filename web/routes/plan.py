@@ -376,6 +376,7 @@ def day_quick_edit():
                         ext.date_overrides[d_iso] = int(match_st)
                     svc.db.upsert_athlete(athlete)
 
+                has_joint_toggle = "has_joint_toggle" in form
                 want_joint = "joint_run" in form and run_st != "blocked" and match_st not in ("45", "90")
                 cur_joint_partner = svc.db.get_joint_partner_for_date(aid, td)
                 other_athletes = [a for a in svc.db.list_athletes(active_only=True) if a.athlete_id != aid]
@@ -400,8 +401,31 @@ def day_quick_edit():
                     svc.set_joint_run_day(aid, partner_obj.athlete_id, td, enabled=True)
                     flash = f"Samenloopdag met {partner_obj.name} op {td.strftime('%d-%m')} ingesteld; beide schema's gesynchroniseerd!"
                     return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(flash)}")
-                if cur_joint_partner and not want_joint:
+                should_disable_joint = bool(
+                    cur_joint_partner
+                    and not want_joint
+                    and (has_joint_toggle or run_st == "blocked" or match_st in ("45", "90"))
+                )
+                if should_disable_joint and cur_joint_partner:
                     svc.set_joint_run_day(aid, cur_joint_partner, td, enabled=False)
+                elif cur_joint_partner and not has_joint_toggle:
+                    # Form without joint toggle edited max_minutes/focus on an active Joint Run day:
+                    # preserve the joint run and re-sync both athletes cleanly!
+                    svc.db.upsert_day_override(
+                        DayOverride(
+                            override_date=td,
+                            athlete_id=aid,
+                            blocked=False,
+                            preferred=True,
+                            max_minutes=max_m,
+                            requested_workout_type=req_wt,
+                            reason=f"Samenlopen met {partner_obj.name if partner_obj else cur_joint_partner}",
+                            source="joint",
+                        )
+                    )
+                    svc.set_joint_run_day(aid, cur_joint_partner, td, enabled=True)
+                    flash = f"Instellingen voor samenloopdag op {td.strftime('%d-%m')} opgeslagen en gesynchroniseerd!"
+                    return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(flash)}")
 
                 if run_st == "default" and max_m is None and req_wt is None:
                     svc.db.delete_day_override(aid, td)
@@ -475,6 +499,9 @@ def day_quick_edit():
                 )
                 flash = f"Hardlopen op {td.strftime('%d-%m')} aangevraagd; schema herberekend!"
             elif op == "run_block":
+                cur_joint_partner = svc.db.get_joint_partner_for_date(aid, td)
+                if cur_joint_partner:
+                    svc.set_joint_run_day(aid, cur_joint_partner, td, enabled=False)
                 svc.db.upsert_day_override(
                     DayOverride(
                         override_date=td,
@@ -485,6 +512,10 @@ def day_quick_edit():
                         source="user",
                     )
                 )
+                try:
+                    svc.routing.clear_routes_for_date(aid, td)
+                except Exception:
+                    pass
                 flash = f"{td.strftime('%d-%m')} gemarkeerd als rustdag; training verplaatst!"
             elif op == "set_max_min":
                 raw_m = (form.get("max_minutes") or "").strip()

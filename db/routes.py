@@ -63,6 +63,15 @@ class RoutesMixin:
                 """,
                 (athlete_id, d_iso),
             )
+            # Clear is_selected on any surviving favorites so exactly one route is selected
+            if routes:
+                conn.execute(
+                    """
+                    UPDATE workout_routes SET is_selected = 0
+                    WHERE athlete_id = ? AND scheduled_date = ?
+                    """,
+                    (athlete_id, d_iso),
+                )
             created_ids: list[str] = []
             for idx, rt in enumerate(routes):
                 rid = f"rt-{uuid.uuid4().hex[:10]}"
@@ -246,6 +255,38 @@ class RoutesMixin:
                 (athlete_id, limit),
             ).fetchall()
         return [float(r["bearing_deg"]) for r in rows]
+
+    def list_recent_selected_paths(
+        self,
+        athlete_id: str,
+        *,
+        exclude_date: date | None = None,
+        limit: int = 4,
+    ) -> list[str]:
+        """Return recent selected `encoded_path` strings (for track-level route novelty)."""
+        with self.connect() as conn:
+            if exclude_date is not None:
+                rows = conn.execute(
+                    """
+                    SELECT encoded_path FROM workout_routes
+                    WHERE athlete_id = ? AND is_selected = 1
+                      AND scheduled_date != ? AND encoded_path != ''
+                    ORDER BY scheduled_date DESC, created_at DESC
+                    LIMIT ?
+                    """,
+                    (athlete_id, exclude_date.isoformat(), limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT encoded_path FROM workout_routes
+                    WHERE athlete_id = ? AND is_selected = 1 AND encoded_path != ''
+                    ORDER BY scheduled_date DESC, created_at DESC
+                    LIMIT ?
+                    """,
+                    (athlete_id, limit),
+                ).fetchall()
+        return [str(r["encoded_path"]) for r in rows if r["encoded_path"]]
 
     def list_favorite_routes(self, athlete_id: str, limit: int = 12) -> list[dict[str, Any]]:
         with self.connect() as conn:
