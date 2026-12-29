@@ -110,7 +110,7 @@ def generate_ics_feed(
         "PRODID:-//RunCoach//NL",
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
-        f"X-WR-CALNAME:RunCoach — {athlete.name}",
+        "X-WR-CALNAME:RunCoach",
         f"X-WR-TIMEZONE:{tz_name}",
         "REFRESH-INTERVAL;VALUE=DURATION:PT1H",
         "X-PUBLISHED-TTL:PT1H",
