@@ -142,11 +142,14 @@ def render_settings_view(
         platform_card_html = ""
 
     # --- Route planner: preference + opt-in GPS history ---
-    from routing.local_planner import ROUTE_STYLES
+    from routing.local_planner import ROUTE_STYLES, VARIETY_LABELS
 
     prefs = athlete.preferences
     style_opts = "".join(
         f'<option value="{k}"{" selected" if prefs.route_style == k else ""}>{esc(v)}</option>' for k, v in ROUTE_STYLES.items()
+    )
+    variety_opts = "".join(
+        f'<option value="{k}"{" selected" if prefs.route_variety == k else ""}>{esc(v)}</option>' for k, v in VARIETY_LABELS.items()
     )
     if prefs.route_history:
         n_tracks = len(service.db.list_run_tracks(athlete.athlete_id))
@@ -172,10 +175,10 @@ def render_settings_view(
           <form method="post" action="/actions/route_settings" style="margin-bottom:16px">
             <input type="hidden" name="athlete_id" value="{aid}">
             <label class="fld">Voorkeur voor routes</label>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <select name="route_style" style="flex:1;min-width:220px">{style_opts}</select>
-              <button class="btn btn-primary btn-sm" type="submit" name="op" value="style">Opslaan</button>
-            </div>
+            <select name="route_style">{style_opts}</select>
+            <label class="fld" style="margin-top:12px">Afwisseling</label>
+            <select name="route_variety">{variety_opts}</select>
+            <button class="btn btn-primary btn-sm" type="submit" name="op" value="style" style="margin-top:12px">Opslaan</button>
             <p class="muted" style="font-size:12px;margin:6px 0 0">RunCoach rekent de routes zelf uit: passend bij je training, met weinig bochten en met afwisseling. Je startpunt gaat niet naar een routeserver.</p>
           </form>
           <form method="post" action="/actions/route_settings" style="margin-bottom:18px">

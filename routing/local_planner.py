@@ -51,16 +51,36 @@ MIN_HOME_AREA_M2 = 1_000_000
 CLEAN_CHECK_S = 10.0
 # Choosing alternatives: (max overlap with a chosen route, max points below the best, max % next to itself, no U-turns)
 # Allow reasonable parallel stretches (e.g. exiting town / crossing a railway) so countryside loops beat city-centre loops.
-PICK_STEPS = (
-    (0.50, 18, 22, True),
-    (0.65, 18, 28, True),
-    (0.55, 32, 32, True),
-    (0.70, 32, 38, True),
-    (0.75, 55, 50, True),
-    (0.85, 100, 100, True),
-    (0.85, 100, 100, False),
-)
+LAST_PICK_STEPS = ((0.75, 55, 50, True), (0.85, 100, 100, True), (0.85, 100, 100, False))
 REST_DAYS = 21  # streets used in this window are avoided, for variety
+
+
+@dataclass(frozen=True)
+class Variety:
+    """How hard to avoid streets used in the last REST_DAYS, and how different the suggestions must be."""
+
+    recent: tuple[float, float]  # street cost factor for a street used today, and how much of it fades over REST_DAYS
+    penalty: tuple[float, float]  # points per % of recently used streets, and the maximum
+    steps: tuple[tuple[float, float, float, bool], ...]
+
+
+VARIETY_NORMAL, VARIETY_HIGH = "normal", "high"
+VARIETIES = {
+    VARIETY_NORMAL: Variety(
+        (1.18, 0.12), (0.12, 10.0),
+        ((0.50, 18, 22, True), (0.65, 18, 28, True), (0.55, 32, 32, True), (0.70, 32, 38, True), *LAST_PICK_STEPS),
+    ),
+    # The penalty is capped, so recent use alone doesn't push a runner out of nature into the city centre
+    VARIETY_HIGH: Variety(
+        (1.45, 0.30), (0.40, 25.0),
+        # A lower score is accepted before a near-copy of a chosen route
+        ((0.35, 25, 22, True), (0.50, 40, 32, True), (0.50, 55, 50, True), (0.65, 55, 50, True), *LAST_PICK_STEPS),
+    ),
+}
+VARIETY_LABELS = {
+    VARIETY_NORMAL: "Normaal: de mooiste route mag vaker terugkomen",
+    VARIETY_HIGH: "Veel: liever andere straten dan de afgelopen 3 weken",
+}
 BUSY = {"primary", "secondary", "tertiary"}
 PATHS = {"path", "footway", "cycleway", "track", "bridleway", "pedestrian"}
 UNPAVED = {"unpaved", "ground", "dirt", "earth", "grass", "sand", "mud", "gravel", "fine_gravel", "compacted",
@@ -420,7 +440,7 @@ class Graph:
         return min(self.main, key=lambda n: _dist(self.pos[n], p))
 
 
-def edge_factor(e: Edge, p: Profile, style: str, dark: bool) -> float:
+def edge_factor(e: Edge, p: Profile, style: str, dark: bool, variety: Variety = VARIETIES[VARIETY_NORMAL]) -> float:
     f = CLASS_FACTOR.get(e.hw, 1.4) * (1 - p.nature * e.nature)
     f *= 1 + 0.95 * e.ugly
     if e.hike:
@@ -428,7 +448,7 @@ def edge_factor(e: Edge, p: Profile, style: str, dark: bool) -> float:
     if e.known >= 2:
         f *= 1 - p.known * min(1.0, e.known / 8)
     if e.age <= REST_DAYS:
-        f *= 1.18 - 0.12 * e.age / REST_DAYS
+        f *= variety.recent[0] - variety.recent[1] * e.age / REST_DAYS
     if style == STYLE_GREEN:
         if e.built < 0.2 and e.hw in ("unclassified", "track", "path", "cycleway", "bridleway"):
             f *= 0.80  # country lane / countryside path
@@ -457,7 +477,8 @@ class Loop:
 
 class LoopSearch:
     def __init__(self, g: Graph, history: History, kind: str, style: str, target_m: float, dark: bool,
-                 rng: random.Random, preferred_bearing: float | None = None) -> None:
+                 rng: random.Random, preferred_bearing: float | None = None, variety: str = VARIETY_NORMAL) -> None:
+        self.variety = VARIETIES[variety]
         self.g, self.history, self.kind, self.style, self.target, self.dark = g, history, kind, style, target_m, dark
         self.p = profile_for(kind, style)
         self.rng = rng
@@ -479,7 +500,7 @@ class LoopSearch:
     def factor(self, e: Edge) -> float:
         f = self._factor.get(e.id)
         if f is None:
-            f = edge_factor(e, self.p, self.style, self.dark) + hill_factor(e, self.kind)
+            f = edge_factor(e, self.p, self.style, self.dark, self.variety) + hill_factor(e, self.kind)
             self._factor[e.id] = f
         return f
 
@@ -796,8 +817,7 @@ class LoopSearch:
                 s -= min(22.0, (m["built_pct"] - 45.0) * 0.38)
             elif self.style == STYLE_MIXED and m["built_pct"] > 55.0:
                 s -= min(15.0, (m["built_pct"] - 55.0) * 0.25)
-            # Gentle variety tie-breaker (max -10 pts) so recent use never forces a runner out of nature into city centre
-            s -= min(10.0, m["recent_pct"] * 0.12)
+            s -= min(self.variety.penalty[1], m["recent_pct"] * self.variety.penalty[0])
             s -= hill_penalty(m, self.kind)
             if self.dark:
                 s -= m["unlit_pct"] * 0.5
@@ -908,7 +928,9 @@ class PlannerSession:
         budget_s: float,
         max_tries: int,
         seed: int | None,
+        variety: str = VARIETY_NORMAL,
     ) -> None:
+        self.variety = variety
         self.g, self.history, self.style, self.dark = graph, history, style, dark
         self.budget_s, self.max_tries = budget_s, max_tries
         self.rng = random.Random(seed)
@@ -918,7 +940,7 @@ class PlannerSession:
     ) -> list[GeneratedRoute]:
         """Up to `count` clearly different loops from the start, best first."""
         target_m = max(1400.0, float(target_m))
-        search = LoopSearch(self.g, self.history, kind, self.style, target_m, self.dark, self.rng, preferred_bearing)
+        search = LoopSearch(self.g, self.history, kind, self.style, target_m, self.dark, self.rng, preferred_bearing, self.variety)
         budget = budget_s or self.budget_s
         loops = search.candidates(budget, self.max_tries)
         routes = self._pick(search.rank(loops), target_m, count)
@@ -941,7 +963,7 @@ class PlannerSession:
                 built[id(x)] = route, _is_clean(route)
             return built[id(x)]
 
-        for overlap, drop, parallel, clean in PICK_STEPS:
+        for overlap, drop, parallel, clean in VARIETIES[self.variety].steps:
             for x in ranked:
                 if len(chosen) == count:
                     break
@@ -969,7 +991,7 @@ class PlannerSession:
         g = self.g
         prefix = [g.to_xy(p) for p in shared_prefix]
         cells = {_cell(p) for p in _densify(prefix, 5)}
-        search = LoopSearch(g, self.history, kind, self.style, target_m, self.dark, self.rng)
+        search = LoopSearch(g, self.history, kind, self.style, target_m, self.dark, self.rng, variety=self.variety)
         search.src, search.b_in = g.nearest(g.to_xy(split)), heading_deg
         if search.src == search.home or _dist(g.pos[search.src], g.to_xy(split)) > 60:
             return None
@@ -1010,6 +1032,7 @@ class LocalPlanner:
         runs: list[tuple[int, list[tuple[float, float]]]] = (),
         planned: list[tuple[int, list[tuple[float, float]]]] = (),
         seed: int | None = None,
+        variety: str = VARIETY_NORMAL,
     ) -> PlannerSession:
         """Load the map around `start` for routes up to `max_target_m`.
 
@@ -1032,7 +1055,7 @@ class LocalPlanner:
         if self.elevation:
             g.apply_heights(self.elevation.around(start, radius))
         budget = self.budget_s * (1.0 if max_target_m <= 12500 else 1.7)
-        return PlannerSession(g, history, style, dark, budget, self.max_tries, seed)
+        return PlannerSession(g, history, style, dark, budget, self.max_tries, seed, variety)
 
     def generate(
         self,

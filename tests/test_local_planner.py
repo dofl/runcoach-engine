@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import tempfile
 import unittest
 from datetime import date, timedelta
@@ -117,6 +118,33 @@ class PlannerTests(unittest.TestCase):
         tracks = [[(p["Lat"], p["Lon"]) for p in r.track] for r in routes]
         self.assertEqual(len({tuple(x) for x in tracks}), 3)
 
+    def test_high_variety_gives_more_different_suggestions(self) -> None:
+        planner = LocalPlanner(FakeStore(), budget_s=30, max_tries=80)
+        overlap = {}
+        for variety in ("normal", "high"):
+            total = 0.0
+            for seed in range(3):
+                routes = planner.generate(HOME, 5000, kind="easy", style="mixed", seed=seed, variety=variety)
+                self.assertEqual(len(routes), 3)
+                tracks = [[(p["Lat"], p["Lon"]) for p in r.track] for r in routes]
+                total += sum(track_similarity(a, b) for i, a in enumerate(tracks) for b in tracks[:i])
+            overlap[variety] = total
+        self.assertLess(overlap["high"], overlap["normal"])
+
+    def test_recently_run_streets_lower_the_score(self) -> None:
+        planner = LocalPlanner(FakeStore(), budget_s=30, max_tries=80)
+        graph = planner.session(HOME, 5000, style="mixed", seed=2).g
+        lost = {}
+        for variety in ("normal", "high"):
+            search = LoopSearch(graph, None, "easy", "mixed", 5000, False, random.Random(1), variety=variety)
+            loop = search.candidates(30, 40)[0]
+            scores = []
+            for recent in (0.0, 50.0, 100.0):
+                loop.metrics["recent_pct"] = recent
+                scores.append(search.rank([loop])[0].score)
+            lost[variety] = [round(scores[0] - s) for s in scores[1:]]
+        self.assertEqual(lost, {"normal": [6, 10], "high": [20, 25]})
+
     def test_loops_stay_inside_a_nature_area_at_the_start(self) -> None:
         area = grid_area()
         box = [[HOME[0] - 12 * DLAT, HOME[1] - 16 * DLON], [HOME[0] - 12 * DLAT, HOME[1]], [HOME[0] + 12 * DLAT, HOME[1]],
@@ -212,15 +240,17 @@ class ServiceTests(unittest.TestCase):
             c = create_app(service=svc).test_client()
             c.post("/login", data={"username": "runner_b", "password": "pwB"})
             self.assertEqual(svc.db.get_athlete("runner_b").preferences.route_style, "mixed")
-            form = {"athlete_id": "runner_b", "op": "style", "route_style": "green"}
+            form = {"athlete_id": "runner_b", "op": "style", "route_style": "green", "route_variety": "high"}
+            self.assertEqual(svc.db.get_athlete("runner_b").preferences.route_variety, "normal")
             c.post("/actions/route_settings", data=form)
-            c.post("/actions/route_settings", data={**form, "route_style": "bogus"})
-            self.assertEqual(svc.db.get_athlete("runner_b").preferences.route_style, "green")
+            c.post("/actions/route_settings", data={**form, "route_style": "bogus", "route_variety": "bogus"})
+            prefs = svc.db.get_athlete("runner_b").preferences
+            self.assertEqual((prefs.route_style, prefs.route_variety), ("green", "high"))
             self.assertIn("Voorkeur voor routes", c.get("/?tab=settings&athlete=runner_b").get_data(as_text=True))
 
             with patch.object(svc.routing.planner, "session", wraps=svc.routing.planner.session) as session:
                 svc.routing.generate_for_workout("runner_b", day.scheduled_date, distance_override_m=5000, seed=1)
-                self.assertEqual(session.call_args[1]["style"], "green")
+                self.assertEqual((session.call_args[1]["style"], session.call_args[1]["variety"]), ("green", "high"))
                 body = {"athlete_id": "runner_b", "date": day.scheduled_date.isoformat(), "distance_m": 5000}
                 for dark in (True, False):
                     resp = c.post("/api/routes/generate", json={**body, "dark": dark})

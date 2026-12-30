@@ -15,7 +15,7 @@ from integrations.strava import StravaClient
 from integrations.strava_archive import import_strava_upload
 from integrations.watch_providers import WATCH_PLATFORMS
 from integrations.weather import resolve_location
-from routing.local_planner import ROUTE_STYLES
+from routing.local_planner import ROUTE_STYLES, VARIETIES
 from web.state import (
     can_access_athlete,
     current_user,
@@ -158,7 +158,10 @@ def route_settings():
         style = request.form.get("route_style") or ""
         if style in ROUTE_STYLES:
             athlete.preferences.route_style = style
-            svc.db.upsert_athlete(athlete)
+        variety = request.form.get("route_variety") or ""
+        if variety in VARIETIES:
+            athlete.preferences.route_variety = variety
+        svc.db.upsert_athlete(athlete)
         return see_other(f"/?athlete={aid}&tab=settings&msg=Routevoorkeur+opgeslagen.+Klik+bij+je+training+op+Nieuwe+routes.")
     if op == "history_import":
         if not svc.garmin.read_configured(athlete) and not svc.intervals.is_configured(athlete):
