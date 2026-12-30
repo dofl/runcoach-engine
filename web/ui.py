@@ -18,6 +18,7 @@ from web.components.overview import render_overview_view
 from web.components.planning import render_calendar_window_payload, render_planning_view
 from web.components.settings import render_settings_view
 from web.components.training_log import render_training_log_view
+from web.components.warnings import render_warnings
 from web.templating import render_template_str
 
 
@@ -125,6 +126,7 @@ def build_calendar_window_json(
         routes_by_date=routes_by_date,
         rungo_enabled=service.routing.is_rungo_enabled_for(athlete),
         garmin_enabled=service.routing.is_garmin_enabled_for(athlete),
+        warnings=service.run_warnings(athlete.athlete_id),
     )
 
 
@@ -253,6 +255,8 @@ def render_dashboard(
     rungo_ok = service.routing.is_rungo_enabled_for(athlete)
     garmin_ok = service.routing.is_garmin_enabled_for(athlete)
 
+    warnings = service.run_warnings(athlete.athlete_id)
+
     all_active = service.db.list_athletes(active_only=True)
     partner = next((a for a in all_active if a.athlete_id != athlete.athlete_id), None)
     joint_map = service.db.list_joint_run_days(week_start, plan_end)
@@ -264,6 +268,7 @@ def render_dashboard(
         routes_by_date=routes_by_date,
         rungo_enabled=rungo_ok,
         garmin_enabled=garmin_ok,
+        warnings=warnings,
         joint_partner_name=partner.name if partner else None,
         joint_dates=joint_dates,
     )
@@ -287,6 +292,7 @@ def render_dashboard(
         routes_by_date=routes_by_date,
         rungo_enabled=rungo_ok,
         garmin_enabled=garmin_ok,
+        warnings=warnings,
     )
     analytics_html = render_analytics_view(
         athlete, snap, series, weekly_bars=weekly_bars, wellness_days=wellness_days
@@ -343,7 +349,8 @@ def render_dashboard(
         watch_pill_html=watch_pill_html,
         can_push=can_push,
         pause_title=PAUSE_HELP if athlete.shadow_mode else f"Pauzeren stopt {PAUSE_STOPS}. {PAUSE_GOES_ON}",
-        flash_msg=flash_msg,
+        flash_msg=flash_msg.partition("\n")[0],
+        flash_warnings_html=render_warnings(flash_msg.split("\n")[1:]),
         show_push_banner=len(push_subs) == 0,
         vapid_public_key=wp.public_key_b64url,
         unread_notifs=unread_notifs,

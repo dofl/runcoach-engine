@@ -31,6 +31,7 @@ from web.components import (
     render_workout_actions,
 )
 from web.components.route_card import render_route_box
+from web.components.warnings import render_warnings
 from web.icons import icon
 
 
@@ -77,6 +78,7 @@ def _render_inline_day_panel(
     routes: list[dict] | None = None,
     rungo_enabled: bool = False,
     garmin_enabled: bool = False,
+    warnings: list[str] | None = None,
 ) -> str:
     """Render the TrainAsONE inline day detail + quick override editor for a single calendar date."""
     aid = esc(athlete.athlete_id)
@@ -128,6 +130,7 @@ def _render_inline_day_panel(
             </div>
           </div>
 
+          {render_warnings(warnings)}
           {render_profile_bar(workout)}
           {render_steps_list(workout)}
 
@@ -430,6 +433,7 @@ def render_calendar_window_payload(
     routes_by_date: dict[date, list[dict]] | None = None,
     rungo_enabled: bool = False,
     garmin_enabled: bool = False,
+    warnings: dict[date, list[str]] | None = None,
 ) -> dict:
     """Render any arbitrary N-week calendar window (past, current, or future) for SSR and AJAX."""
     num_weeks = max(1, min(3, int(num_weeks)))
@@ -564,6 +568,7 @@ def render_calendar_window_payload(
                     routes=(routes_by_date or {}).get(d, []),
                     rungo_enabled=rungo_enabled,
                     garmin_enabled=garmin_enabled,
+                    warnings=(warnings or {}).get(d),
                 )
             )
 
@@ -712,6 +717,7 @@ def render_planning_view(
     routes_by_date: dict[date, list[dict]] | None = None,
     rungo_enabled: bool = False,
     garmin_enabled: bool = False,
+    warnings: dict[date, list[str]] | None = None,
 ) -> str:
     pref_set = set(athlete.preferences.preferred_days)
     unavail_set = set(athlete.preferences.unavailable_weekdays)
@@ -759,6 +765,7 @@ def render_planning_view(
         routes_by_date=routes_by_date,
         rungo_enabled=rungo_enabled,
         garmin_enabled=garmin_enabled,
+        warnings=warnings,
     )
 
     plan_end = week_start + timedelta(days=20)

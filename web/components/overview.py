@@ -42,6 +42,7 @@ from web.components import (
 )
 from web.components.day_sheet import render_day_sheet_template
 from web.components.route_card import render_route_box
+from web.components.warnings import render_warnings
 from web.icons import icon
 
 
@@ -89,6 +90,7 @@ def render_overview_view(
     garmin_enabled: bool = False,
     joint_partner_name: str | None = None,
     joint_dates: set[date] | None = None,
+    warnings: dict[date, list[str]] | None = None,
 ) -> tuple[str, str]:
     """Returns (section_html, hidden_sheet_templates_html)."""
     _, risk_pill, risk_label = RISK_META.get(snap.risk_band, ("var(--text-2)", "pill-neutral", snap.risk_band))
@@ -254,7 +256,8 @@ def render_overview_view(
               <span class="tnum" style="color:var(--text-3)">({n_dur_next} · {n_km_next:.1f} km)</span>
             </div>
             <button type="button" class="btn btn-subtle btn-sm" data-open-sheet="tpl-day-{next_w.scheduled_date.isoformat()}" data-sheet-title="{esc(next_w.title)}">Bekijk training</button>
-          </div>"""
+          </div>
+          {render_warnings((warnings or {}).get(next_w.scheduled_date))}"""
 
         left_card_html = f"""<div class="tao-card tao-run-card">
           <div class="tao-run-kicker">
@@ -319,6 +322,7 @@ def render_overview_view(
             </div>
           </div>
 
+          {render_warnings((warnings or {}).get(next_w.scheduled_date))}
           {render_profile_bar(next_w)}
           {render_steps_list(next_w)}
 
@@ -564,6 +568,7 @@ def render_overview_view(
                         garmin_enabled=garmin_enabled,
                         joint_partner_name=joint_partner_name,
                         is_joint_day=is_joint_d,
+                        warnings=(warnings or {}).get(d),
                     )
                 )
 

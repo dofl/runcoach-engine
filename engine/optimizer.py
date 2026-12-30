@@ -195,6 +195,7 @@ class TrajectoryOptimizer:
         prior_6d_loads: list[tuple[float, float]] | None = None,
         joint_run_dates: set[date] | None = None,
         joint_is_faster: bool = False,
+        jump_days: set[date] | None = None,
     ):
         self.athlete = athlete
         self.prefs = athlete.preferences
@@ -216,6 +217,7 @@ class TrajectoryOptimizer:
         self.prior_6d_loads = prior_6d_loads
         self.joint_run_dates = joint_run_dates or set()
         self.joint_is_faster = joint_is_faster
+        self.jump_days = jump_days or set()  # days with a run about twice as long as recent ones (engine/jump.py)
 
         paces = pace_zones_from_vdot(athlete.vdot)
         easy_mid_sec = (paces.easy_fast_sec + paces.easy_slow_sec) / 2.0
@@ -303,6 +305,9 @@ class TrajectoryOptimizer:
                 ):
                     continue
                 if ov and ov.blocked and d != self.race_date:
+                    continue
+                # Rest on the day after a big jump in duration, unless a run was chosen for this date
+                if self._after_jump(d) and d != self.race_date and not (ov and (ov.preferred or ov.min_minutes or self._chosen_type(d))):
                     continue
                 # Protect 24h pre-race rest day (Bosquet 2007 taper best practice) unless explicitly requested
                 if self.race_date and d == (self.race_date - timedelta(days=1)) and not (ov and ov.preferred):
@@ -435,6 +440,18 @@ class TrajectoryOptimizer:
             safe_cap = min(safe_cap, 34)
         return max(28, safe_cap)
 
+    def _after_jump(self, d: date) -> bool:
+        return d - timedelta(days=1) in self.jump_days
+
+    def _before_jump(self, d: date) -> bool:
+        return d + timedelta(days=1) in self.jump_days
+
+    def _chosen_type(self, d: date) -> bool:
+        """True when the athlete asked for this kind of training on this date (a filter for easy running is no such request)."""
+        ov = self.overrides.get(d)
+        req = (ov.requested_workout_type or "") if ov and not ov.blocked else ""
+        return req in TYPE_SPECS or req == "FILTER:INTERVALS"
+
     def requested_min(self, d: date) -> int:
         """Minimum duration the athlete asked for on this day (0 = none), never above the day cap.
 
@@ -452,6 +469,8 @@ class TrajectoryOptimizer:
                 or self.match_map.get(d + timedelta(days=1), 0) >= 40
                 or self.week_phases[self.day_to_week.get(d, 0)][0] in ("recovery", "taper")
                 or (ov and ov.requested_workout_type == "RECOVERY_RUN")
+                or d - timedelta(days=1) in self.jump_days
+                or d + timedelta(days=1) in self.jump_days
             )
             floor = 0 if easy_day else self.prefs.min_minutes_by_day.get(_wd(d), 0)
         cap = self.day_cap_min.get(d)
@@ -461,6 +480,11 @@ class TrajectoryOptimizer:
         self, d: date, wi: int, is_long_slot: bool, run_index_from_start: int
     ) -> list[str]:
         types = self._base_types_for_day(d, wi, is_long_slot, run_index_from_start)
+        if d != self.race_date and not self._chosen_type(d):
+            if self._after_jump(d):
+                types = ["RECOVERY_RUN"]
+            elif self._before_jump(d):
+                types = [t for t in types if t in ("RECOVERY_RUN", "ECONOMY_RUN", "EASY_RUN")] or ["EASY_RUN"]
         floor = self.requested_min(d)
         if not floor:
             return types
@@ -731,6 +755,12 @@ class TrajectoryOptimizer:
             eff_cap = min(eff_cap, 35)
         elif pre_match >= 40:
             eff_cap = min(eff_cap, 42)
+        # The same ceilings around a big jump in duration
+        if not self._chosen_type(d):
+            if self._after_jump(d):
+                eff_cap = min(eff_cap, 28)
+            elif self._before_jump(d):
+                eff_cap = min(eff_cap, 35)
         # Bosquet (2007) taper session ceilings: keep taper sessions crisp, never fatigued
         if phase_d == "taper":
             days_to_r = (self.race_date - d).days if self.race_date else 7

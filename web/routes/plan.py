@@ -19,26 +19,18 @@ plan_bp = Blueprint("plan", __name__)
 
 
 def _day_result(aid: str, td: date, flash: str) -> str:
-    """The message after saving a day: what really happened, plus what the runner should know."""
+    """The message after saving a day: what really happened, then a line for each warning about that run."""
     svc = get_service()
     problem = svc.unplanned_reason(aid, td)
     if problem:
         return f"Je instelling voor {td.strftime('%d-%m')} is opgeslagen, maar de training is niet gepland zoals je vroeg: {problem}."
-    ov = svc.db.list_day_overrides(aid, td, td).get(td)
     w = svc.db.get_workout_for_date(aid, td)
     if not w or w.status != "planned":
         return flash
-    if ov and ov.min_minutes and not ov.blocked:
-        longest = float(svc.get_snapshot(aid).recent_longest_min_30d or 0.0)
-        if ov.min_minutes > max(30.0, longest * 1.1):
-            flash += f" Let op: {ov.min_minutes} min is een flinke stap; je langste run van de laatste 30 dagen was {longest:.0f} min."
-    cause = svc.rest_cause(aid, td) if ov and not ov.blocked else ""
-    if cause:
-        flash += f" Let op: {cause}. Inkorten of overslaan is verstandig."
     route = svc.db.get_selected_workout_route(aid, td)
     if route and not svc.routing.route_fits(route, w):
         flash += " Je route past niet meer bij de nieuwe afstand. Maak nieuwe routes; je startplek blijft staan."
-    return flash
+    return "\n".join([flash, *svc.run_warnings(aid).get(td, [])])
 
 
 def _unplanned_note(aid: str) -> str:

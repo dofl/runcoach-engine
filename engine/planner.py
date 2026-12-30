@@ -12,6 +12,7 @@ Combines:
 from __future__ import annotations
 
 from datetime import date, timedelta
+from functools import partial
 
 from engine.calibration import calibrate_athlete_from_activities
 from engine.digital_twin import DigitalTwinProfile, fit_digital_twin
@@ -24,6 +25,7 @@ from engine.external_sport import (
     get_match_intensity_scale,
     get_match_minutes_for_date,
 )
+from engine.jump import big_jumps, jump_level, planned_references
 from engine.metrics import compute_activity_loads, compute_fitness_snapshot
 from engine.optimizer import OptimizationReport, TrajectoryOptimizer
 from engine.wellness import WellnessSummary, analyze_wellness
@@ -326,6 +328,7 @@ def _compose_workout_reasoning(
     ov: DayOverride | None,
     weather: WeatherDay | None,
     week_idx: int,
+    jump: str = "",
 ) -> str:
     wd_nl = WEEKDAY_NL[_weekday_code(d)]
     parts: list[str] = []
@@ -334,6 +337,8 @@ def _compose_workout_reasoning(
         parts.append("Wedstrijddag! De optimizer heeft je taper precies afgestemd op maximale frisheid (TSB).")
     elif ov and ov.requested_workout_type and not ov.requested_workout_type.startswith("FILTER:"):
         parts.append(f"Ingepland op jouw verzoek ({ov.reason or wtype}).")
+    elif jump and wtype in ("EASY_RUN", "LONG_RUN"):
+        parts.append(f"Rustige duurloop op {wd_nl}, langer dan je recente runs. Blijf de hele run op praattempo.")
     elif wtype == "SUB_THRESHOLD_CRUISE":
         parts.append(
             f"Norwegian Sub-Threshold cruise-intervallen op {wd_nl}: hoogste winst in lactaatklaring en Critical Speed "
@@ -698,7 +703,8 @@ def generate_adaptive_plan(
     ]
 
     # 4. Run 2-Phase Multi-Objective Optimizer (Beam Search + Guided Simulated Annealing)
-    optimizer = TrajectoryOptimizer(
+    optimizer_for = partial(
+        TrajectoryOptimizer,
         athlete=athlete,
         snap=snap,
         twin=twin,
@@ -719,11 +725,23 @@ def generate_adaptive_plan(
         joint_run_dates=joint_run_dates,
         joint_is_faster=joint_is_faster,
     )
+
+    def run_minutes(sched: dict[date, tuple[str, int]]) -> list[tuple[date, float]]:
+        return [(d, float(m)) for d, (t, m) in sched.items() if t != "RACE"]
+
+    jump_days = big_jumps(recent_run_history, [], since=as_of - timedelta(days=1))
+    optimizer = optimizer_for(jump_days=jump_days)
     best_sched, report = optimizer.optimize(beam_seeds=180, annealing_steps=1600)
+    planned_jumps = big_jumps(recent_run_history, run_minutes(best_sched), since=as_of - timedelta(days=1))
+    if planned_jumps != jump_days:
+        # Only a plan with a big jump is made again, now with easy days around that run
+        optimizer = optimizer_for(jump_days=planned_jumps)
+        best_sched, report = optimizer.optimize(beam_seeds=180, annealing_steps=1600)
     athlete.last_optimization = report.to_dict()
 
     # 5. Materialize winning schedule into rich structured PlannedWorkouts
     day_to_week = {d: wi for wi, wdays in enumerate(weeks) for d in wdays}
+    references = planned_references(recent_run_history, run_minutes(best_sched))
     planned: list[PlannedWorkout] = []
     for d in sorted(best_sched.keys()):
         wtype, mins = best_sched[d]
@@ -732,7 +750,8 @@ def generate_adaptive_plan(
         ov = overrides.get(d)
         weather = weather_by_date.get(d)
         reasoning = _compose_workout_reasoning(
-            athlete, d, wtype, mins, phase, snap, twin, report, ov, weather, wi
+            athlete, d, wtype, mins, phase, snap, twin, report, ov, weather, wi,
+            jump=jump_level(mins, references.get(d, 0.0)),
         )
         eff_cap = (
             ov.max_minutes
