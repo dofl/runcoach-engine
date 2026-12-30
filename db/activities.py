@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 from datetime import date, datetime, timedelta
 
 from models import Activity, ReadinessCheckin, WellnessDay
+
+_MEASURED = ("resting_hr", "hrv_ms", "sleep_secs", "respiration_rpm", "spo2_pct", "steps")
 
 
 class ActivitiesMixin:
@@ -231,25 +234,39 @@ class ActivitiesMixin:
             note=row["note"] or "",
         )
 
-    def upsert_wellness_day(self, w: WellnessDay) -> None:
+    def upsert_wellness_day(self, w: WellnessDay, *, clear: Collection[str] = ()) -> None:
+        """Store one day. A newer value (also a lower one) replaces the stored one; a missing value keeps it.
+
+        Values read directly from Garmin win: another source only fills the gaps on such a day.
+        ``clear``: "sleep_secs"/"hrv_ms" that Garmin itself no longer has (night deleted in Garmin Connect).
+        """
+
+        def merged(col: str) -> str:
+            if col in clear:
+                return f"{col} = excluded.{col}"
+            return (
+                f"{col} = CASE WHEN wellness_daily.source = 'garmin' AND excluded.source != 'garmin' "
+                f"THEN COALESCE(wellness_daily.{col}, excluded.{col}) ELSE COALESCE(excluded.{col}, wellness_daily.{col}) END"
+            )
+
+        measured = ", ".join(merged(c) for c in _MEASURED)
         with self.connect() as conn:
             conn.execute(
-                """
+                f"""
                 INSERT INTO wellness_daily (
                     athlete_id, wellness_date, resting_hr, hrv_ms, hrv_type,
                     sleep_secs, respiration_rpm, spo2_pct, steps, weight_kg, vo2max, source, updated_at
                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
                 ON CONFLICT(athlete_id, wellness_date) DO UPDATE SET
-                    resting_hr = COALESCE(excluded.resting_hr, wellness_daily.resting_hr),
-                    hrv_ms = COALESCE(excluded.hrv_ms, wellness_daily.hrv_ms),
-                    hrv_type = CASE WHEN excluded.hrv_type != '' THEN excluded.hrv_type ELSE wellness_daily.hrv_type END,
-                    sleep_secs = COALESCE(excluded.sleep_secs, wellness_daily.sleep_secs),
-                    respiration_rpm = COALESCE(excluded.respiration_rpm, wellness_daily.respiration_rpm),
-                    spo2_pct = COALESCE(excluded.spo2_pct, wellness_daily.spo2_pct),
-                    steps = COALESCE(excluded.steps, wellness_daily.steps),
+                    {measured},
+                    hrv_type = CASE
+                        WHEN excluded.hrv_type = '' THEN wellness_daily.hrv_type
+                        WHEN wellness_daily.source = 'garmin' AND excluded.source != 'garmin' AND wellness_daily.hrv_ms IS NOT NULL
+                            THEN wellness_daily.hrv_type
+                        ELSE excluded.hrv_type END,
                     weight_kg = COALESCE(excluded.weight_kg, wellness_daily.weight_kg),
                     vo2max = COALESCE(excluded.vo2max, wellness_daily.vo2max),
-                    source = excluded.source,
+                    source = CASE WHEN wellness_daily.source = 'garmin' THEN 'garmin' ELSE excluded.source END,
                     updated_at = CURRENT_TIMESTAMP
                 """,
                 (
