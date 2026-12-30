@@ -397,7 +397,7 @@ def main() -> None:
     p_sync = sub.add_parser("sync", help="Run full Strava/Intervals/Calendar sync")
     p_sync.add_argument("athlete", nargs="?", default=None)
 
-    sub.add_parser("briefing", help="Send weekly Monday morning Telegram briefings")
+    sub.add_parser("briefing", help="Send weekly Monday morning briefings (web push or Telegram)")
     sub.add_parser("daily-briefing", help="Send daily morning workout reminders for today's planned runs")
     sub.add_parser("route-push", help="Put tomorrow's route on Garmin Connect / RunGo for athletes who enabled it")
     p_audit = sub.add_parser("audit", help="Run algorithm sanity & optional AI coach audit")
