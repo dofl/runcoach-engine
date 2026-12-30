@@ -53,27 +53,27 @@
     }
   }
 
-  // 1. Theme (Light default, authentic TAO Charcoal Dark mode)
-  const root = document.documentElement;
-  const savedTheme = localStorage.getItem('rc_theme');
-  if (savedTheme === 'dark' || savedTheme === 'light') {
-    root.setAttribute('data-theme', savedTheme);
-  }
-  function syncThemeBtns() {
-    const isDark = root.getAttribute('data-theme') === 'dark';
+  // 1. Theme: the choice lives in window.rcTheme (head script in base.html); here only the controls
+  function syncThemeControls() {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     document.querySelectorAll('[data-theme-label]').forEach((el) => {
       el.textContent = isDark ? 'Licht' : 'Donker';
+    });
+    document.querySelectorAll('input[name="rc_theme"]').forEach((radio) => {
+      radio.checked = radio.value === window.rcTheme.get();
     });
   }
   document.querySelectorAll('[data-toggle-theme]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-      root.setAttribute('data-theme', next);
-      localStorage.setItem('rc_theme', next);
-      syncThemeBtns();
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      window.rcTheme.set(isDark ? 'light' : 'dark');
     });
   });
-  syncThemeBtns();
+  document.querySelectorAll('input[name="rc_theme"]').forEach((radio) => {
+    radio.addEventListener('change', () => window.rcTheme.set(radio.value));
+  });
+  document.addEventListener('rc-theme', syncThemeControls);
+  syncThemeControls();
 
   // 2. Navigation (Desktop Top Nav + Mobile Bottom Nav)
   const navTriggers = document.querySelectorAll('[data-view-target]');
@@ -1188,7 +1188,8 @@
   if (!banner) return;
   const aid = banner.dataset.athleteId || '';
   const storageKey = `rc_push_prompt_seen_${aid}`;
-  if (localStorage.getItem(storageKey) === '1') return;
+  // Blocked storage (strict privacy browser) throws: skip the banner instead of stopping the scripts below
+  try { if (localStorage.getItem(storageKey) === '1') return; } catch (e) { return; }
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     localStorage.setItem(storageKey, '1');
     return;

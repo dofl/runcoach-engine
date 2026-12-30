@@ -92,7 +92,7 @@ self.addEventListener('fetch', (event) => {
         } catch (e) {
           const cached = await cache.match('/');
           return cached || new Response(
-            '<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+            '<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">' +
             '<body style="font-family:system-ui;padding:32px;text-align:center"><h2>RunCoach Offline</h2>' +
             '<p>Geen internetverbinding. Probeer het opnieuw zodra je bereik hebt.</p></body></html>',
             { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }

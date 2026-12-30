@@ -526,7 +526,28 @@ def render_settings_view(
         {_name_form(aid, athlete)}
       </div>
 """
-    account_page = f"""{own_name_card}
+    account_page = f"""
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Weergave en uitloggen</h2>
+            <p class="card-sub">Je keuze geldt alleen voor dit apparaat.</p>
+          </div>
+        </div>
+          <fieldset class="theme-choice" aria-describedby="theme-hint">
+            <legend class="fld">Thema</legend>
+            <div class="seg">
+              <label><input type="radio" name="rc_theme" value="auto" autocomplete="off" checked><span class="s-pref">Automatisch</span></label>
+              <label><input type="radio" name="rc_theme" value="light" autocomplete="off"><span class="s-pref">Licht</span></label>
+              <label><input type="radio" name="rc_theme" value="dark" autocomplete="off"><span class="s-pref">Donker</span></label>
+            </div>
+          </fieldset>
+          <p class="muted" id="theme-hint" style="font-size:12.5px;margin:8px 0 14px">Volgt Automatisch je apparaat niet? Kies dan zelf Donker.</p>
+          <form method="post" action="/logout" style="margin:0">
+            <button class="btn btn-subtle btn-sm" type="submit">{icon('logout')} Uitloggen</button>
+          </form>
+      </div>
+{own_name_card}
       <div class="card">
         <div class="card-head">
           <div>
@@ -543,20 +564,6 @@ def render_settings_view(
             </div>
             <button class="btn btn-secondary" type="submit" style="margin-top:14px">Wachtwoord wijzigen</button>
           </form>
-      </div>
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">Weergave en uitloggen</h2>
-            <p class="card-sub">Op dit apparaat.</p>
-          </div>
-        </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px">
-            <button type="button" class="btn btn-subtle btn-sm" data-toggle-theme>{icon('moon')} <span data-theme-label>Donker</span> thema</button>
-            <form method="post" action="/logout" style="margin:0">
-              <button class="btn btn-subtle btn-sm" type="submit">{icon('logout')} Uitloggen</button>
-            </form>
-          </div>
       </div>
 """
 
