@@ -411,7 +411,7 @@ class ServiceTests(unittest.TestCase):
             a.post("/actions/runner_active", data={**form, "active": "0"})
             self.assertFalse(svc.db.get_athlete("runner_b").active)
             self.assertIsNone(svc.db.get_joint_partner_for_date("runner_a", day))
-            self.assertNotIn("Runner B", a.get("/?tab=schedule").get_data(as_text=True).split("Wie gebruiken deze app?")[0])
+            self.assertNotIn("Runner B", a.get("/?tab=schedule").get_data(as_text=True).split(">Gebruikers</h2>")[0])
             self.assertIn("/login", b.get("/").headers.get("Location", ""))
             self.assertIn("staat+uit", b.post("/login", data={"username": "runner_b", "password": "pwB"}).headers["Location"])
 

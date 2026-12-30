@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA_SQL = """
 PRAGMA journal_mode=WAL;
@@ -205,6 +205,8 @@ CREATE TABLE IF NOT EXISTS users (
     athlete_id TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     is_admin INTEGER NOT NULL DEFAULT 0,
+    -- '' = the random first password, 'temporary' = given by the admin and must be replaced, 'own'
+    password_state TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (athlete_id) REFERENCES athletes(athlete_id) ON DELETE CASCADE
@@ -317,6 +319,7 @@ _COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     ("day_overrides", "min_minutes", "INTEGER"),
     ("sync_logs", "duration_ms", "INTEGER"),
     ("service_status", "note", "TEXT"),
+    ("users", "password_state", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -341,5 +344,8 @@ def apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("BEGIN IMMEDIATE")  # one process at a time: web, bot and scheduler start together
         for table, column, col_def in _missing_columns(conn):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+            # Tied to adding the column, not to user_version: databases with the same number can differ
+            if (table, column) == ("users", "password_state"):  # a password that was ever changed is known to somebody
+                conn.execute("UPDATE users SET password_state = 'own' WHERE updated_at <> created_at")
     if int(conn.execute("PRAGMA user_version").fetchone()[0]) < SCHEMA_VERSION:
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

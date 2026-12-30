@@ -114,6 +114,8 @@ def runner_active():
         runner = fresh
     svc.db.upsert_athlete(runner)
     msg = f"{runner.name} staat {'aan' if runner.active else 'uit'}."
+    if runner.active and not any(u["password_state"] for u in svc.db.list_users() if u["athlete_id"] == runner.athlete_id):
+        msg += " Er is nog geen wachtwoord gegeven. Klik bij deze gebruiker op Nieuw wachtwoord."
     return see_other(f"/?athlete={user['athlete_id']}&tab=settings&msg={quote_plus(msg)}")
 
 

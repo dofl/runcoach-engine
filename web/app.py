@@ -13,7 +13,13 @@ from web.routes.integrations import integrations_bp
 from web.routes.plan import plan_bp
 from web.routes.routes_api import routes_api_bp
 from web.routes.views import views_bp
-from web.state import WebAppState, check_csrf_origin, is_https
+from web.state import WebAppState, check_csrf_origin, current_user, is_https, see_other
+
+# What still works for a user who must first replace the password given by the admin
+_OPEN_WITH_TEMPORARY_PASSWORD = {
+    "auth.login", "auth.logout", "auth.new_password",
+    "views.health", "views.static_file", "views.service_worker", "views.app_icon_aliases",
+}
 
 
 def create_app(service: RunCoachService | None = None) -> Flask:
@@ -29,6 +35,17 @@ def create_app(service: RunCoachService | None = None) -> Flask:
             if not check_csrf_origin():
                 return Response("CSRF origin mismatch", status=403, mimetype="text/plain")
         return None
+
+    @app.before_request
+    def _require_own_password():
+        if request.endpoint in _OPEN_WITH_TEMPORARY_PASSWORD:
+            return None
+        user = current_user()
+        if not user or not user["must_change_password"]:
+            return None
+        if request.path.startswith("/api/"):
+            return Response(b'{"error":"password_change_required"}', status=403, mimetype="application/json")
+        return see_other("/new-password")
 
     @app.after_request
     def _return_to_settings_page(resp: Response) -> Response:
