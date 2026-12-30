@@ -29,6 +29,7 @@ from routing.local_planner import REST_DAYS, ROUTE_STYLES, STYLE_MIXED, LocalPla
 from routing.models import GeneratedRoute, RouteExporter, StartLocation
 from routing.map_tiles import DEFAULT_TILE_URL, TileStore
 from routing.osm_area import DEFAULT_OVERPASS_URL, OsmAreaStore
+from routing.local_planner import is_dark
 
 class RouteService:
     """Standalone routing domain service (mirrors `coach.service.CoachService`).
@@ -467,8 +468,10 @@ class RouteService:
 
     @staticmethod
     def expects_dark(athlete: Athlete, day: date, start: StartLocation, tz_name: str = "") -> bool:
-        """Default to daylight routes (buitengebied); athletes can toggle 'In het donker' per workout."""
-        return False
+        """Whether it's dark at the athlete's usual running hour; the route box can override it per workout."""
+        prefs = athlete.preferences
+        hour = prefs.weekend_workout_hour if day.weekday() >= 5 else prefs.preferred_workout_hour
+        return is_dark(day, hour, start.lat, start.lon, tz_name or "Europe/Amsterdam")
 
     def _planner_session(
         self,

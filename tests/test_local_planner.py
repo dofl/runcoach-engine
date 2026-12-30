@@ -16,6 +16,7 @@ from models import Preferences
 from routing.geometry import decode_polyline5, encode_polyline5, haversine_m, track_similarity
 from routing.joint import find_branch_split_point
 from routing.local_planner import LocalPlanner, LoopSearch, is_dark
+from routing.models import StartLocation
 from routing.osm_area import AreaUnavailable, OsmAreaStore, build_query, compact
 from service import RunCoachService
 from web.app import create_app
@@ -221,6 +222,15 @@ class OsmAreaTests(unittest.TestCase):
 
 
 class ServiceTests(unittest.TestCase):
+    def test_dark_follows_the_usual_running_hour(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = make_service(tmp)
+            athlete = svc.db.get_athlete("runner_a")
+            athlete.preferences.preferred_workout_hour, athlete.preferences.weekend_workout_hour = 18, 11
+            start = StartLocation(52.0, 5.0, "Test")
+            days = (date(2026, 12, 30), date(2027, 1, 2), date(2027, 6, 23))  # winter weekday, winter weekend, summer
+            self.assertEqual([svc.routing.expects_dark(athlete, d, start) for d in days], [True, False, False])
+
     def test_style_setting_is_used_and_a_failure_keeps_the_existing_route(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             svc = make_service(tmp)
