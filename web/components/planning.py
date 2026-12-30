@@ -416,9 +416,9 @@ def render_calendar_window_payload(
                 total_min = sum(a.moving_time_sec for a, _, _ in acts_on_day) // 60
                 if c_adh is not None:
                     star_col = (
-                        "#43A047"
+                        "var(--green)"
                         if c_adh.band in ("green", "lightgreen")
-                        else ("#D97706" if c_adh.band == "yellow" else "#E53935")
+                        else ("var(--amber)" if c_adh.band == "yellow" else "var(--red)")
                     )
                     badge_ch = "★" if c_adh.has_star else "✓"
                     tile_mid = (
