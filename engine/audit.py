@@ -212,7 +212,7 @@ def _run_ai_review(service: RunCoachService, report_summary: str) -> str:
 
     prompt = (
         "[Wekelijkse RunCoach Algoritme-Audit — alleen voor admin]\n"
-        f"Je bewaakt zelf de kwaliteit van het RunCoach hardloopalgoritme op {BASE_DIR}.\n"
+        f"Je bewaakt zelf de kwaliteit van het RunCoach hardloopalgoritme{'' if use_claude else f' op {BASE_DIR}'}.\n"
         "Bekijk het onderstaande weekoverzicht van de deterministische checks, recente runs en komende 14 dagen.\n"
         "Geef in max 8 korte bulletpoints in het Nederlands:\n"
         "1. Oordeel: zijn de geplande runs fysiologisch logisch en passend bij het niveau/doel?\n"
