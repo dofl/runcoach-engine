@@ -243,6 +243,7 @@ class Preferences:
     garmin_cleanup_old_courses: bool = False
     # "green", "mixed" or "paved" (routing/local_planner.py)
     route_style: str = "mixed"
+    route_variety: str = "normal"  # normal / high: how hard to avoid recently used streets
     # Opt-in: keep the GPS tracks of past Garmin runs so the local planner knows familiar and recent streets
     route_history: bool = False
 
@@ -275,6 +276,7 @@ class Preferences:
             "rungo_auto_push": self.rungo_auto_push,
             "garmin_cleanup_old_courses": self.garmin_cleanup_old_courses,
             "route_style": self.route_style,
+            "route_variety": self.route_variety,
             "route_history": self.route_history,
         }
 
@@ -329,6 +331,7 @@ class Preferences:
             rungo_auto_push=bool(data.get("rungo_auto_push", False)),
             garmin_cleanup_old_courses=bool(data.get("garmin_cleanup_old_courses", False)),
             route_style=str(data.get("route_style") or "mixed").replace("classic", "mixed"),
+            route_variety=str(data.get("route_variety") or "normal"),
             route_history=bool(data.get("route_history", False)),
         )
 

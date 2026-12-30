@@ -25,7 +25,7 @@ from routing.joint import (
     find_branch_split_point,
     pick_best_solo_extension,
 )
-from routing.local_planner import REST_DAYS, ROUTE_STYLES, STYLE_MIXED, LocalPlanner, PlannerSession, _PLAN_LOCK
+from routing.local_planner import REST_DAYS, ROUTE_STYLES, STYLE_MIXED, VARIETIES, VARIETY_NORMAL, LocalPlanner, PlannerSession, _PLAN_LOCK
 from routing.models import GeneratedRoute, RouteExporter, StartLocation
 from routing.map_tiles import DEFAULT_TILE_URL, TileStore
 from routing.osm_area import DEFAULT_OVERPASS_URL, OsmAreaStore
@@ -495,6 +495,7 @@ class RouteService:
             (start.lat, start.lon),
             max_target_m,
             style=prefs.route_style if prefs.route_style in ROUTE_STYLES else STYLE_MIXED,
+            variety=prefs.route_variety if prefs.route_variety in VARIETIES else VARIETY_NORMAL,
             dark=dark,
             runs=[(max(0, (scheduled_date - d).days), decode_polyline5(p)) for d, p in runs],
             planned=[(abs((scheduled_date - d).days), decode_polyline5(p)) for d, p in other_days],
