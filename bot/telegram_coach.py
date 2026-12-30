@@ -254,6 +254,7 @@ class TelegramCoachBot:
         kind: str = "info",
         url: str = "/?tab=notifications",
         reply_markup: dict | None = None,
+        store: bool = True,
     ) -> bool:
         """Route notifications to Web Push if enabled for this athlete (suppressing Telegram),
         otherwise fall back to Telegram while logging into the in-app inbox."""
@@ -265,17 +266,18 @@ class TelegramCoachBot:
                 self.service.settings.db_path.parent,
                 subject=self.service.settings.vapid_subject,
             )
-            res = wp.send_to_athlete(athlete.athlete_id, title=title, body=push_body, kind=kind, url=url)
+            res = wp.send_to_athlete(athlete.athlete_id, title=title, body=push_body, kind=kind, url=url, store=store)
             if res.get("sent", 0) > 0:
                 return True
             if athlete.telegram_chat_id and not str(athlete.telegram_chat_id).startswith("web-"):
                 return self.send_to_athlete(athlete, tg_text, reply_markup=reply_markup, parse_html=True)
             return False
 
-        try:
-            self.service.db.add_notification(athlete.athlete_id, title=title, body=push_body, kind=kind, url=url)
-        except Exception:
-            pass
+        if store:
+            try:
+                self.service.db.add_notification(athlete.athlete_id, title=title, body=push_body, kind=kind, url=url)
+            except Exception:
+                pass
         if athlete.telegram_chat_id and str(athlete.telegram_chat_id).startswith("web-"):
             return False
         return self.send_to_athlete(athlete, tg_text, reply_markup=reply_markup, parse_html=True)
@@ -409,6 +411,11 @@ class TelegramCoachBot:
             if not str(athlete.telegram_chat_id).startswith("web-"):
                 return ("⛔ Niet geautoriseerd", "")
 
+        if action == "joint_off" and athlete:
+            if chat_id and str(athlete.telegram_chat_id) != str(chat_id):
+                return ("⛔ Niet geautoriseerd", "")
+            msg = self.service.cancel_joint_run(aid, d)
+            return ("Afzeggen", msg)
         if action == "week_ok":
             return ("Top, succes deze week! 💪", "✅ Super, veel loopplezier deze week! Stuur maar een berichtje als er toch iets schuift.")
         if action == "status" and athlete:

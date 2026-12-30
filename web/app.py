@@ -13,7 +13,7 @@ from web.routes.integrations import integrations_bp
 from web.routes.plan import plan_bp
 from web.routes.routes_api import routes_api_bp
 from web.routes.views import views_bp
-from web.state import WebAppState, check_csrf_origin, is_https
+from web.state import WebAppState, check_csrf_origin, current_user, is_https, see_other
 
 
 def create_app(service: RunCoachService | None = None) -> Flask:
@@ -29,6 +29,16 @@ def create_app(service: RunCoachService | None = None) -> Flask:
             if not check_csrf_origin():
                 return Response("CSRF origin mismatch", status=403, mimetype="text/plain")
         return None
+
+    @app.before_request
+    def _note_who_acts():
+        # So a joint run message goes to the other runner, also when the admin acts on someone's page
+        user = current_user() if request.method == "POST" else None
+        svc.set_actor(user["athlete_id"] if user else "")
+
+    @app.teardown_request
+    def _forget_who_acts(_exc):
+        svc.set_actor("")
 
     @app.after_request
     def _return_to_settings_page(resp: Response) -> Response:

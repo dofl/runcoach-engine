@@ -10,7 +10,7 @@ from db import Database
 from engine.adherence import match_activities_to_planned
 from service import RunCoachService
 from web.analytics import compute_fitness_timeseries, compute_weekly_duration_bars
-from web.components import PAUSE_GOES_ON, PAUSE_HELP, PAUSE_STOPS, esc
+from web.components import PAUSE_STOPS, esc, pause_goes_on, pause_help
 from web.components.analytics_view import render_analytics_view
 from web.components.checkin import render_checkin_card
 from web.components.notifications_view import render_notifications_view
@@ -52,7 +52,7 @@ def _watch_sync_pill(service: RunCoachService, athlete) -> str:
             "Horloge niet gekoppeld</a>"
         )
     if athlete.shadow_mode:
-        return f"<span class='pill pill-amber' title='{esc(PAUSE_HELP)}'>Horloge gepauzeerd</span>"
+        return f"<span class='pill pill-amber' title='{esc(pause_help(service.default_joint_partner(athlete.athlete_id) is not None))}'>Horloge gepauzeerd</span>"
     last = service.db.last_sync_log(athlete.athlete_id, "watch_push")
     if not last:
         return (
@@ -304,7 +304,7 @@ def render_dashboard(
         subject=service.settings.vapid_subject,
     )
     coach_msgs = service.db.list_coach_messages(athlete.athlete_id, limit=40)
-    app_notifs = service.db.list_notifications(athlete.athlete_id, limit=25)
+    app_notifs = service.mark_cancellable(athlete.athlete_id, service.db.list_notifications(athlete.athlete_id, limit=25))
     push_subs = service.db.list_push_subscriptions(athlete.athlete_id)
     if active_tab == "notifications":
         service.db.mark_notifications_read(athlete.athlete_id)
@@ -342,7 +342,7 @@ def render_dashboard(
         view_title=view_titles[active_tab],
         watch_pill_html=watch_pill_html,
         can_push=can_push,
-        pause_title=PAUSE_HELP if athlete.shadow_mode else f"Pauzeren stopt {PAUSE_STOPS}. {PAUSE_GOES_ON}",
+        pause_title=pause_help(partner is not None) if athlete.shadow_mode else f"Pauzeren stopt {PAUSE_STOPS}. {pause_goes_on(partner is not None)}",
         flash_msg=flash_msg,
         show_push_banner=len(push_subs) == 0,
         vapid_public_key=wp.public_key_b64url,

@@ -336,6 +336,25 @@ class WorkoutsMixin:
                 (run_date.isoformat(),),
             )
 
+    def get_joint_prior(self, run_date: date, athlete_id: str) -> dict:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT prior_json FROM joint_run_priors WHERE run_date = ? AND athlete_id = ?",
+                (run_date.isoformat(), athlete_id),
+            ).fetchone()
+        return json.loads(row["prior_json"]) if row else {}
+
+    def save_joint_prior(self, run_date: date, athlete_id: str, prior: dict) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO joint_run_priors (run_date, athlete_id, prior_json) VALUES (?,?,?)",
+                (run_date.isoformat(), athlete_id, json.dumps(prior)),
+            )
+
+    def delete_joint_priors(self, run_date: date) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM joint_run_priors WHERE run_date = ?", (run_date.isoformat(),))
+
     def list_joint_run_days(self, start_date: date, end_date: date) -> dict[date, tuple[str, str]]:
         with self.connect() as conn:
             rows = conn.execute(

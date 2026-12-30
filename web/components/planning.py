@@ -254,6 +254,17 @@ def _render_inline_day_panel(
             else ""
         )
 
+        cancel_joint_html = (
+            f"""<form method="post" action="/actions/cancel_joint" style="margin:8px 0 0">
+              <input type="hidden" name="athlete_id" value="{aid}">
+              <input type="hidden" name="target_date" value="{d_iso}">
+              <input type="hidden" name="return_tab" value="schedule">
+              <button class="btn btn-danger-soft btn-sm" style="width:100%" type="submit">Samen hardlopen afzeggen</button>
+            </form>"""
+            if is_joint_day and joint_partner_name
+            else ""
+        )
+
         right_html = f"""<div class="tao-stage-edit">
           <div class="tao-edit-title">Aanpassen voor {esc(wd_full.lower())} {d.day} {MONTH_NL[d.month]}</div>
           <form method="post" action="/actions/day_quick_edit" class="tao-edit-form">
@@ -288,6 +299,7 @@ def _render_inline_day_panel(
 
             <button class="btn btn-navy btn-block" type="submit" style="margin-top:14px">Opslaan &amp; schema herberekenen</button>
           </form>
+          {cancel_joint_html}
           {reset_day_html}
         </div>"""
 

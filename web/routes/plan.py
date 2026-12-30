@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 from datetime import date, timedelta
+from functools import wraps
 from urllib.parse import quote_plus
 
 from flask import Blueprint, Response, request
 
 from models import WEEKDAY_CODES, DayOverride, Goal, SportBreak
-from web.components import PAUSE_HELP
+from web.components import pause_help
 from web.components.planning import day_choices_text, erasable_day_choices
 from web.state import current_user, get_service, resolve_form_athlete, see_other
 from web.state import can_access_athlete
@@ -105,6 +106,7 @@ def runner_active():
     runner.active = request.form.get("active") == "1"
     if not runner.active:
         today = date.today()
+        svc.db.upsert_athlete(runner)  # switched off first: they get no message about these
         for d, (a, b) in svc.db.list_joint_run_days(today, today + timedelta(days=60)).items():
             if runner.athlete_id in (a, b):
                 svc.set_joint_run_day(a, b, d, enabled=False)
@@ -150,7 +152,7 @@ def toggle_shadow():
             svc.db.upsert_athlete(athlete)
             provider = svc.watch.push_provider(athlete)
             if athlete.shadow_mode:
-                msg_txt = f"Horloge gepauzeerd. {PAUSE_HELP}"
+                msg_txt = f"Horloge gepauzeerd. {pause_help(svc.default_joint_partner(aid) is not None)}"
             elif provider is None:
                 msg_txt = "Horloge hervat. Je krijgt ook weer meldingen."
             else:
@@ -425,7 +427,39 @@ def external_sport():
         return see_other(f"/?athlete={aid}&tab={tab}&msg=Er+ging+iets+mis+bij+het+opslaan.+Probeer+het+opnieuw.")
 
 
+@plan_bp.post("/actions/cancel_joint")
+def cancel_joint():
+    _user, aid, tab, err = _auth_action()
+    if err is not None:
+        return err
+    ret_tab = request.form.get("return_tab")
+    if ret_tab not in ("plan", "schedule", "notifications"):
+        ret_tab = "plan"
+    try:
+        msg = get_service().cancel_joint_run(aid, date.fromisoformat(request.form.get("target_date") or ""))
+    except Exception as exc:
+        log.warning("Action /actions/cancel_joint failed for %s: %s", aid, exc)
+        msg = "Er ging iets mis bij het afzeggen. Probeer het opnieuw."
+    return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(msg)}")
+
+
+def _telling_partner(view):
+    """One joint run message for everything a day form changes (see joint_notice.py)."""
+
+    @wraps(view)
+    def wrapped():
+        try:
+            td = date.fromisoformat(request.form["target_date"])
+        except (KeyError, ValueError):
+            return view()
+        with get_service().joint_notice(td, request.form.get("athlete_id") or ""):
+            return view()
+
+    return wrapped
+
+
 @plan_bp.post("/actions/day_quick_edit")
+@_telling_partner
 def day_quick_edit():
     _user, aid, tab, err = _auth_action()
     if err is not None:
@@ -479,8 +513,30 @@ def day_quick_edit():
 
                 if match_st in ("45", "90") and run_st == "preferred":
                     run_st = "default"
+                # What the form was filled in with; it has no button for every workout type
+                shown = svc.db.list_day_overrides(aid, td, td).get(td)
+                shown_wt = shown.requested_workout_type if shown and shown.requested_workout_type in valid_focus else None
+                filled_in = (shown.max_minutes, shown.min_minutes, shown_wt) if shown else (None, None, None)
+                changed = (max_m, min_m, req_wt) != filled_in
+                if match_st == "0" and ext.enabled and not cur_joint_partner:
+                    svc.keep_match_off(td, aid)
+                if cur_joint_partner and changed and (want_joint or not has_joint_toggle):
+                    own = None
+                    if (max_m, min_m, req_wt) != (None, None, None):
+                        own = DayOverride(
+                            override_date=td,
+                            athlete_id=aid,
+                            blocked=(run_st == "blocked"),
+                            preferred=(run_st == "preferred"),
+                            max_minutes=max_m,
+                            min_minutes=min_m,
+                            requested_workout_type=req_wt,
+                            reason="Eigen keuze",
+                            source="user",
+                        )
+                    svc.change_own_choice(td, aid, own)
                 if want_joint and partner_obj is not None:
-                    if max_m is not None or min_m is not None or req_wt is not None:
+                    if (cur_joint_partner and changed) or (max_m, min_m, req_wt) != (None, None, None):
                         svc.db.upsert_day_override(
                             DayOverride(
                                 override_date=td,
@@ -504,7 +560,18 @@ def day_quick_edit():
                     and (has_joint_toggle or run_st == "blocked" or match_st in ("45", "90"))
                 )
                 if should_disable_joint and cur_joint_partner:
+                    # Only the tick removed, the rest is what the joint run filled in: cancel, keep the own choice
+                    only_unticked = bool(
+                        shown
+                        and shown.source == "joint"
+                        and run_st == "preferred"
+                        and not changed
+                    )
                     svc.set_joint_run_day(aid, cur_joint_partner, td, enabled=False)
+                    if only_unticked:
+                        svc.recalculate_plan(aid, fetch_weather=False, sync_external_calendar=False)
+                        flash = _day_result(aid, td, f"Samen hardlopen op {td.strftime('%d-%m')} is afgezegd.")
+                        return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(flash)}")
                 elif cur_joint_partner and not has_joint_toggle:
                     # Form without joint toggle edited max_minutes/focus on an active Joint Run day:
                     # preserve the joint run and re-sync both athletes cleanly!
