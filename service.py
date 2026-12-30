@@ -147,6 +147,7 @@ class RunCoachService:
             return False, "De vorige import is onderbroken. Kies het bestand opnieuw."
         return False, str(last.get("message") or "")
 
+    @status.timed()
     def _import_garmin_archive(self, athlete_id: str, files: list[IO[bytes]]) -> None:
         def progress(text: str) -> None:
             with self._locks_guard:

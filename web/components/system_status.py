@@ -103,10 +103,11 @@ _WORDS = {
     "weekly_briefing": "Weekoverzicht sturen",
     "daily_briefing": "Ochtendbericht sturen",
     "route_history": "Loopgeschiedenis ophalen",
+    "garmin_archive": "Garmin-archief importeren",
     "strava_archive": "Strava-archief importeren",
 }
 # Their error texts are written by this app in plain Dutch
-_OWN_TEXT = {"routing", "coach_ai", "coach_claude", "push_notify"}
+_OWN_TEXT = {"routing", "coach_ai", "coach_claude", "garmin_archive", "push_notify"}
 _RESULT = {
     "ok": ("Gelukt", OK),
     "partial": ("Gelukt", OK),

@@ -18,6 +18,7 @@ from integrations.strava_archive import import_strava_upload
 from models import Activity
 from tests.test_web_actions import WebTestCase
 from web.app import create_app
+from web.components.system_status import render_system_status
 
 EPOCH = datetime(1970, 1, 1)
 START = datetime.combine(date.today() - timedelta(days=20), datetime.min.time()).replace(hour=18)  # local
@@ -116,6 +117,12 @@ class ArchiveTestCase(WebTestCase):
 
 
 class GarminSummaryTests(ArchiveTestCase):
+    def test_the_import_shows_on_systeemstatus(self) -> None:
+        self.upload(zipped({SUMMARY: summary(row())}))
+        last = self.db.last_sync_log("runner_a", "garmin_archive")
+        self.assertIsNotNone(last["duration_ms"])
+        self.assertIn("Garmin-archief importeren", render_system_status(self.service, "runner_a"))
+
     def test_units_and_fields(self) -> None:
         with patch.object(self.service.watch, "push") as push, patch.object(self.service, "recalculate_plan", wraps=self.service.recalculate_plan) as plan:
             self.assertIn("1 nieuwe run, 0 al bekend, 0 overgeslagen.", self.upload(zipped({SUMMARY: summary(row())})))
