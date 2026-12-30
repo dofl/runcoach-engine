@@ -126,7 +126,8 @@ def _recompute_workout_metrics(
         if total_load_override is not None
         else _estimate_steps_load_for_runner(workout.steps, athlete)
     )
-    workout.estimated_mech_load = _estimate_mech_load(est_dist, total_sec, paces.easy_slow_sec)
+    easy_mid_sec = int(round((paces.easy_fast_sec + paces.easy_slow_sec) / 2.0))
+    workout.estimated_mech_load = _estimate_mech_load(est_dist, total_sec, easy_mid_sec)
     return workout
 
 
