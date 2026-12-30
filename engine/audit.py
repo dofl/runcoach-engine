@@ -292,7 +292,7 @@ def run_full_audit(
             athlete.athlete_id, since=today - timedelta(days=14), running_only=True
         )
         summary_lines.append(
-            f"\nAtleet: {athlete.name} ({athlete.watch_model}, shadow={athlete.shadow_mode}, "
+            f"\nAtleet: {athlete.name} ({athlete.watch_model}, horloge gepauzeerd={'ja' if athlete.shadow_mode else 'nee'}, "
             f"{athlete.preferences.runs_per_week}x/wk, doel={athlete.preferences.goal.goal_type})"
         )
         summary_lines.append(

@@ -9,6 +9,7 @@ from urllib.parse import quote_plus
 from flask import Blueprint, request
 
 from models import WEEKDAY_CODES, DayOverride, Goal, SportBreak
+from web.components import PAUSE_HELP
 from web.state import current_user, get_service, resolve_form_athlete, see_other
 
 log = logging.getLogger("runcoach.web.plan")
@@ -93,23 +94,25 @@ def toggle_shadow():
     svc = get_service()
     try:
         athlete = svc.db.get_athlete(aid)
-        msg_txt = "Modus aangepast."
+        msg_txt = "Er is niets aangepast."
         if athlete:
             athlete.shadow_mode = not athlete.shadow_mode
             svc.db.upsert_athlete(athlete)
             provider = svc.watch.push_provider(athlete)
-            if not athlete.shadow_mode and provider is not None:
+            if athlete.shadow_mode:
+                msg_txt = f"Horloge gepauzeerd. {PAUSE_HELP}"
+            elif provider is None:
+                msg_txt = "Horloge hervat. Je krijgt ook weer meldingen."
+            else:
                 ws = svc.db.list_planned_workouts(
                     aid, start_date=date.today(), end_date=date.today() + timedelta(days=21)
                 )
                 pushed = svc.watch.push(athlete, ws)
                 last = svc.db.last_sync_log(aid, "watch_push") or {}
                 if last.get("status") == "error":
-                    msg_txt = f"Live gezet (push mislukt: {str(last.get('message') or '')[:160]})"
+                    msg_txt = f"Horloge hervat, maar versturen mislukte: {str(last.get('message') or '')[:160]}"
                 else:
-                    msg_txt = f"Live gezet en {pushed} workouts naar {provider.label} gepusht!"
-            elif athlete.shadow_mode:
-                msg_txt = "Shadow-modus aangezet (horloge-push gepauzeerd)."
+                    msg_txt = f"Horloge hervat: {pushed} workouts naar {provider.label} gestuurd. Je krijgt ook weer meldingen."
         return see_other(f"/?athlete={aid}&tab=plan&msg={quote_plus(msg_txt)}")
     except Exception as exc:
         log.warning("Action /actions/toggle_shadow failed for %s: %s", aid, exc)

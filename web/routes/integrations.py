@@ -355,7 +355,7 @@ def garmin_push():
     if last.get("status") == "error":
         msg = f"{lead} Pushen mislukte: {str(last.get('message') or '')[:160]}"
     elif athlete.shadow_mode:
-        msg = f"{lead} Shadow-modus staat aan: zet Live om trainingen naar je horloge te sturen."
+        msg = f"{lead} Je horloge is gepauzeerd: kies 'Hervat horloge' op het dashboard om trainingen te sturen."
     elif provider is None or provider.key != "garmin_connect":
         msg = f"{lead} Let op: je horloge-platform staat niet op Garmin, dus er wordt niet via Garmin Connect gepusht."
     else:

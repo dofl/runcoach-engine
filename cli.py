@@ -58,7 +58,7 @@ def cmd_context(args: argparse.Namespace) -> None:
     )
     p = athlete.preferences
     pref_days = ", ".join(WEEKDAY_NL[d] for d in p.preferred_days)
-    print(f"Atleet: {athlete.name} (id={athlete.athlete_id}, horloge={athlete.watch_model}, shadow={athlete.shadow_mode})")
+    print(f"Atleet: {athlete.name} (id={athlete.athlete_id}, horloge={athlete.watch_model}, horloge gepauzeerd={'ja' if athlete.shadow_mode else 'nee'})")
     print(f"Vandaag: {today.isoformat()} ({WEEKDAY_NL[WEEKDAY_CODES[today.weekday()]]})")
     lr_lbl = WEEKDAY_NL[p.long_run_day] if p.long_run_day in WEEKDAY_NL else "geen voorkeur"
     print(f"Voorkeuren: {p.runs_per_week}x/week (dagen: {pref_days}, lange duurloop: {lr_lbl}, gevoeligheid: {p.injury_sensitivity})")

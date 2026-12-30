@@ -17,7 +17,8 @@ Apple has no web API for Health or Workouts, so an Apple Watch always goes throu
 - **Push:** exactly **one** connection per runner, so a workout never shows up on the watch twice. That is the first linked connection in `PUSH_PRIORITY` for the runner's platform:
   - `garmin`: `garmin_connect` (direct), then `intervals`
   - `apple_watch`: `intervals`
-- Push results are logged as sync-log component `watch_push`. The header pill ("Horloge niet gekoppeld", "Shadow-modus", "Watch-sync actief", …) reads that log, and the shadow/live toggle is only shown when there is a push connection.
+- Push results are logged as sync-log component `watch_push`. The header pill ("Horloge niet gekoppeld", "Horloge gepauzeerd", "Watch-sync actief", …) reads that log, and the *Pauzeer horloge* / *Hervat horloge* button is only shown when there is a push connection.
+- Pausing (`athlete.shadow_mode`) stops workout pushes, the automatic evening route push and the morning, weekly and post-run notifications. Fetching runs and sleep and calculating the plan go on, and what is already on the watch stays. A manual route push, and replacing an already pushed route after picking another one, still send.
 
 ## Adding a platform or connection
 
