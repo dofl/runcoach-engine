@@ -21,6 +21,7 @@ import requests
 
 from engine.workouts import format_workout_human
 from models import Athlete, DayOverride, PlannedWorkout
+from integrations import status
 
 
 logger = logging.getLogger(__name__)
@@ -346,11 +347,13 @@ def fetch_and_parse_external_calendar(
         url = "https://" + url[len("webcal://") :]
     if not _is_safe_calendar_url(url):
         logger.warning("Blocked unsafe external calendar URL for %s: %s", athlete.athlete_id, url)
+        status.fail("calendar", athlete.athlete_id, "onveilige link", code="other")
         return None
     try:
-        resp = requests.get(url, timeout=timeout)
-        resp.raise_for_status()
-        return parse_external_ics_availability(resp.text, athlete, start_date, end_date)
+        with status.track("calendar", athlete.athlete_id):
+            resp = requests.get(url, timeout=timeout)
+            resp.raise_for_status()
+            return parse_external_ics_availability(resp.text, athlete, start_date, end_date)
     except Exception as exc:
         logger.warning("Failed to fetch external calendar for %s: %s", athlete.athlete_id, exc)
         return None

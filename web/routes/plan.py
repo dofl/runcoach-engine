@@ -161,6 +161,8 @@ def toggle_shadow():
                 last = svc.db.last_sync_log(aid, "watch_push") or {}
                 if last.get("status") == "error":
                     msg_txt = f"Horloge hervat, maar versturen mislukte: {str(last.get('message') or '')[:160]}"
+                elif last.get("status") == "skipped":
+                    msg_txt = f"Horloge hervat, maar er is nog niets gestuurd. {str(last.get('message') or '')[:160]}"
                 else:
                     msg_txt = f"Horloge hervat: {pushed} workouts naar {provider.label} gestuurd. Je krijgt ook weer meldingen."
         return see_other(f"/?athlete={aid}&tab=plan&msg={quote_plus(msg_txt)}")

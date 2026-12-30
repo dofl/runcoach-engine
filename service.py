@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date, timedelta
 import fcntl
 import os
@@ -17,6 +17,7 @@ from engine.joint_run import align_joint_workout_pair
 from engine.metrics import compute_activity_loads, compute_fitness_snapshot
 from engine.planner import generate_adaptive_plan
 from engine.wellness import analyze_wellness
+from integrations import status
 from integrations.calendar_ics import fetch_and_parse_external_calendar
 from integrations.garmin import GarminClient
 from integrations.watch_providers import WatchSync, garmin_connect_provider, intervals_provider
@@ -55,6 +56,7 @@ class RunCoachService:
     def __init__(self, db: Database | None = None, settings: Settings | None = None):
         self.settings = settings or get_settings()
         self.db = db or Database(self.settings.db_path)
+        status.configure(self.db)
         self.db.seed_default_athletes(
             default_lat=self.settings.default_lat,
             default_lon=self.settings.default_lon,
@@ -86,6 +88,7 @@ class RunCoachService:
     def history_import_running(self, athlete_id: str) -> bool:
         return athlete_id in self._history_imports
 
+    @status.timed()
     def _import_history(self, athlete_id: str, limit: int | None = None) -> None:
         try:
             athlete = self.db.get_athlete(athlete_id)
@@ -172,15 +175,18 @@ class RunCoachService:
     ) -> tuple[list[PlannedWorkout], FitnessSnapshot, list[str]]:
         with self._lock_for(athlete_id):
             with self._process_lock(athlete_id):
-                return self._recalculate_plan_locked(
-                    athlete_id=athlete_id,
-                    as_of=as_of,
-                    horizon_days=horizon_days,
-                    fetch_weather=fetch_weather,
-                    sync_external_calendar=sync_external_calendar,
-                    push_to_watch=push_to_watch,
-                    preserve_current_week=preserve_current_week,
-                )
+                # During a sync the sync itself is the action in the log
+                syncing = getattr(self._thread_local, "syncing", False)
+                with nullcontext([""]) if syncing else status.action(self.db, "plan", athlete_id, "Schema opnieuw berekend."):
+                    return self._recalculate_plan_locked(
+                        athlete_id=athlete_id,
+                        as_of=as_of,
+                        horizon_days=horizon_days,
+                        fetch_weather=fetch_weather,
+                        sync_external_calendar=sync_external_calendar,
+                        push_to_watch=push_to_watch,
+                        preserve_current_week=preserve_current_week,
+                    )
 
     def _recalculate_plan_locked(
         self,
@@ -544,8 +550,14 @@ class RunCoachService:
     ) -> dict:
         """Full sync cycle: Strava + Wellness + Calendar + Weather + Plan + Watch Push."""
         with self._lock_for(athlete_id):
-            with self._process_lock(athlete_id):
-                return self._sync_athlete_locked(athlete_id, as_of=as_of)
+            with self._process_lock(athlete_id), status.action(self.db, "sync", athlete_id) as message:
+                self._thread_local.syncing = True
+                try:
+                    result = self._sync_athlete_locked(athlete_id, as_of=as_of)
+                finally:
+                    self._thread_local.syncing = False
+                message[0] = f"Nieuwe runs: {len(result['new_activities'])}."
+                return result
 
     def _sync_athlete_locked(
         self, athlete_id: str, as_of: date | None = None

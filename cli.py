@@ -5,13 +5,18 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
+import checks
 from bot.telegram_coach import TelegramCoachBot, run_all_bots_forever
 from config import coach_link, configure_logging, get_settings
+from db import Database
 from engine.audit import run_full_audit
 from engine.calibration import compute_hr_zones, pace_zones_from_vdot
 from engine.workouts import format_workout_human
+from integrations import status
 from models import WEEKDAY_CODES, WEEKDAY_NL, WEEKDAY_SHORT_NL, Activity, format_duration, format_pace
 from service import RunCoachService
 from web.server import run_server
@@ -209,97 +214,7 @@ def cmd_simulate(_args: argparse.Namespace) -> None:
             print(f"{wd} {w.scheduled_date.isoformat()} | {w.title:38s} | ~{w.estimated_distance_m/1000:4.1f} km | load {w.estimated_load:4.1f} | {w.phase}")
 
 
-def main() -> None:
-    configure_logging()
-    default_athlete = get_settings().default_athlete
-    parser = argparse.ArgumentParser(description="RunCoach CLI")
-    sub = parser.add_subparsers(dest="cmd", required=True)
-
-    sub.add_parser("web", help="Start web dashboard & iOS ICS server")
-    sub.add_parser("bot", help="Start interactive Telegram coach bot")
-
-    p_plan = sub.add_parser("plan", help="Generate/print 14-day plan for an athlete")
-    p_plan.add_argument("athlete", nargs="?", default=default_athlete)
-    p_plan.add_argument("--no-weather", action="store_true")
-    p_plan.add_argument("--no-calendar", action="store_true")
-    p_plan.add_argument("--push", action="store_true")
-
-    p_ctx = sub.add_parser("context", help="Print athlete context summary for AI coaching")
-    p_ctx.add_argument("athlete", nargs="?", default=default_athlete)
-
-    p_sync = sub.add_parser("sync", help="Run full Strava/Intervals/Calendar sync")
-    p_sync.add_argument("athlete", nargs="?", default=None)
-
-    sub.add_parser("briefing", help="Send weekly Monday morning Telegram briefings")
-    sub.add_parser("daily-briefing", help="Send daily morning workout reminders for today's planned runs")
-    sub.add_parser("route-push", help="Put tomorrow's route on Garmin Connect / RunGo for athletes who enabled it")
-    p_audit = sub.add_parser("audit", help="Run algorithm sanity & optional AI coach audit")
-    p_audit.add_argument("--ai", action="store_true", help="Include Antigravity AI coach review")
-    p_audit.add_argument("--notify", action="store_true", help="Send summary via tg-notify")
-    sub.add_parser("simulate", help="Run realistic offline simulation")
-
-    # Direct mutation subcommands (used by Antigravity when handling Telegram requests)
-    p_move = sub.add_parser("move", help="Move a workout from one date to another")
-    p_move.add_argument("athlete")
-    p_move.add_argument("from_date")
-    p_move.add_argument("to_date")
-    p_move.add_argument("--reason", default="Verplaatst op verzoek")
-
-    p_block = sub.add_parser("block", help="Block a date as rest day")
-    p_block.add_argument("athlete")
-    p_block.add_argument("target_date")
-    p_block.add_argument("--reason", default="Geblokkeerd op verzoek")
-
-    p_max = sub.add_parser("max-min", help="Limit workout duration on a specific date")
-    p_max.add_argument("athlete")
-    p_max.add_argument("target_date")
-    p_max.add_argument("minutes", type=int)
-
-    p_easy = sub.add_parser("easier", help="Make a date's workout an easy recovery run")
-    p_easy.add_argument("athlete")
-    p_easy.add_argument("target_date")
-
-    p_joint = sub.add_parser("joint", help="Enable or disable a Joint Run ('Samenlopen') on a date")
-    p_joint.add_argument("athlete")
-    p_joint.add_argument("target_date")
-    p_joint.add_argument("--off", action="store_true", help="Disable joint run on this date")
-
-    p_days = sub.add_parser("set-days", help="Set running weekdays (e.g. mon,wed,sat)")
-    p_days.add_argument("athlete")
-    p_days.add_argument("days", help="Comma-separated: mon,tue,wed,thu,fri,sat,sun")
-    p_days.add_argument("--this-week-only", action="store_true")
-
-    p_runs = sub.add_parser("set-runs", help="Set default runs per week (1-7)")
-    p_runs.add_argument("athlete")
-    p_runs.add_argument("count", type=int)
-
-    p_ready = sub.add_parser("readiness", help="Log readiness check-in and adapt plan")
-    p_ready.add_argument("athlete")
-    p_ready.add_argument("--energy", type=int, default=4)
-    p_ready.add_argument("--soreness", type=int, default=0)
-    p_ready.add_argument("--sleep", type=int, default=4)
-    p_ready.add_argument("--sick", action="store_true")
-    p_ready.add_argument("--note", default="")
-
-    p_goal = sub.add_parser("goal", help="Set race/training goal")
-    p_goal.add_argument("athlete")
-    p_goal.add_argument("goal_type", choices=["general_fitness", "5k", "10k", "half_marathon", "marathon"])
-    p_goal.add_argument("--race-date", default="")
-    p_goal.add_argument("--race-name", default="")
-
-    p_pw = sub.add_parser("set-password", help="Set web login password for a user")
-    p_pw.add_argument("username")
-    p_pw.add_argument("password")
-
-    p_rt = sub.add_parser("route", help="Generate automated running routes for a planned workout")
-    p_rt.add_argument("athlete", nargs="?", default=default_athlete)
-    p_rt.add_argument("target_date", nargs="?", default="", help="YYYY-MM-DD (default: next planned run)")
-    p_rt.add_argument("--preset", default="", help="Optional saved start preset name")
-    p_rt.add_argument("--push", action="store_true", help="Push best route directly to RunGo")
-
-    sub.add_parser("weekly-plan", help="Sunday-evening fresh plan calculation for the upcoming week")
-
-    args = parser.parse_args()
+def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     if args.cmd == "web":
         run_server()
     elif args.cmd == "bot":
@@ -310,6 +225,8 @@ def main() -> None:
         cmd_context(args)
     elif args.cmd == "sync":
         cmd_sync(args)
+    elif args.cmd == "check":
+        cmd_check(args)
     elif args.cmd == "briefing":
         cmd_briefing(args)
     elif args.cmd == "daily-briefing":
@@ -429,6 +346,134 @@ def main() -> None:
                 print(f"Garmin Course URL: {pushed_g.get('garmin_course_url')}")
     else:
         sys.exit(1)
+
+
+def cmd_check(args: argparse.Namespace) -> None:
+    """Check the connections whose turn it is (run by the scheduler every few minutes)."""
+    svc = RunCoachService()
+    checks.beat(svc.db)
+    print(f"Koppelingen gecontroleerd: {checks.run_checks(svc, startup=args.startup)}")
+
+
+# What the scheduler runs; their last result is shown on "Systeemstatus"
+JOBS = ("sync", "briefing", "daily-briefing", "route-push", "audit", "weekly-plan")
+
+
+def _run_job(name: str, run: Callable[[], None]) -> None:
+    started = time.monotonic()
+    try:
+        db = Database(get_settings().db_path)
+    except Exception:
+        db = None  # the job itself will tell what is wrong
+    took = lambda: int((time.monotonic() - started) * 1000)  # noqa: E731
+    try:
+        run()
+    except BaseException as exc:
+        if db:
+            status.fail(f"job:{name}", problem=exc, db=db, duration_ms=took())
+        raise
+    if db:
+        status.ok(f"job:{name}", db=db, duration_ms=took())
+
+
+def main() -> None:
+    configure_logging()
+    default_athlete = get_settings().default_athlete
+    parser = argparse.ArgumentParser(description="RunCoach CLI")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("web", help="Start web dashboard & iOS ICS server")
+    sub.add_parser("bot", help="Start interactive Telegram coach bot")
+
+    p_plan = sub.add_parser("plan", help="Generate/print 14-day plan for an athlete")
+    p_plan.add_argument("athlete", nargs="?", default=default_athlete)
+    p_plan.add_argument("--no-weather", action="store_true")
+    p_plan.add_argument("--no-calendar", action="store_true")
+    p_plan.add_argument("--push", action="store_true")
+
+    p_ctx = sub.add_parser("context", help="Print athlete context summary for AI coaching")
+    p_ctx.add_argument("athlete", nargs="?", default=default_athlete)
+
+    p_sync = sub.add_parser("sync", help="Run full Strava/Intervals/Calendar sync")
+    p_sync.add_argument("athlete", nargs="?", default=None)
+
+    sub.add_parser("briefing", help="Send weekly Monday morning Telegram briefings")
+    sub.add_parser("daily-briefing", help="Send daily morning workout reminders for today's planned runs")
+    sub.add_parser("route-push", help="Put tomorrow's route on Garmin Connect / RunGo for athletes who enabled it")
+    p_audit = sub.add_parser("audit", help="Run algorithm sanity & optional AI coach audit")
+    p_audit.add_argument("--ai", action="store_true", help="Include Antigravity AI coach review")
+    p_audit.add_argument("--notify", action="store_true", help="Send summary via tg-notify")
+    sub.add_parser("simulate", help="Run realistic offline simulation")
+
+    # Direct mutation subcommands (used by Antigravity when handling Telegram requests)
+    p_move = sub.add_parser("move", help="Move a workout from one date to another")
+    p_move.add_argument("athlete")
+    p_move.add_argument("from_date")
+    p_move.add_argument("to_date")
+    p_move.add_argument("--reason", default="Verplaatst op verzoek")
+
+    p_block = sub.add_parser("block", help="Block a date as rest day")
+    p_block.add_argument("athlete")
+    p_block.add_argument("target_date")
+    p_block.add_argument("--reason", default="Geblokkeerd op verzoek")
+
+    p_max = sub.add_parser("max-min", help="Limit workout duration on a specific date")
+    p_max.add_argument("athlete")
+    p_max.add_argument("target_date")
+    p_max.add_argument("minutes", type=int)
+
+    p_easy = sub.add_parser("easier", help="Make a date's workout an easy recovery run")
+    p_easy.add_argument("athlete")
+    p_easy.add_argument("target_date")
+
+    p_joint = sub.add_parser("joint", help="Enable or disable a Joint Run ('Samenlopen') on a date")
+    p_joint.add_argument("athlete")
+    p_joint.add_argument("target_date")
+    p_joint.add_argument("--off", action="store_true", help="Disable joint run on this date")
+
+    p_days = sub.add_parser("set-days", help="Set running weekdays (e.g. mon,wed,sat)")
+    p_days.add_argument("athlete")
+    p_days.add_argument("days", help="Comma-separated: mon,tue,wed,thu,fri,sat,sun")
+    p_days.add_argument("--this-week-only", action="store_true")
+
+    p_runs = sub.add_parser("set-runs", help="Set default runs per week (1-7)")
+    p_runs.add_argument("athlete")
+    p_runs.add_argument("count", type=int)
+
+    p_ready = sub.add_parser("readiness", help="Log readiness check-in and adapt plan")
+    p_ready.add_argument("athlete")
+    p_ready.add_argument("--energy", type=int, default=4)
+    p_ready.add_argument("--soreness", type=int, default=0)
+    p_ready.add_argument("--sleep", type=int, default=4)
+    p_ready.add_argument("--sick", action="store_true")
+    p_ready.add_argument("--note", default="")
+
+    p_goal = sub.add_parser("goal", help="Set race/training goal")
+    p_goal.add_argument("athlete")
+    p_goal.add_argument("goal_type", choices=["general_fitness", "5k", "10k", "half_marathon", "marathon"])
+    p_goal.add_argument("--race-date", default="")
+    p_goal.add_argument("--race-name", default="")
+
+    p_pw = sub.add_parser("set-password", help="Set web login password for a user")
+    p_pw.add_argument("username")
+    p_pw.add_argument("password")
+
+    p_rt = sub.add_parser("route", help="Generate automated running routes for a planned workout")
+    p_rt.add_argument("athlete", nargs="?", default=default_athlete)
+    p_rt.add_argument("target_date", nargs="?", default="", help="YYYY-MM-DD (default: next planned run)")
+    p_rt.add_argument("--preset", default="", help="Optional saved start preset name")
+    p_rt.add_argument("--push", action="store_true", help="Push best route directly to RunGo")
+
+    sub.add_parser("weekly-plan", help="Sunday-evening fresh plan calculation for the upcoming week")
+
+    p_check = sub.add_parser("check", help="Check the configured connections (only those that are due)")
+    p_check.add_argument("--startup", action="store_true", help="Just started: also check what is not due yet")
+
+    args = parser.parse_args()
+    if args.cmd in JOBS:
+        _run_job(args.cmd, lambda: _dispatch(args, parser))
+    else:
+        _dispatch(args, parser)
 
 
 if __name__ == "__main__":

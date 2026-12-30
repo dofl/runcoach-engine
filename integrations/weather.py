@@ -9,6 +9,7 @@ from datetime import date, datetime
 
 import requests
 
+from integrations import status
 from models import WeatherDay
 
 
@@ -78,11 +79,13 @@ def fetch_historical_weather(
             tc = float(temps[i]) if i < len(temps) and temps[i] is not None else None
             dc = float(dews[i]) if i < len(dews) and dews[i] is not None else None
             day_map[hr_i] = (round(tc, 1) if tc is not None else None, round(dc, 1) if dc is not None else None)
+        status.ok("weather")
         if day_map:
             with _WEATHER_CACHE_LOCK:
                 _HIST_WEATHER_CACHE[cache_key] = day_map
             return day_map.get(start_dt.hour, (None, None))
     except Exception as exc:
+        status.fail("weather", problem=exc)
         logger.debug("Open-Meteo historical weather lookup failed for %s: %s", d_iso, exc)
     return (None, None)
 
@@ -142,7 +145,9 @@ def fetch_weather_forecast(
         resp = requests.get(url, params=params, timeout=timeout)
         resp.raise_for_status()
         data = resp.json().get("daily", {})
+        status.ok("weather")
     except Exception as exc:
+        status.fail("weather", problem=exc)
         logger.warning("Open-Meteo weather fetch failed (lat=%.2f, lon=%.2f): %s", lat, lon, exc)
         return {}
 

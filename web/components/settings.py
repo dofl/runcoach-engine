@@ -10,6 +10,7 @@ from models import Athlete
 from service import MAX_NAME_LENGTH, RunCoachService
 from web.components import esc
 from web.components.planning import render_training_settings
+from web.components.system_status import render_system_status
 from web.icons import icon
 
 
@@ -573,7 +574,8 @@ def render_settings_view(
         ("account", "logout", "Account", "Wachtwoord, thema, uitloggen", account_page),
     ]
     if is_admin:
-        pages.append(("admin", "settings", "Beheer", "Lopers en controle", f"{runners_card}{admin_card}"))
+        pages.append(("admin", "settings", "Beheer", "Status, lopers, controle",
+                      f"{render_system_status(service, aid)}{runners_card}{admin_card}"))
     if section not in {key for key, *_ in pages}:
         section = ""
     shown = section or "training"  # wide screens always show a page next to the menu

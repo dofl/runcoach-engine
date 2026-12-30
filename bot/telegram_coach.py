@@ -19,6 +19,7 @@ import requests
 from coach.guard import is_blocked_off_topic_request
 from coach.service import CoachService
 from config import Settings
+from integrations import status
 from models import Activity, Athlete, PlannedWorkout
 from service import RunCoachService
 
@@ -72,13 +73,14 @@ class TelegramCoachBot:
         tok = (token_override or self.token).strip()
         if not tok:
             raise RuntimeError("RUNCOACH_TELEGRAM_BOT_TOKEN is niet ingesteld.")
-        resp = requests.post(
-            f"https://api.telegram.org/bot{tok}/{method}",
-            json=payload or {},
-            timeout=timeout,
-        )
-        resp.raise_for_status()
-        return resp.json()
+        with status.track("telegram", db=self.service.db):
+            resp = requests.post(
+                f"https://api.telegram.org/bot{tok}/{method}",
+                json=payload or {},
+                timeout=timeout,
+            )
+            resp.raise_for_status()
+            return resp.json()
 
     def send_typing(self, chat_id: str) -> None:
         try:

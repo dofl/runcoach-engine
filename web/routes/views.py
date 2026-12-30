@@ -10,6 +10,7 @@ from datetime import date, timedelta
 
 from flask import Blueprint, Response, request
 
+import checks
 from integrations.calendar_ics import generate_ics_feed
 from web.state import (
     STATIC_DIR,
@@ -119,6 +120,7 @@ def strava_callback():
         return see_other(f"/?athlete={aid}&tab=settings&msg=Strava+autorisatie+geannuleerd")
     try:
         svc.strava.exchange_code(aid, code)
+        checks.forget(svc.db, "strava", aid)
         svc.sync_athlete(aid)
         return see_other(f"/?athlete={aid}&tab=settings&msg=Strava+gekoppeld+en+runs+gesynchroniseerd!")
     except Exception as exc:

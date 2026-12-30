@@ -20,6 +20,7 @@ Sync-log components: ``garmin`` (reads) and ``watch_push`` (workout pushes, shar
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import logging
@@ -27,12 +28,14 @@ import os
 import threading
 import time
 from datetime import date, datetime, timedelta
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
 import requests
 
 from db import Database
+from integrations import status
 from engine.metrics import compute_activity_loads
 from integrations.garmin_export import workout_to_garmin_json
 from models import Activity, Athlete, PlannedWorkout, WellnessDay
@@ -69,6 +72,10 @@ _SPORT_MAP = {
 
 class GarminError(RuntimeError):
     pass
+
+
+class GarminPaused(GarminError):
+    """Garmin limited us a moment ago: nothing was sent."""
 
 
 def _jwt_exp(token: str) -> float:
@@ -113,6 +120,25 @@ def _first(d: dict[str, Any], *keys: str) -> Any:
     return None
 
 
+def _token_locked(method):
+    """One user of an athlete's stored session at a time, over all processes: a token refresh replaces the file,
+    and an older copy written back afterwards would end the session."""
+
+    @wraps(method)
+    def run(self, athlete, *args, **kwargs):
+        path = self._token_file(athlete.athlete_id)
+        if not path.is_file():
+            return method(self, athlete, *args, **kwargs)
+        fd = os.open(path.with_name("tokens.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            return method(self, athlete, *args, **kwargs)
+        finally:
+            os.close(fd)
+
+    return run
+
+
 class GarminClient:
     def __init__(self, db: Database, data_dir: Path):
         self.db = db
@@ -140,17 +166,31 @@ class GarminClient:
             return False
         return True
 
+    def _wait_if_limited(self, service: str, athlete_id: str) -> None:
+        until = status.paused_until(service, athlete_id, db=self.db)
+        if until:
+            raise GarminPaused(f"Overgeslagen: Garmin beperkt ons tijdelijk. Weer proberen na {until.astimezone():%H:%M}.")
+
     # ------------------------------------------------------------------ read: Personal API
     def _token(self, athlete: Athlete) -> str:
         fp = hashlib.sha256(athlete.garmin_api_key.encode()).hexdigest()[:16]
         cached = self._bearer.get(athlete.athlete_id)
         if cached and cached[2] == fp and cached[1] - time.time() > 600:
             return cached[0]
-        resp = self.session.post(
-            PERSONAL_API_BASE + TOKEN_PATH,
-            headers={"Accept": "*/*", "Authorization": f"ApiKey {athlete.garmin_api_key}"},
-            timeout=20,
-        )
+        self._wait_if_limited("garmin_read", athlete.athlete_id)
+        try:
+            resp = self.session.post(
+                PERSONAL_API_BASE + TOKEN_PATH,
+                headers={"Accept": "*/*", "Authorization": f"ApiKey {athlete.garmin_api_key}"},
+                timeout=20,
+            )
+        except requests.RequestException as exc:
+            status.fail("garmin_read", athlete.athlete_id, exc, db=self.db)
+            raise
+        if resp.status_code == 429:
+            self._limited(athlete, resp)
+        if resp.status_code >= 400 and resp.status_code != 404:
+            status.fail("garmin_read", athlete.athlete_id, f"HTTP {resp.status_code}", db=self.db)
         if resp.status_code in (401, 403):
             raise GarminError("Garmin API-key geweigerd (verlopen of ingetrokken). Maak een nieuwe aan in Garmin Connect.")
         resp.raise_for_status()
@@ -160,20 +200,35 @@ class GarminClient:
 
     def _get(self, athlete: Athlete, path: str, params: dict[str, Any] | None = None, accept: str = "application/json") -> requests.Response:
         for attempt in range(2):
-            resp = self.session.get(
-                PERSONAL_API_BASE + path,
-                headers={"Authorization": f"Bearer {self._token(athlete)}", "Accept": accept},
-                params=params,
-                timeout=30,
-            )
+            self._wait_if_limited("garmin_read", athlete.athlete_id)
+            token = self._token(athlete)
+            try:
+                resp = self.session.get(
+                    PERSONAL_API_BASE + path,
+                    headers={"Authorization": f"Bearer {token}", "Accept": accept},
+                    params=params,
+                    timeout=30,
+                )
+            except requests.RequestException as exc:
+                status.fail("garmin_read", athlete.athlete_id, exc, db=self.db)
+                raise
             if resp.status_code == 401 and attempt == 0:
                 self._bearer.pop(athlete.athlete_id, None)
                 continue
             if resp.status_code == 429:
-                raise GarminError("Garmin rate limit bereikt; volgende sync probeert opnieuw.")
+                self._limited(athlete, resp)
+            if resp.status_code >= 400 and resp.status_code != 404:  # 404: that one item is gone
+                status.fail("garmin_read", athlete.athlete_id, f"HTTP {resp.status_code}", db=self.db)
             resp.raise_for_status()
+            status.ok("garmin_read", athlete.athlete_id, db=self.db)
             return resp
+        status.fail("garmin_read", athlete.athlete_id, "HTTP 401", db=self.db)
         raise GarminError("Garmin authenticatie mislukt.")
+
+    def _limited(self, athlete: Athlete, resp: requests.Response) -> None:
+        retry_after = getattr(resp, "headers", {}).get("Retry-After")
+        status.fail("garmin_read", athlete.athlete_id, "HTTP 429", db=self.db, retry_after=retry_after)
+        raise GarminError("Garmin beperkt ons tijdelijk (rate limit). RunCoach wacht even en probeert het dan opnieuw.")
 
     def _get_json(self, athlete: Athlete, path: str, params: dict[str, Any] | None = None) -> Any:
         resp = self._get(athlete, path, params)
@@ -181,6 +236,8 @@ class GarminClient:
 
     def test_read(self, athlete: Athlete) -> str:
         """Validate the key; returns a short human description of the latest activity."""
+        # Asked for by hand, one request: the pause only holds back the automatic syncs
+        self.db.set_service_status("garmin_read", athlete.athlete_id, paused_until=None)
         acts = _rows(self._get_json(athlete, "/activitylist-service/activities/search/activities", {"start": 0, "limit": 1}))
         if not acts:
             return "verbonden (nog geen activiteiten)"
@@ -457,7 +514,9 @@ class GarminClient:
                 self.db.upsert_wellness_day(w, clear=[c for c, nights in gone.items() if w.wellness_date in nights])
                 updated += 1
         if errors and not updated:
-            self.db.log_sync("garmin", "error", "Wellness: " + "; ".join(errors)[:400], athlete.athlete_id)
+            skipped = status.paused_until("garmin_read", athlete.athlete_id, db=self.db) and any("Overgeslagen" in e for e in errors)
+            result = "skipped" if skipped else "error"
+            self.db.log_sync("garmin", result, "Wellness: " + "; ".join(dict.fromkeys(errors))[:400], athlete.athlete_id)
         else:
             msg = f"Garmin wellness-sync: {updated} dagen."
             if errors:
@@ -481,13 +540,16 @@ class GarminClient:
             fh.write(api.client.dumps())
         os.replace(tmp, path)
 
+    @_token_locked
     def connect_push(self, athlete: Athlete, email: str, password: str) -> str:
         """Log in to Garmin Connect. Returns 'ok' or 'needs_mfa' (then call finish_mfa)."""
         from garminconnect import Garmin
 
+        self._wait_if_limited("garmin_push", athlete.athlete_id)
         api = Garmin(email=email, password=password, return_on_mfa=True, retry_attempts=1)
-        status, state = api.login()
-        if status == "needs_mfa":
+        with status.track("garmin_push", athlete.athlete_id, db=self.db):
+            result, state = api.login()
+        if result == "needs_mfa":
             with self._lock:
                 self._pending_mfa[athlete.athlete_id] = ((api, state), time.time())
             return "needs_mfa"
@@ -503,13 +565,16 @@ class GarminClient:
                 return False
             return item is not None
 
+    @_token_locked
     def finish_mfa(self, athlete: Athlete, code: str) -> None:
         with self._lock:
             item = self._pending_mfa.pop(athlete.athlete_id, None)
         if not item or time.time() - item[1] > 600:
             raise GarminError("MFA-sessie verlopen. Log opnieuw in.")
         api, state = item[0]
-        api.resume_login(state, code.strip())
+        self._wait_if_limited("garmin_push", athlete.athlete_id)
+        with status.track("garmin_push", athlete.athlete_id, db=self.db):
+            api.resume_login(state, code.strip())
         self._save_tokens(athlete.athlete_id, api)
         self.db.log_sync("garmin", "ok", "Garmin Connect gekoppeld voor workout-push (MFA).", athlete.athlete_id)
 
@@ -521,11 +586,40 @@ class GarminClient:
     def _push_api(self, athlete: Athlete) -> Any:
         from garminconnect import Garmin
 
+        self._wait_if_limited("garmin_push", athlete.athlete_id)
         path = self._token_file(athlete.athlete_id)
         api = Garmin(retry_attempts=1)
-        api.login(tokenstore=str(path))
+        try:
+            api.login(tokenstore=str(path))
+        except Exception as exc:
+            status.fail("garmin_push", athlete.athlete_id, exc, db=self.db)
+            raise
         return api
 
+    @_token_locked
+    def check_push(self, athlete: Athlete) -> None:
+        """One small read with the stored session. Sends nothing to the watch and never logs in with a password."""
+        from garminconnect import Garmin
+
+        self._wait_if_limited("garmin_push", athlete.athlete_id)
+        api = Garmin(retry_attempts=0)
+        try:
+            api.client.load(str(self._token_file(athlete.athlete_id)))  # reads the file, sends nothing
+        except Exception:
+            raise GarminError("Opgeslagen Garmin-sessie geweigerd: onleesbaar.") from None
+        # Not api.login(): that reads the profile and settings, and asks for a password when the session is dead.
+        # An expired token is refreshed here, so that a refusal or a rate limit is not mistaken for something else.
+        if api.client._token_expires_soon():
+            try:
+                api.client._refresh_di_token()
+            except Exception as exc:
+                if getattr(exc, "status_code", None) in (400, 401, 403):
+                    raise GarminError("Opgeslagen Garmin-sessie geweigerd.") from None
+                raise
+            self._save_tokens(athlete.athlete_id, api)
+        api.client.connectapi("/userprofile-service/socialProfile")
+
+    @_token_locked
     def push_planned_workouts(self, athlete: Athlete, workouts: list[PlannedWorkout]) -> int:
         """Mirror the next PUSH_HORIZON_DAYS of planned runs into the Garmin Connect calendar.
 
@@ -564,10 +658,14 @@ class GarminClient:
                     try:
                         api.unschedule_workout(entry["schedule_id"])
                     except Exception as exc:
+                        if status.is_rate_limit(exc):
+                            raise
                         logger.info("Garmin unschedule %s failed (already gone?): %s", entry["schedule_id"], exc)
                 try:
                     api.delete_workout(entry["workout_id"])
                 except Exception as exc:
+                    if status.is_rate_limit(exc):
+                        raise
                     logger.info("Garmin delete %s failed (already gone?): %s", entry["workout_id"], exc)
                 self.db.delete_garmin_push(athlete.athlete_id, d_iso)
                 removed += 1
@@ -585,6 +683,8 @@ class GarminClient:
                         pushed += 1
                         continue
                     except Exception as exc:  # deleted in Garmin by the user: fall through and re-create
+                        if status.is_rate_limit(exc):
+                            raise
                         logger.info("Garmin update %s failed, re-creating: %s", prev["workout_id"], exc)
                 created = api.upload_workout(payload)
                 wid = created.get("workoutId") if isinstance(created, dict) else None
@@ -603,9 +703,15 @@ class GarminClient:
                     except Exception as exc:
                         logger.info("Garmin send-to-devices failed: %s", exc)
                 self._save_tokens(athlete.athlete_id, api)  # persist refreshed tokens
+        except GarminPaused as exc:
+            self.db.log_sync("watch_push", "skipped", str(exc), athlete.athlete_id)
+            return 0
         except Exception as exc:
+            status.fail("garmin_push", athlete.athlete_id, exc, db=self.db)
             self.db.log_sync("watch_push", "error", f"Garmin push: {exc}"[:500], athlete.athlete_id)
             raise
+        if api is not None:
+            status.ok("garmin_push", athlete.athlete_id, db=self.db)
         self.db.log_sync(
             "watch_push",
             "ok",
@@ -615,6 +721,7 @@ class GarminClient:
         return pushed
 
     # ------------------------------------------------------------------ courses: Garmin Connect
+    @_token_locked
     def upload_course(
         self,
         athlete: Athlete,
@@ -685,10 +792,11 @@ class GarminClient:
             "geoPoints": geo_points,
             "coursePoints": [],
         }
-        created = api.create_course(payload)
-        cid = created.get("courseId") if isinstance(created, dict) else None
-        if not cid:
-            raise GarminError(f"Garmin koers opslaan gaf geen courseId terug: {str(created)[:200]}")
+        with status.track("garmin_push", athlete.athlete_id, db=self.db):
+            created = api.create_course(payload)
+            cid = created.get("courseId") if isinstance(created, dict) else None
+            if not cid:
+                raise GarminError(f"Garmin koers opslaan gaf geen courseId terug: {str(created)[:200]}")
 
         cid_str = str(cid)
         # Best-effort: queue the new FIT course directly onto the athlete's last-used Garmin watch.
@@ -724,6 +832,7 @@ class GarminClient:
         url = f"https://connect.garmin.com/modern/course/{cid_str}"
         return cid_str, url
 
+    @_token_locked
     def delete_course(self, athlete: Athlete, course_id: str) -> bool:
         """Delete a Garmin Connect course by ID (retries once if Garmin still indexes a brand-new course)."""
         if not course_id or not self.push_configured(athlete):

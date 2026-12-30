@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+from datetime import datetime, timezone
 from urllib.parse import quote_plus
 
 import requests
 from flask import Blueprint, Response, request
 
+import checks
 from coach.connection import MODELS, CoachError, check_connection, openrouter_connection
 from config import coach_link, get_settings, save_coach_link, save_env_values
 from engine.audit import run_full_audit
 from integrations.garmin import GarminError
+from integrations.status import parse_utc, utc
 from integrations.strava import StravaClient
 from integrations.strava_archive import import_strava_upload
 from integrations.watch_providers import WATCH_PLATFORMS
@@ -28,6 +32,7 @@ from web.state import (
 )
 
 log = logging.getLogger("runcoach.web.integrations")
+CHECK_WAIT_SEC = 4.0  # how long "Nu controleren" waits for the result before showing the page
 integrations_bp = Blueprint("integrations", __name__)
 
 
@@ -106,6 +111,7 @@ def link_coach():
         if request.form.get("op") == "remove":
             with get_state().state_lock:
                 save_coach_link()
+            checks.forget(svc.db, "coach")
             svc.db.log_sync("coach_ai", "ok", "Ontkoppeld.", aid)
             return done("AI-coach ontkoppeld. De sleutel is hier gewist.")
         model = request.form.get("ai_model") or ""
@@ -121,6 +127,7 @@ def link_coach():
         check_connection(openrouter_connection(key, model))
         with get_state().state_lock:
             save_coach_link(key, model)
+        checks.forget(svc.db, "coach")
     except CoachError as exc:
         svc.db.log_sync("coach_ai", "error", str(exc), aid)
         return done(f"Niet opgeslagen. {exc}")
@@ -129,6 +136,33 @@ def link_coach():
         return done("Opslaan lukt niet. De app kan niet schrijven in de map config.")
     svc.db.log_sync("coach_ai", "ok", "Gekoppeld via OpenRouter.", aid)
     return done(f"AI-coach gekoppeld ({MODELS[model][1]}). Je kunt meteen chatten.")
+
+
+@integrations_bp.post("/actions/check_now")
+def check_now():
+    user, aid, _tab, err = _auth_action()
+    if err is not None:
+        return err
+    if not user["is_admin"]:
+        return Response("Forbidden", status=403, mimetype="text/plain")
+    svc = get_service()
+
+    def done(text: str) -> Response:
+        return see_other(f"/?athlete={aid}&tab=settings&section=admin&msg={quote_plus(text)}")
+
+    with get_state().state_lock:
+        if checks.running(svc.db):
+            return done("Er loopt al een controle. Ververs de pagina zo.")
+        last = parse_utc((svc.db.get_service_status("check:button") or {}).get("ok_at"))
+        wait = checks.BUTTON_COOLDOWN_SEC - (datetime.now(timezone.utc) - last).total_seconds() if last else 0
+        if wait > 0:
+            return done(f"Je hebt net gecontroleerd. Over {int(wait // 60) + 1} minuten kan het weer.")
+        svc.db.set_service_status("check:button", ok_at=utc())
+        # In the background: a slow service must not keep the page waiting
+        worker = threading.Thread(target=checks.run_checks, args=(svc,), kwargs={"manual": True}, daemon=True)
+        worker.start()
+    worker.join(CHECK_WAIT_SEC)
+    return done("De controle loopt nog. Ververs de pagina over een halve minuut." if worker.is_alive() else "Controle klaar.")
 
 
 @integrations_bp.post("/actions/run_audit")
@@ -330,6 +364,7 @@ def garmin_key():
     if op == "remove":
         athlete.garmin_api_key = ""
         svc.db.upsert_athlete(athlete)
+        checks.forget(svc.db, "garmin_read", aid)
         return see_other(f"/?athlete={aid}&tab=settings&msg=Garmin+API-key+verwijderd.")
     new_key = (request.form.get("garmin_api_key") or "").strip()
     if new_key:
@@ -342,7 +377,8 @@ def garmin_key():
         msg = str(exc) if isinstance(exc, GarminError) else "Garmin niet bereikbaar of key ongeldig."
         return see_other(f"/?athlete={aid}&tab=settings&msg={quote_plus(msg)}")
     svc.db.upsert_athlete(athlete)
-    svc.db.log_sync("garmin", "ok", f"API-key gekoppeld: {info}", aid)
+    checks.forget(svc.db, "garmin_read", aid)
+    svc.db.log_sync("garmin", "ok", "Garmin API-sleutel gekoppeld.", aid)
     res = svc.sync_athlete(aid)
     msg = f"Garmin gekoppeld ({info}). {len(res['new_activities'])} nieuwe activiteiten ingeladen."
     return see_other(f"/?athlete={aid}&tab=settings&msg={quote_plus(msg)}")
@@ -360,6 +396,7 @@ def garmin_push():
         return see_other(f"/?athlete={aid}&tab=settings")
     if op == "logout":
         svc.garmin.disconnect_push(aid)
+        checks.forget(svc.db, "garmin_push", aid)
         return see_other(f"/?athlete={aid}&tab=settings&msg=Garmin+workout-push+ontkoppeld.")
     try:
         if op == "login":
@@ -369,12 +406,14 @@ def garmin_push():
                 return see_other(f"/?athlete={aid}&tab=settings&msg=Vul+je+Garmin+e-mail+en+wachtwoord+in.")
             status = svc.garmin.connect_push(athlete, email, password)
             del password
+            checks.forget(svc.db, "garmin_push", aid)
             if status == "needs_mfa":
                 return see_other(
                     f"/?athlete={aid}&tab=settings&msg=Garmin+stuurde+een+verificatiecode.+Vul+die+hieronder+in."
                 )
         elif op == "mfa":
             svc.garmin.finish_mfa(athlete, request.form.get("garmin_mfa") or "")
+            checks.forget(svc.db, "garmin_push", aid)
         elif op == "push_now":
             if not svc.garmin.push_configured(athlete):
                 return see_other(f"/?athlete={aid}&tab=settings&msg=Log+eerst+in+bij+Garmin+om+trainingen+te+sturen.")
@@ -402,6 +441,8 @@ def garmin_push():
         msg = f"{lead} Je horloge is gepauzeerd: kies 'Hervat horloge' op het dashboard om trainingen te sturen."
     elif provider is None or provider.key != "garmin_connect":
         msg = f"{lead} Let op: je horloge-platform staat niet op Garmin, dus er wordt niet via Garmin Connect gepusht."
+    elif last.get("status") == "skipped":
+        msg = str(last.get("message") or "")[:160]  # nothing was sent: Garmin is limiting us
     else:
         msg = f"{lead} {str(last.get('message') or '')[:160]}"
     return see_other(f"/?athlete={aid}&tab=settings&msg={quote_plus(msg)}")
@@ -428,6 +469,9 @@ def save_integrations():
             if "telegram_chat_id" in form:
                 athlete.telegram_chat_id = form["telegram_chat_id"].strip() or None
             svc.db.upsert_athlete(athlete)
+            for field, key in (("intervals_athlete_id", "intervals"), ("external_calendar_ics_url", "calendar")):
+                if field in form:
+                    checks.forget(svc.db, key, aid)
             if "intervals_athlete_id" in form and svc.intervals.is_configured(athlete):
                 res = svc.sync_athlete(aid)
                 n_new = len(res["new_activities"])

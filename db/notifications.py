@@ -2,27 +2,74 @@
 
 from __future__ import annotations
 
+import logging
+import sqlite3
+
+from integrations.status import clean, elapsed_ms
+
+logger = logging.getLogger(__name__)
+
+SYNC_LOG_KEEP = 5000
+_STATUS_COLUMNS = {"ok_at", "error_at", "error", "limited_since", "limited_until", "paused_until", "duration_ms", "note"}
+
 
 class NotificationsMixin:
     def log_sync(
-        self, component: str, status: str, message: str, athlete_id: str | None = None
+        self, component: str, status: str, message: str, athlete_id: str | None = None, duration_ms: int | None = None
     ) -> None:
-        with self.connect() as conn:
-            cur = conn.execute(
-                """
-                INSERT INTO sync_logs (athlete_id, component, status, message)
-                VALUES (?,?,?,?)
-                """,
-                (athlete_id, component, status, message[:1000]),
-            )
-            if cur.lastrowid and (int(cur.lastrowid) % 50 == 0):
-                conn.execute(
+        """Add one row to the action log. Never raises: logging must not break the action itself."""
+        try:
+            with self.connect() as conn:
+                cur = conn.execute(
                     """
-                    DELETE FROM sync_logs
-                    WHERE id NOT IN (SELECT id FROM sync_logs ORDER BY id DESC LIMIT 2000)
-                       OR created_at < datetime('now', '-30 days')
-                    """
+                    INSERT INTO sync_logs (athlete_id, component, status, message, duration_ms)
+                    VALUES (?,?,?,?,?)
+                    """,
+                    (athlete_id, component, status, clean(message)[:1000], elapsed_ms() if duration_ms is None else duration_ms),
                 )
+                if cur.lastrowid and (int(cur.lastrowid) % 50 == 0):
+                    conn.execute(
+                        """
+                        DELETE FROM sync_logs
+                        WHERE id NOT IN (SELECT id FROM sync_logs ORDER BY id DESC LIMIT ?)
+                           OR created_at < datetime('now', '-30 days')
+                        """,
+                        (SYNC_LOG_KEEP,),
+                    )
+        except sqlite3.Error as exc:
+            logger.warning("Action %s not logged: %s", component, exc)
+
+    def set_service_status(self, service: str, athlete_id: str = "", **fields: object) -> None:
+        cols = [c for c in fields if c in _STATUS_COLUMNS]
+        with self.connect() as conn:
+            conn.execute(
+                f"INSERT INTO service_status (service, athlete_id, {', '.join(cols)}) "
+                f"VALUES (?,?,{','.join('?' * len(cols))}) ON CONFLICT(service, athlete_id) DO UPDATE SET "
+                + ", ".join(f"{c} = excluded.{c}" for c in cols),
+                (service, athlete_id, *(fields[c] for c in cols)),
+            )
+
+    def delete_service_status(self, service: str, athlete_id: str = "") -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM service_status WHERE service = ? AND athlete_id = ?", (service, athlete_id))
+
+    def get_service_status(self, service: str, athlete_id: str = "") -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM service_status WHERE service = ? AND athlete_id = ?", (service, athlete_id)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_service_status(self) -> dict[tuple[str, str], dict]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM service_status").fetchall()
+        return {(r["service"], r["athlete_id"]): dict(r) for r in rows}
+
+    def list_actions(self, limit: int = 50, problems_only: bool = False) -> list[dict]:
+        where = "WHERE status IN ('error', 'fallback') OR message LIKE '%beperkt ons%' " if problems_only else ""
+        with self.connect() as conn:
+            rows = conn.execute(f"SELECT * FROM sync_logs {where}ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
 
     def get_garmin_pushes(self, athlete_id: str) -> dict[str, dict]:
         with self.connect() as conn:
@@ -75,7 +122,7 @@ class NotificationsMixin:
             ).fetchone()
         return dict(row) if row else None
 
-    def prune_sync_logs(self, keep_last: int = 2000, max_age_days: int = 30) -> int:
+    def prune_sync_logs(self, keep_last: int = SYNC_LOG_KEEP, max_age_days: int = 30) -> int:
         with self.connect() as conn:
             cur = conn.execute(
                 """

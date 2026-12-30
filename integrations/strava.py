@@ -11,6 +11,7 @@ import requests
 
 from config import Settings
 from db import Database
+from integrations import status
 from engine.metrics import compute_activity_loads
 from models import Activity, Athlete
 
@@ -111,7 +112,15 @@ class StravaClient:
             )
             return payload["access_token"]
 
+    @status.timed()
     def sync_activities(self, athlete: Athlete, days_back: int = 180) -> list[Activity]:
+        """Pull recent activities from Strava. Returns newly inserted activities."""
+        if not self.db.get_oauth_token(athlete.athlete_id, "strava"):
+            return []
+        with status.track("strava", athlete.athlete_id, db=self.db):
+            return self._sync_activities(athlete, days_back)
+
+    def _sync_activities(self, athlete: Athlete, days_back: int) -> list[Activity]:
         """Pull recent activities from Strava. Returns newly inserted activities."""
         token = self.ensure_valid_token(athlete.athlete_id)
         if not token:
