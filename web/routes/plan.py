@@ -10,6 +10,7 @@ from flask import Blueprint, Response, request
 
 from models import WEEKDAY_CODES, DayOverride, Goal, SportBreak
 from web.components import PAUSE_HELP
+from web.components.planning import day_choices_text, erasable_day_choices
 from web.state import current_user, get_service, resolve_form_athlete, see_other
 from web.state import can_access_athlete
 
@@ -332,7 +333,7 @@ def save_calendar_overrides():
             svc.db.upsert_athlete(athlete)
         svc.recalculate_plan(aid, fetch_weather=False, sync_external_calendar=False)
         return see_other(
-            f"/?athlete={aid}&tab=plan&msg=3-weekse+eenmalige+agenda+opgeslagen+({changed}+uitzonderingen);+schema+herberekend!"
+            f"/?athlete={aid}&tab=plan&msg=3-weekse+eenmalige+agenda+opgeslagen+({quote_plus(day_choices_text(changed))});+schema+herberekend!"
         )
     except Exception as exc:
         log.warning("Action /actions/calendar_overrides failed for %s: %s", aid, exc)
@@ -349,8 +350,9 @@ def clear_overrides():
         today = date.today()
         week_start = today - timedelta(days=today.weekday())
         end_d = week_start + timedelta(days=20)
-        svc.db.clear_user_overrides(aid, today, end_d)
         athlete = svc.db.get_athlete(aid)
+        erased = erasable_day_choices(athlete, svc.db.list_day_overrides(aid, today, end_d), today) if athlete else {}
+        svc.db.clear_user_overrides(aid, today, end_d)
         if athlete:
             cur_d = today
             while cur_d <= end_d:
@@ -358,7 +360,7 @@ def clear_overrides():
                 cur_d += timedelta(days=1)
             svc.db.upsert_athlete(athlete)
         svc.recalculate_plan(aid, fetch_weather=False, sync_external_calendar=False)
-        return see_other(f"/?athlete={aid}&tab=schedule&msg=Alle+eenmalige+wijzigingen+gewist;+standaard+weekrooster+hersteld.")
+        return see_other(f"/?athlete={aid}&tab=schedule&msg={quote_plus(day_choices_text(len(erased)) + ' gewist; je vaste weekrooster geldt weer.')}")
     except Exception as exc:
         log.warning("Action /actions/clear_overrides failed for %s: %s", aid, exc)
         return see_other(f"/?athlete={aid}&tab={tab}&msg=Er+ging+iets+mis+bij+het+opslaan.+Probeer+het+opnieuw.")
@@ -605,9 +607,9 @@ def day_quick_edit():
                 svc.db.upsert_athlete(athlete)
                 if cur_joint_partner:
                     svc.set_joint_run_day(aid, cur_joint_partner, td, enabled=False)
-                    flash = f"Samenloopdag en uitzonderingen op {td.strftime('%d-%m')} hersteld naar standaard!"
+                    flash = f"Samenloopdag en dagkeuzes op {td.strftime('%d-%m')} gewist; je vaste weekrooster geldt weer."
                     return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(flash)}")
-                flash = f"Uitzonderingen op {td.strftime('%d-%m')} hersteld naar standaard!"
+                flash = f"Dagkeuzes op {td.strftime('%d-%m')} gewist; je vaste weekrooster geldt weer."
             _, snap, _ = svc.recalculate_plan(aid, fetch_weather=False, sync_external_calendar=False)
             new_ov = svc.db.list_day_overrides(aid, td, td).get(td)
             longest = float(snap.recent_longest_min_30d or 0.0)

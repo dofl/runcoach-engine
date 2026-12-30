@@ -943,6 +943,21 @@ p { margin: 0; }
   gap: 8px;
   margin-bottom: 11px;
 }
+.confirm-pop {
+  width: min(380px, calc(100vw - 32px));
+  padding: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  font-size: 13.5px;
+}
+.confirm-pop::backdrop { background: rgba(0, 0, 0, 0.5); }
+.confirm-pop h3 { margin: 0 0 8px; font-size: 16px; }
+.confirm-pop p, .confirm-pop ul { margin: 0 0 10px; }
+.confirm-pop ul { padding-left: 18px; }
+.confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; }
 .tcal-month-title { margin: 0; font-size: 16.5px; font-weight: 800; flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tcal-right-tools { display: flex; align-items: center; gap: 7px; }
 .tcal-nav-btn {

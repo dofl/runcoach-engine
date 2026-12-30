@@ -130,7 +130,7 @@ class PlanActionTests(WebTestCase):
         msg = self.act("calendar_overrides", **{
             f"ov_status_{a}": "blocked", f"ov_status_{b}": "preferred", f"ov_max_{b}": "500", f"ov_status_{c}": "default",
             f"match_ov_{c}": "45"})
-        self.assertIn("(3 uitzonderingen)", msg)
+        self.assertIn("(3 dagkeuzes)", msg)
         self.assertTrue(self.override(a).blocked)
         self.assertEqual((self.override(b).preferred, self.override(b).max_minutes), (True, 180))
         self.assertIsNone(self.override(c))
