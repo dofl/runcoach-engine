@@ -52,7 +52,7 @@ def render_notifications_view(
     )
 
 
-def render_push_card(athlete: Athlete, subscriptions: list[dict], vapid_public_key: str, can_resume: bool) -> str:
+def render_push_card(athlete: Athlete, subscriptions: list[dict], vapid_public_key: str, can_resume: bool, joint: bool) -> str:
     """`subscriptions` become hashes, so the page can tell whether this device is one of them."""
     return render_template_str(
         "components/push_card.html",
@@ -60,4 +60,5 @@ def render_push_card(athlete: Athlete, subscriptions: list[dict], vapid_public_k
         sub_hashes=[hashlib.sha256(s["endpoint"].encode()).hexdigest() for s in subscriptions],
         vapid_public_key=vapid_public_key,
         can_resume=can_resume,
+        joint=joint,
     )
