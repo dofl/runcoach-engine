@@ -160,6 +160,13 @@
       ev.preventDefault();
       return;
     }
+    // Say it before uploading for minutes: the server refuses files over this size
+    const upload = form.querySelector('input[type="file"][data-max-mb]');
+    if (upload && [...upload.files].reduce((sum, f) => sum + f.size, 0) > upload.dataset.maxMb * 1024 * 1024) {
+      ev.preventDefault();
+      showToast(`Te groot: kies een bestand tot ${upload.dataset.maxMb} MB. Bij de uitleg staat hoe.`, true);
+      return;
+    }
     form.dataset.submitting = '1';
     const btn = ev.submitter || form.querySelector('button[type="submit"], button:not([type])');
     if (btn && btn.tagName === 'BUTTON') {

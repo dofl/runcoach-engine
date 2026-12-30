@@ -1,21 +1,27 @@
-"""Integrations, settings, Strava archive upload, Garmin & audit form actions."""
+"""Integrations, settings, Strava and Garmin archive uploads, Garmin & audit form actions."""
 
 from __future__ import annotations
 
+import io
 import logging
+import os
 import re
 import threading
+import zipfile
 from datetime import datetime, timezone
+from typing import IO
 from urllib.parse import quote_plus
 
 import requests
 from flask import Blueprint, Response, request
+from werkzeug.datastructures import FileStorage
 
 import checks
 from coach.connection import MODELS, CoachError, check_connection, openrouter_connection
 from config import coach_link, get_settings, save_coach_link, save_env_values
 from engine.audit import run_full_audit
 from integrations.garmin import GarminError
+from integrations.garmin_archive import MAX_UPLOAD_BYTES
 from integrations.status import parse_utc, utc
 from integrations.strava import StravaClient
 from integrations.strava_archive import import_strava_upload
@@ -52,14 +58,13 @@ def import_strava_archive():
     aid = (request.form.get("athlete_id") or user["athlete_id"]).strip()
     if not can_access_athlete(user, aid):
         return Response("Forbidden", status=403, mimetype="text/plain")
+    back = f"/?athlete={aid}&tab=settings&section=import&msg="
     up = request.files.get("archive_file")
     if not up or not up.filename:
-        return see_other(f"/?athlete={aid}&tab=recovery&msg=Geen+bestand+geselecteerd.")
+        return see_other(back + "Geen+bestand+geselecteerd.")
     file_bytes = up.read()
-    if not file_bytes or len(file_bytes) > 50 * 1024 * 1024:
-        return see_other(
-            "/?tab=recovery&msg=Bestand+is+leeg+of+groter+dan+50+MB+(tip:+upload+alleen+activities.csv+uit+de+zip)."
-        )
+    if not file_bytes:
+        return see_other(back + "Het+bestand+is+leeg.")
     svc = get_service()
     try:
         athlete = svc.db.get_athlete(aid)
@@ -67,12 +72,47 @@ def import_strava_archive():
             raise ValueError("Onbekende atleet")
         inserted, total = import_strava_upload(svc.db, athlete, up.filename, file_bytes)
         svc.recalculate_plan(aid, fetch_weather=True, sync_external_calendar=False, push_to_watch=False)
-        return see_other(
-            f"/?athlete={aid}&tab=plan&msg=Strava-archief+geïmporteerd:+{inserted}+nieuwe+runs+({total}+totaal)!+Schema+en+zones+zijn+gekalibreerd."
-        )
+        return see_other(back + quote_plus(
+            f"Strava-archief geïmporteerd: {inserted} nieuwe activiteiten, {total - inserted} al bekend. Je schema is bijgewerkt."
+        ))
+    except zipfile.BadZipFile:
+        return see_other(back + quote_plus("Import fout: het zip-bestand is beschadigd of niet compleet."))
     except Exception as exc:
         log.warning("Strava archive import failed for %s: %s", aid, exc)
-        return see_other(f"/?athlete={aid}&tab=recovery&msg={quote_plus('Import fout: ' + str(exc))}")
+        return see_other(back + quote_plus(f"Import fout: {exc}"))
+
+
+def _keep_upload(up: FileStorage) -> IO[bytes]:
+    """The uploaded file for use after this request. Big uploads are on disk already, so this copies nothing."""
+    try:
+        fd = up.stream.fileno()
+        up.stream.flush()
+        return os.fdopen(os.dup(fd), "rb")
+    except (AttributeError, io.UnsupportedOperation):
+        return io.BytesIO(up.read())
+
+
+@integrations_bp.post("/actions/import_garmin_archive")
+def import_garmin_archive():
+    user = current_user()
+    if not user:
+        return see_other("/login")
+    request.max_content_length = MAX_UPLOAD_BYTES  # before the form is read, and only for someone who is logged in
+    aid = (request.form.get("athlete_id") or user["athlete_id"]).strip()
+    if not can_access_athlete(user, aid):
+        return Response("Forbidden", status=403, mimetype="text/plain")
+    back = f"/?athlete={aid}&tab=settings&section=import&msg="
+    uploads = [up for up in request.files.getlist("archive_file") if up.filename]
+    if not uploads:
+        return see_other(back + "Geen+bestand+geselecteerd.")
+    svc = get_service()
+    files = [_keep_upload(up) for up in uploads]
+    if not svc.start_garmin_archive_import(aid, files):
+        for fh in files:
+            fh.close()
+        return see_other(back + "Er+loopt+al+een+import.+Wacht+tot+die+klaar+is.")
+    running, text = svc.garmin_archive_status(aid, wait=5.0)
+    return see_other(back + quote_plus("De import loopt. Je kunt deze pagina sluiten." if running else text))
 
 
 @integrations_bp.post("/actions/strava_app")

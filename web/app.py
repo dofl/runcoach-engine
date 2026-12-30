@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import quote_plus
 
 from flask import Flask, Response, request
+from werkzeug.exceptions import RequestEntityTooLarge
 
+from integrations.garmin_archive import MAX_UPLOAD_BYTES, MB
 from service import RunCoachService
 from web.routes.api import api_bp
 from web.routes.auth import auth_bp
@@ -13,14 +16,14 @@ from web.routes.integrations import integrations_bp
 from web.routes.plan import plan_bp
 from web.routes.routes_api import routes_api_bp
 from web.routes.views import views_bp
-from web.state import WebAppState, check_csrf_origin, is_https
+from web.state import WebAppState, check_csrf_origin, is_https, see_other
 
 
 def create_app(service: RunCoachService | None = None) -> Flask:
     """Create and configure the RunCoach Flask WSGI application."""
     svc = service or RunCoachService()
     app = Flask(__name__, static_folder=None)
-    app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB Strava archive uploads
+    app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # the Garmin archive upload raises it for itself
     app.extensions["runcoach_state"] = WebAppState(svc)
 
     @app.before_request
@@ -33,8 +36,13 @@ def create_app(service: RunCoachService | None = None) -> Flask:
     @app.after_request
     def _return_to_settings_page(resp: Response) -> Response:
         """Forms on a settings page carry `section`: go back to that page after saving."""
-        section = request.form.get("section", "") if request.method == "POST" else ""
-        if resp.status_code == 303 and section.isalpha() and "tab=" in resp.headers.get("Location", ""):
+        if request.method != "POST" or resp.status_code != 303 or "tab=" not in resp.headers.get("Location", ""):
+            return resp
+        try:
+            section = request.form.get("section", "")
+        except RequestEntityTooLarge:  # the handler below already points to the right page
+            return resp
+        if section.isalpha() and "section=" not in resp.headers["Location"]:
             resp.headers["Location"] = re.sub(r"tab=\w+", f"tab=settings&section={section}", resp.headers["Location"], count=1)
         return resp
 
@@ -57,12 +65,12 @@ def create_app(service: RunCoachService | None = None) -> Flask:
 
     @app.errorhandler(413)
     def _payload_too_large(_err):
-        if request.path == "/actions/import_strava_archive":
-            from web.state import see_other
-
-            return see_other(
-                "/?tab=recovery&msg=Bestand+is+leeg+of+groter+dan+50+MB+(tip:+upload+alleen+activities.csv+uit+de+zip)."
-            )
+        tips = {
+            "/actions/import_strava_archive": "Het bestand is groter dan 50 MB. Pak de zip uit en kies alleen activities.csv.",
+            "/actions/import_garmin_archive": f"Het bestand is groter dan {MAX_UPLOAD_BYTES // MB} MB. Pak de zip uit en kies alleen de bestanden die eindigen op summarizedActivities.json.",
+        }
+        if request.path in tips:
+            return see_other(f"/?tab=settings&section=import&msg={quote_plus(tips[request.path])}")
         return Response("Payload too large", status=413, mimetype="text/plain")
 
     app.register_blueprint(views_bp)
