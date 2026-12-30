@@ -223,6 +223,9 @@ def compute_fitness_snapshot(
                         earliest_act_date = c_day
             c_day += timedelta(days=1)
 
+    # History from before the window means the averages are not starting up: count the whole window
+    if any(a.run_date < start_day for a in enriched):
+        earliest_act_date = start_day
     ewma_start = earliest_act_date if earliest_act_date else start_day
     cv_ctl = 0.0
     cv_atl = 0.0
@@ -255,7 +258,7 @@ def compute_fitness_snapshot(
 
         days_processed += 1
         # Store bias-corrected chronic snapshot for uncoupled ACWR lookup
-        if earliest_act_date and 7 <= days_processed < 90:
+        if earliest_act_date and days_processed >= 7:
             c_corr = cv_ctl / max(0.25, 1.0 - math.exp(-days_processed / 42.0))
             m_corr = mech_ctl / max(0.22, 1.0 - math.exp(-days_processed / 56.0))
         else:
@@ -265,7 +268,7 @@ def compute_fitness_snapshot(
         mech_ctl_history[cursor] = m_corr
         cursor += timedelta(days=1)
 
-    if earliest_act_date and 7 <= days_processed < 90:
+    if earliest_act_date and days_processed >= 7:
         cv_ctl_adj = cv_ctl / max(0.25, 1.0 - math.exp(-days_processed / 42.0))
         cv_atl_adj = cv_atl / max(0.50, 1.0 - math.exp(-days_processed / 7.0))
         cv_ctl_prev_adj = cv_ctl_prev / max(0.25, 1.0 - math.exp(-max(1, days_processed - 1) / 42.0))
