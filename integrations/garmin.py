@@ -87,6 +87,10 @@ def _f(v: Any) -> float | None:
         return None
 
 
+# More stored nights than this missing from one answer means the answer is incomplete; then nothing is removed
+MAX_DELETED_NIGHTS = 2
+
+
 def _rows(payload: Any, *keys: str) -> list[dict[str, Any]]:
     """Garmin endpoints return either a bare list or an object wrapping one; unwrap defensively."""
     if isinstance(payload, list):
@@ -383,11 +387,14 @@ class GarminClient:
             return by_day[d]
 
         errors: list[str] = []
+        # Which nights Garmin answered for: one missing from such an answer was probably deleted in Garmin Connect
+        answered: dict[str, set[date]] = {"sleep_secs": set(), "hrv_ms": set()}
         # Garmin caps most ranges; query in 28-day chunks
         chunk_start = start
         while chunk_start <= end:
             chunk_end = min(end, chunk_start + timedelta(days=27))
             s, e = chunk_start.isoformat(), chunk_end.isoformat()
+            chunk_days = {chunk_start + timedelta(days=i) for i in range((chunk_end - chunk_start).days + 1)}
             try:
                 for r in _rows(self._get_json(athlete, "/usersummary-service/v2/dailysummaries", {"startDate": s, "endDate": e}), "dailySummaries"):
                     w = day(_first(r, "calendarDate", "summaryDate", "date"))
@@ -410,6 +417,7 @@ class GarminClient:
                     hrv = _f(_first(r, "lastNightAvg"))
                     if w and hrv:
                         w.hrv_ms, w.hrv_type = hrv, "rMSSD"
+                        answered["hrv_ms"] |= chunk_days
             except Exception as exc:
                 errors.append(f"HRV: {exc}")
             try:
@@ -422,14 +430,31 @@ class GarminClient:
                     secs = _f(_first(r, "sleepTimeSeconds", "totalSleepSeconds", "sleepTimeInSeconds"))
                     if w and secs and secs > 0:
                         w.sleep_secs = int(secs)
+                        answered["sleep_secs"] |= chunk_days
             except Exception as exc:
                 errors.append(f"sleep: {exc}")
             chunk_start = chunk_end + timedelta(days=1)
 
+        # Only the last 14 days: older gaps may hold history from another source
+        recent = end - timedelta(days=14)
+        stored = self.db.list_wellness(athlete.athlete_id, since=recent, until=end)
+        gone: dict[str, set[date]] = {}
+        kept = 0
+        for col, days_answered in answered.items():
+            missing = {
+                w.wellness_date for w in stored
+                if getattr(w, col) is not None and w.wellness_date in days_answered
+                and getattr(by_day.get(w.wellness_date), col, None) is None
+            }
+            if len(missing) > MAX_DELETED_NIGHTS:  # an incomplete answer, not somebody deleting nights
+                kept += len(missing)
+                missing = set()
+            gone[col] = missing
+
         updated = 0
         for w in by_day.values():
             if any(v is not None for v in (w.resting_hr, w.hrv_ms, w.sleep_secs, w.steps)):
-                self.db.upsert_wellness_day(w)
+                self.db.upsert_wellness_day(w, clear=[c for c, nights in gone.items() if w.wellness_date in nights])
                 updated += 1
         if errors and not updated:
             self.db.log_sync("garmin", "error", "Wellness: " + "; ".join(errors)[:400], athlete.athlete_id)
@@ -437,6 +462,8 @@ class GarminClient:
             msg = f"Garmin wellness-sync: {updated} dagen."
             if errors:
                 msg += " Deels mislukt: " + "; ".join(errors)[:300]
+            if kept:
+                msg += f" {kept} metingen ontbraken in het antwoord en zijn bewaard."
             self.db.log_sync("garmin", "ok", msg, athlete.athlete_id)
         return updated
 

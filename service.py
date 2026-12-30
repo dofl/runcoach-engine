@@ -34,6 +34,7 @@ from models import (
     PlannedWorkout,
     ReadinessCheckin,
     WeatherDay,
+    WellnessDay,
     WorkoutStep,
 )
 
@@ -260,7 +261,7 @@ class RunCoachService:
         self.db.upsert_athlete(athlete)
 
         # Week-lock policy: during automatic background syncs (preserve_current_week=True),
-        # keep the running Mon-Sun week frozen once planned (only manual recalc, day overrides,
+        # keep the running Mon-Sun week frozen once planned (only manual recalc, day overrides, a corrected night,
         # or Sunday-evening weekly-plan may alter the active week).
         cur_week_sun = today + timedelta(days=(6 - today.weekday()))
         next_monday = cur_week_sun + timedelta(days=1)
@@ -494,6 +495,8 @@ class RunCoachService:
                 self.db.log_sync("strava", "error", str(exc), athlete_id)
 
         # Activities + wellness from every linked watch connection (Garmin Connect, Intervals.icu, ...)
+        today = as_of or date.today()
+        wellness_before = self.db.list_wellness(athlete_id, since=today - timedelta(days=90), until=today)
         watch_acts, wellness_count = self.watch.pull(athlete)
         new_activities.extend(watch_acts)
 
@@ -510,7 +513,7 @@ class RunCoachService:
             as_of=as_of,
             fetch_weather=True,
             sync_external_calendar=True,
-            preserve_current_week=True,
+            preserve_current_week=not self._sleep_correction_changes_advice(athlete_id, wellness_before, today),
         )
         return {
             "athlete_id": athlete_id,
@@ -520,6 +523,22 @@ class RunCoachService:
             "snapshot": snap,
             "calibration_notes": cal_notes,
         }
+
+    def _sleep_correction_changes_advice(self, athlete_id: str, before: list[WellnessDay], today: date) -> bool:
+        """True if an already stored night was changed at the source and training advice changes with it.
+
+        Lifts the week lock for this one sync; a night that arrives for the first time doesn't.
+        """
+        after = self.db.list_wellness(athlete_id, since=today - timedelta(days=90), until=today)
+        nights = {w.wellness_date: w.sleep_secs for w in after}
+        if all(w.sleep_secs is None or nights.get(w.wellness_date) == w.sleep_secs for w in before):
+            return False
+
+        def advice(days: list[WellnessDay]) -> tuple:
+            s = analyze_wellness(days, today)
+            return s.status_band, s.acute_today_only, s.caution_horizon_days, s.volume_multiplier
+
+        return advice(before) != advice(after)
 
     # --- Interactive coaching mutations (used by Telegram bot & Web UI) ---
 

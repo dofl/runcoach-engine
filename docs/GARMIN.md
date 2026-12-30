@@ -11,6 +11,8 @@ RunCoach can talk to Garmin Connect directly, without Intervals.icu. The integra
 
 Use one part or both. Intervals.icu keeps working alongside, and when it imports the same activity, cross-source duplicates are skipped. When both the direct push and Intervals.icu are linked, only the direct push is used (one push connection per runner, see WATCHES.md).
 
+Sleep and HRV that you correct in Garmin Connect are taken over at the next sync: a changed night in the synced period, a deleted night for the last 14 days and at most two at a time. When more nights are missing, the answer is treated as incomplete and nothing is removed. On a day with values read directly from Garmin, another source only fills the gaps.
+
 ## Install
 
 ```bash
