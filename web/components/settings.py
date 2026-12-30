@@ -24,6 +24,24 @@ def _name_form(aid: str, runner: Athlete) -> str:
             </form>"""
 
 
+def _delete_button(runner: Athlete) -> str:
+    """Delete a user; asks first, and Cancel is the easy choice."""
+    rid, name = esc(runner.athlete_id), esc(runner.name)
+    pop = f"delete-{rid}"
+    return f"""<button type="button" class="btn btn-danger-soft btn-sm" popovertarget="{pop}">Verwijderen</button>
+            <div id="{pop}" class="confirm-pop" popover role="dialog" aria-labelledby="{pop}-title">
+              <h3 id="{pop}-title" style="overflow-wrap:anywhere">{name} verwijderen?</h3>
+              <p>Alles van {name} wordt gewist: runs, herstelgegevens, schema's, routes, koppelingen en meldingen. Geplande runs samen met {name} worden afgezegd.</p>
+              <p><strong>Dit kun je niet ongedaan maken.</strong> Wil je alleen dat inloggen niet meer kan? Kies dan Uitzetten.</p>
+              <p class="muted">Trainingen en routes die al op het horloge of bij Garmin, Strava of Intervals.icu staan, blijven daar.</p>
+              <form method="post" action="/actions/user_delete" class="confirm-actions">
+                <input type="hidden" name="runner_id" value="{rid}">
+                <button type="button" class="btn btn-subtle" popovertarget="{pop}" popovertargetaction="hide" autofocus>Annuleren</button>
+                <button type="submit" class="btn btn-primary">Ja, verwijder {name}</button>
+              </form>
+            </div>"""
+
+
 def _coach_card(service: RunCoachService, aid: str, conn) -> str:
     """Link the AI coach by pasting an OpenRouter key (admin only). The key itself is never put in the page."""
     in_app = bool(conn and conn.choice)
@@ -293,7 +311,7 @@ def render_settings_view(
                   <input type="hidden" name="athlete_id" value="{aid}">
                   <input type="hidden" name="runner_id" value="{esc(a.athlete_id)}">
                   <button class="btn btn-secondary btn-sm" type="submit" name="active" value="{0 if a.active else 1}">{'Uitzetten' if a.active else 'Aanzetten'}</button>
-                </form>"""
+                </form>""" + _delete_button(a)
             )
             state = "" if a.active else "<span class='muted'>Staat uit</span>"
             runner_rows += (

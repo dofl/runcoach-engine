@@ -25,6 +25,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -157,6 +158,13 @@ class GarminClient:
 
     def is_configured(self, athlete: Athlete) -> bool:
         return self.read_configured(athlete) or self.push_configured(athlete)
+
+    def forget(self, athlete_id: str) -> None:
+        """Remove the tokens and everything kept in memory of a deleted runner."""
+        shutil.rmtree(self.token_root / athlete_id, ignore_errors=True)
+        with self._lock:
+            self._bearer.pop(athlete_id, None)
+            self._pending_mfa.pop(athlete_id, None)
 
     @staticmethod
     def push_library_available() -> bool:

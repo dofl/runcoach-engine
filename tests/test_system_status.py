@@ -18,6 +18,7 @@ import checks
 import cli
 from coach.connection import Connection
 from db import Database
+from db.schema import SCHEMA_VERSION
 from integrations import status
 from integrations.garmin import GarminError
 from integrations.web_push import WebPushManager
@@ -471,7 +472,7 @@ class ConnectionTests(StatusTestCase):
         self.assertIn("Automatische taken (1 niet gelukt)", self.page())
 
     def test_old_database_gets_the_new_column_and_table(self) -> None:
-        self.assert_migrates("DROP TABLE service_status; PRAGMA user_version = 4;", 5)
+        self.assert_migrates("DROP TABLE service_status; PRAGMA user_version = 4;", SCHEMA_VERSION)
 
     def test_a_higher_version_number_does_not_skip_missing_columns(self) -> None:
         self.assert_migrates("ALTER TABLE service_status DROP COLUMN note; PRAGMA user_version = 7;", 7)
