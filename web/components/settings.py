@@ -130,6 +130,7 @@ def _coach_card(service: RunCoachService, aid: str, conn) -> str:
             <div><label class="fld" for="ai-key">Sleutel (API key)</label><input type="password" id="ai-key" name="ai_key" value="" maxlength="300" placeholder="{'•••••••• (opgeslagen)' if in_app else 'Plak hier je sleutel'}" autocomplete="new-password"></div>
             <div><label class="fld" for="ai-model">Model</label><select id="ai-model" name="ai_model">{models}</select></div>
           </div>
+          <p class="muted" style="font-size:12.5px;margin:8px 0 0"><strong>Alle gebruikers gebruiken deze sleutel.</strong> De kosten van hun berichten komen dus op jouw account.</p>
           <ul class="muted" style="font-size:12.5px;margin:8px 0 0;padding-left:18px;line-height:1.5">{about}</ul>
           <p class="muted" style="font-size:12.5px;margin:8px 0 0">Maak een sleutel op <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. Je betaalt per bericht, meestal minder dan een cent.</p>
           <p class="muted" style="font-size:12.5px;margin:6px 0 0">Naar de AI-dienst gaan namen, chatberichten, het trainingsschema, recente runs en herstelcijfers, maar geen GPS-locaties, e-mailadressen of sleutels.</p>
@@ -367,7 +368,14 @@ def render_settings_view(
           <p class="card-sub" style="margin-bottom:10px">Elke gebruiker logt in met zijn eigen naam en heeft een eigen schema en horloge. Als beheerder kun je de gegevens van alle gebruikers zien en aanpassen.</p>
           <p class="card-sub" style="margin-bottom:10px">Staat een gebruiker uit, dan kan die niet inloggen en verdwijnt samen hardlopen. De gegevens blijven bewaard.{login_note}</p>
           {user_blocks}
-          <p class="muted" style="font-size:12.5px;margin:0">Je eigen wachtwoord wijzig je bij <a data-set-section="account" href="/?athlete={aid}&amp;tab=settings&amp;section=account">Account</a>.</p>
+          <form method="post" action="/actions/user_add" style="margin:0;padding-top:14px;border-top:1px solid var(--border)">
+            <label class="fld" for="new-user-name">Nieuwe gebruiker: naam</label>
+            <div style="display:flex;flex-wrap:wrap;gap:8px">
+              <input type="text" id="new-user-name" name="name" maxlength="{MAX_NAME_LENGTH}" required autocomplete="off" style="flex:1 1 180px;min-width:0">
+              <button class="btn btn-primary btn-sm" type="submit">Gebruiker toevoegen</button>
+            </div>
+          </form>
+          <p class="muted" style="font-size:12.5px;margin:10px 0 0">Je krijgt daarna een wachtwoord om door te geven. Je eigen wachtwoord wijzig je bij <a data-set-section="account" href="/?athlete={aid}&amp;tab=settings&amp;section=account">Account</a>.</p>
         </div>
 """
         admin_card = f"""

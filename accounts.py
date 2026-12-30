@@ -1,11 +1,15 @@
-"""The names of the app's users (part of RunCoachService).
+"""Users of the app: adding and naming runners (part of RunCoachService).
 
 A runner has one name: it is shown everywhere and it is what they log in with. The athlete id stays internal.
 """
 
 from __future__ import annotations
 
+import secrets
+
 from db.auth import name_key
+from integrations.watch_providers import WATCH_PLATFORMS
+from models import Athlete, Goal, Preferences
 
 MAX_NAME_LENGTH = 40
 
@@ -32,3 +36,24 @@ class AccountsMixin:
         taken |= {u["username"].casefold() for u in self.db.list_users() if u["athlete_id"] != athlete_id}
         if key in taken:
             raise ValueError("Deze naam is al in gebruik. Kies een andere.")
+
+    def add_runner(self, raw_name: str) -> Athlete:
+        """A new user with neutral settings and no data. The caller gives them their first password."""
+        name = clean_name(raw_name)
+        with self._lock_for("_names"), self._process_lock("_names"):
+            self.check_name_free(name)
+            athlete = Athlete(
+                athlete_id=f"u{secrets.token_hex(5)}",  # random: an id is never used twice
+                name=name,
+                sex="unknown",
+                watch_platform="garmin",
+                watch_model=WATCH_PLATFORMS["garmin"],
+                weather_lat=self.settings.default_lat,
+                weather_lon=self.settings.default_lon,
+                weather_location=self.settings.default_location_name,
+                preferences=Preferences(goal=Goal(goal_type="general_fitness")),
+            )
+            self.db.upsert_athlete(athlete)
+            # The username is internal; a password nobody knows until the admin's one-time password replaces it
+            self.db.upsert_user(athlete.athlete_id, athlete.athlete_id, secrets.token_urlsafe(24))
+        return athlete

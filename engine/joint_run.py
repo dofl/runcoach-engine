@@ -433,7 +433,7 @@ def align_joint_workout_pair(
                 f"Samenlopen met {slower_ath.name} ({faster_shared_min}m) + load-gecompenseerd solo vervolg ({extra_min}m)"
             )
             faster_w.rpe_target = rpe_solo
-            p_poss = "haar" if slower_ath.sex.lower() == "female" else "zijn"
+            p_poss = {"female": "haar", "male": "zijn"}.get(slower_ath.sex.lower(), "de")
             cd_note = (
                 f" Zodra {slower_ath.name} aan {p_poss} cooling-down begint, pak jij direct door met {extra_min} min solo op je eigen tempo (totaal {tot_m} min, inclusief eigen cooling-down)."
                 if skip_partner_cd
@@ -455,7 +455,7 @@ def align_joint_workout_pair(
                 f"Gezamenlijke training met {slower_ath.name} ({actual_shared_min} min)"
             )
             faster_w.rpe_target = "RPE 2–3/10 • Ontspannen samen op tempo van partner"
-            p_poss = "haar" if slower_ath.sex.lower() == "female" else "zijn"
+            p_poss = {"female": "haar", "male": "zijn"}.get(slower_ath.sex.lower(), "de")
             faster_w.reasoning = (
                 f"Samenloopdag met {slower_ath.name}: jullie lopen {slower_ath.name}'s volledige training "
                 f"({base_title}, {actual_shared_min} min) samen op {p_poss} tempo's."
