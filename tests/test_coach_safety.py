@@ -75,7 +75,7 @@ class SafetyTestCase(RunCoachTestCase):
     def use(self, name: str, **args) -> tuple[str, _ToolLog]:
         did = _ToolLog()
         args = {k: str(v) if isinstance(v, date) else v for k, v in args.items()}
-        result = ClaudeCoach(self.service)._use_tool("runner_a", {"name": name, "input": args}, did)
+        result = ClaudeCoach(self.service)._use_tool("runner_a", TOOLS, {"name": name, "input": args}, did)
         return result["content"].split("\nHet schema is nu")[0], did
 
     def planned_days(self) -> list[date]:

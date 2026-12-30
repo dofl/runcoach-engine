@@ -296,9 +296,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None
         svc = RunCoachService()
         _, snap = svc.log_readiness(
             args.athlete,
-            energy=args.energy,
+            energy=svc.assumed_score(args.athlete, 4) if args.energy is None else args.energy,
             soreness=args.soreness,
-            sleep_quality=args.sleep,
+            sleep_quality=svc.assumed_score(args.athlete, 4) if args.sleep is None else args.sleep,
             sick=args.sick,
             note=args.note,
         )
@@ -442,9 +442,9 @@ def main() -> None:
 
     p_ready = sub.add_parser("readiness", help="Log readiness check-in and adapt plan")
     p_ready.add_argument("athlete")
-    p_ready.add_argument("--energy", type=int, default=4)
+    p_ready.add_argument("--energy", type=int, help="1-5, only when the athlete says so")
     p_ready.add_argument("--soreness", type=int, default=0)
-    p_ready.add_argument("--sleep", type=int, default=4)
+    p_ready.add_argument("--sleep", type=int, help="1-5, only when the athlete says so")
     p_ready.add_argument("--sick", action="store_true")
     p_ready.add_argument("--note", default="")
 

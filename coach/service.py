@@ -225,6 +225,12 @@ class CoachService:
             )
         plan_block = "\n".join(plan_lines) if plan_lines else "  (geen trainingen gepland)"
         cli = f"python3 {BASE_DIR}/cli.py"
+        scores = (
+            "[--energy 1-5] [--sleep 1-5] (deze twee alleen als de atleet zelf iets over energie of slaap zegt; het horloge meet de rest)"
+            if self.service.has_watch(athlete)
+            else "--energy 1-5 --sleep 1-5"
+        )
+
         return (
             f"[RunCoach Coach-chat verzoek van {athlete.name} (athlete_id={athlete.athlete_id}, horloge={athlete.watch_model})]\n"
             f"Vandaag is {today.isoformat()} ({WEEKDAY_NL[WEEKDAY_CODES[today.weekday()]]}).\n"
@@ -249,7 +255,7 @@ class CoachService:
             f"   - Samen hardlopen aan/uit: {cli} joint {athlete.athlete_id} YYYY-MM-DD [--off]\n"
             f"   - Loopdagen wijzigen: {cli} set-days {athlete.athlete_id} mon,wed,sun [--this-week-only]\n"
             f"   - Standaard aantal runs/week: {cli} set-runs {athlete.athlete_id} <aantal>\n"
-            f"   - Readiness/pijntje/ziek: {cli} readiness {athlete.athlete_id} --energy 1-5 --soreness 0-3 --sleep 1-5 [--sick] --note \"...\"\n"
+            f"   - Readiness/pijntje/ziek: {cli} readiness {athlete.athlete_id} --soreness 0-3 [--sick] --note \"...\" {scores}\n"
             f"   - Doel instellen: {cli} goal {athlete.athlete_id} <5k|10k|half_marathon|marathon|general_fitness> [--race-date YYYY-MM-DD]\n"
             f"   - Actuele context/schema lezen: {cli} context {athlete.athlete_id}\n"
             "3. Bevestig kort wat je hebt aangepast en toon het bijgewerkte overzicht als het schema veranderd is.\n\n"
@@ -417,11 +423,13 @@ class CoachService:
             )
 
         if intent.action == "readiness":
+            # With a watch only what the athlete says himself counts, not the parser's estimate
+            scores = intent.params["stated"] if self.service.has_watch(athlete) else intent.params
             _, snap = self.service.log_readiness(
                 athlete_id=athlete.athlete_id,
-                energy=intent.params["energy"],
+                energy=scores.get("energy"),
                 soreness=intent.params["soreness"],
-                sleep_quality=intent.params["sleep_quality"],
+                sleep_quality=scores.get("sleep_quality"),
                 sick=intent.params["sick"],
                 note=intent.params["note"],
                 keep_complaints=intent.params["soreness"] > 0,  # only "I feel great" cancels an earlier report

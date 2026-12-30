@@ -426,7 +426,10 @@ class TelegramCoachBot:
             if acts:
                 self.service.log_activity_rpe(aid, acts[-1].activity_id, rpe_val)
             if rpe_val >= 8:
-                self.service.log_readiness(aid, energy=2, soreness=2, sleep_quality=3, note="Post-run zwaar/pijntje via Telegram", keep_complaints=True)
+                self.service.log_readiness(
+                    aid, energy=self.service.assumed_score(aid, 2), soreness=2, sleep_quality=self.service.assumed_score(aid, 3),
+                    note="Post-run zwaar/pijntje via Telegram", keep_complaints=True,
+                )
                 return (
                     "Genoteerd — herstel beschermd 🩹",
                     "🩹 Genoteerd (zwaar/pijntje). Je komende dagen zijn direct iets rustiger gemaakt." + self.service.unplanned_note(aid),
