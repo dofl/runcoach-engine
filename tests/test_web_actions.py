@@ -18,6 +18,7 @@ from coach.claude import ClaudeCoach
 from coach.service import CoachService
 from integrations.garmin import GarminError
 from models import Activity, DayOverride, WellnessDay
+from routing.models import GeneratedRoute
 from tests.base import RunCoachTestCase
 from web.app import create_app
 
@@ -213,6 +214,20 @@ class AgreedRunTests(WebTestCase):
             self.assertIn("ziek gemeld", msg)
         self.add_run("now", days_ago=0)
         self.assertIn("al gelopen", self.act("day_quick_edit", target_date=TODAY, **self.FORM))
+
+    def test_new_duration_keeps_the_chosen_start(self) -> None:
+        self.save(min_minutes="60", max_minutes="60")
+        route = GeneratedRoute(
+            label="Oost", compass_dir="O", bearing_deg=90, costing="pedestrian", distance_m=self.tomorrow().estimated_distance_m,
+            target_distance_m=self.tomorrow().estimated_distance_m, elevation_gain_m=0, quality_score=80, track=[], waypoints=[], encoded_path="")
+        self.db.replace_workout_routes("runner_a", self.TOMORROW, [route], 52.02, 5.03, "Stadspark")
+        hint = "Deze route past niet meer"
+        self.assertNotIn(hint, self.web.get("/?tab=schedule").get_data(as_text=True))
+        self.assertIn("startplek blijft staan", self.save())
+        self.assertIn(hint, self.web.get("/?tab=schedule").get_data(as_text=True))
+        for action, extra in (("shorter", {"minutes": "25"}), ("easier", {})):
+            self.act(action, target_date=self.TOMORROW, **extra)
+            self.assertEqual(self.db.get_selected_workout_route("runner_a", self.TOMORROW)["start_name"], "Stadspark", action)
 
     def test_a_report_elsewhere_names_the_lost_day_too(self) -> None:
         self.history(TODAY)

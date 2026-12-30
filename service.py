@@ -703,12 +703,7 @@ class RunCoachService:
                 source="user",
             )
         )
-        partner_id = self.db.get_joint_partner_for_date(athlete_id, target_date)
-        for aid in filter(None, (athlete_id, partner_id)):
-            try:
-                self.routing.clear_routes_for_date(aid, target_date)
-            except Exception:
-                pass
+        # The old route stays until a new one is made: it holds the start place the athlete chose
         workouts, _, _ = self.recalculate_plan(
             athlete_id, as_of=min(date.today(), target_date), fetch_weather=False, sync_external_calendar=False
         )
@@ -736,12 +731,7 @@ class RunCoachService:
                 source="user",
             )
         )
-        partner_id = self.db.get_joint_partner_for_date(athlete_id, target_date)
-        for aid in filter(None, (athlete_id, partner_id)):
-            try:
-                self.routing.clear_routes_for_date(aid, target_date)
-            except Exception:
-                pass
+        # The old route stays until a new one is made: it holds the start place the athlete chose
         workouts, _, _ = self.recalculate_plan(
             athlete_id, as_of=min(date.today(), target_date), fetch_weather=False, sync_external_calendar=False
         )

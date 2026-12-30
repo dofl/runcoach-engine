@@ -35,6 +35,9 @@ def _day_result(aid: str, td: date, flash: str) -> str:
     cause = svc.rest_cause(aid, td) if ov and not ov.blocked else ""
     if cause:
         flash += f" Let op: {cause}. Inkorten of overslaan is verstandig."
+    route = svc.db.get_selected_workout_route(aid, td)
+    if route and not svc.routing.route_fits(route, w):
+        flash += " Je route past niet meer bij de nieuwe afstand. Maak nieuwe routes; je startplek blijft staan."
     return flash
 
 

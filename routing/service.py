@@ -677,6 +677,12 @@ class RouteService:
             )
         return removed
 
+    @staticmethod
+    def route_fits(route: dict[str, Any], workout: PlannedWorkout) -> bool:
+        """False when the distance of the workout changed too much since this route was made."""
+        wanted = workout.estimated_distance_m
+        return abs(route["target_distance_m"] - wanted) <= max(300.0, wanted * 0.06)
+
     def ensure_route_for_date(self, athlete_id: str, scheduled_date: date) -> dict[str, Any] | None:
         """Ensure a planned run has a route and auto-push to RunGo and/or Garmin Connect."""
         athlete = self.db.get_athlete(athlete_id)
@@ -695,15 +701,13 @@ class RouteService:
             j_meta = (existing.get("metrics") or {}).get("joint") or {}
             p_rid = str(j_meta.get("partner_route_id") or "").strip()
             p_rt = self.db.get_workout_route(p_rid) if p_rid else self.db.get_selected_workout_route(partner_id, scheduled_date)
-            if not p_rt or abs(p_rt["target_distance_m"] - partner_w.estimated_distance_m) > max(
-                300.0, partner_w.estimated_distance_m * 0.06
-            ):
+            if not p_rt or not self.route_fits(p_rt, partner_w):
                 partner_stale = True
         if (
             not existing
             or is_joint != existing_is_joint
             or partner_stale
-            or abs(existing["target_distance_m"] - w.estimated_distance_m) > max(300.0, w.estimated_distance_m * 0.06)
+            or not self.route_fits(existing, w)
         ):
             # A changed distance needs a new route, from the start the athlete picked for this day
             start = {k: existing[k] for k in ("start_lat", "start_lon", "start_name")} if existing else {}
