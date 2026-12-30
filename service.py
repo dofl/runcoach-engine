@@ -652,8 +652,13 @@ class RunCoachService:
         sick: bool = False,
         note: str = "",
         checkin_date: date | None = None,
+        keep_complaints: bool = False,
     ) -> tuple[list[PlannedWorkout], FitnessSnapshot]:
+        """``keep_complaints``: a remark about something else never cancels an earlier sick or pain report."""
         d = checkin_date or date.today()
+        earlier = self.db.get_latest_readiness(athlete_id, d) if keep_complaints else None
+        if earlier and "auto wellness sync" not in earlier.note.lower():  # only what the athlete reported
+            soreness, sick = max(soreness, earlier.soreness), sick or earlier.sick
         self.db.upsert_readiness(
             ReadinessCheckin(
                 checkin_date=d,

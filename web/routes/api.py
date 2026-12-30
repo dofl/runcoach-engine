@@ -236,6 +236,7 @@ def api_activity_rpe():
             soreness=sore,
             sleep_quality=3,
             note=f"Post-run feedback: RPE {rpe_val}/10" + (f" ({tag})" if tag else ""),
+            keep_complaints=True,
         )
     return _json_response({"ok": True, "rpe": rpe_val, "tag": tag})
 
