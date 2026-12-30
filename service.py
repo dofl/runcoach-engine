@@ -207,8 +207,10 @@ class RunCoachService:
             # Only replace cached calendar overrides when fetch succeeded (None = transient network error)
             if cal_overrides is not None:
                 self.db.clear_calendar_overrides(athlete_id, today, end_date)
+                saved = self.db.list_day_overrides(athlete_id, today, end_date)
                 for ov in cal_overrides:
-                    self.db.upsert_day_override(ov)
+                    if ov.override_date not in saved:  # what the athlete set for a day goes before the calendar
+                        self.db.upsert_day_override(ov)
 
         weather: dict[date, WeatherDay] = {}
         if fetch_weather:
@@ -541,6 +543,8 @@ class RunCoachService:
         self, athlete_id: str, from_date: date, to_date: date, reason: str = "Verplaatst"
     ) -> list[PlannedWorkout]:
         broken_partner = self._clear_joint_if_broken(athlete_id, from_date)
+        # What the athlete set for the target day (minimum, maximum, kind of run) belongs to that day and stays
+        target = self.db.list_day_overrides(athlete_id, to_date, to_date).get(to_date)
         self.db.upsert_day_override(
             DayOverride(
                 override_date=from_date,
@@ -556,6 +560,9 @@ class RunCoachService:
                 athlete_id=athlete_id,
                 blocked=False,
                 preferred=True,
+                max_minutes=target.max_minutes if target else None,
+                min_minutes=target.min_minutes if target else None,
+                requested_workout_type=target.requested_workout_type if target else None,
                 reason=reason,
                 source="user",
             )
@@ -602,13 +609,17 @@ class RunCoachService:
     def set_day_max_minutes(
         self, athlete_id: str, target_date: date, max_minutes: int, reason: str = "Tijdslimiet"
     ) -> list[PlannedWorkout]:
+        cap = max(15, min(180, max_minutes))
+        old = self.db.list_day_overrides(athlete_id, target_date, target_date).get(target_date)
         self.db.upsert_day_override(
             DayOverride(
                 override_date=target_date,
                 athlete_id=athlete_id,
                 blocked=False,
                 preferred=True,
-                max_minutes=max(15, min(180, max_minutes)),
+                max_minutes=cap,
+                min_minutes=old.min_minutes if old and (old.min_minutes or 0) <= cap else None,
+                requested_workout_type=old.requested_workout_type if old else None,
                 reason=reason,
                 source="user",
             )
@@ -639,6 +650,8 @@ class RunCoachService:
                 blocked=False,
                 preferred=True,
                 max_minutes=eff_max,
+                # A longer minimum gives way to this newer request
+                min_minutes=existing_ov.min_minutes if existing_ov and (existing_ov.min_minutes or 0) <= eff_max else None,
                 requested_workout_type="RECOVERY_RUN",
                 reason=reason,
                 source="user",
@@ -682,15 +695,20 @@ class RunCoachService:
             self.db.upsert_athlete(athlete)
         else:
             # Override only for the next 7 days
+            existing = self.db.list_day_overrides(athlete_id, today, today + timedelta(days=6))
             for i in range(7):
                 d = today + timedelta(days=i)
                 wd = WEEKDAY_CODES[d.weekday()]
+                old = existing.get(d) if wd in valid else None  # a day that stays a running day keeps its settings
                 self.db.upsert_day_override(
                     DayOverride(
                         override_date=d,
                         athlete_id=athlete_id,
                         blocked=(wd not in valid),
                         preferred=(wd in valid),
+                        max_minutes=old.max_minutes if old else None,
+                        min_minutes=old.min_minutes if old else None,
+                        requested_workout_type=old.requested_workout_type if old else None,
                         reason="Weekvoorkeur aangepast",
                         source="user",
                     )

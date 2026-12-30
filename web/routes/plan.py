@@ -481,6 +481,7 @@ def day_quick_edit():
                             blocked=False,
                             preferred=True,
                             max_minutes=max_m,
+                            min_minutes=min_m,
                             requested_workout_type=req_wt,
                             reason=f"Samenlopen met {partner_obj.name if partner_obj else cur_joint_partner}",
                             source="joint",
