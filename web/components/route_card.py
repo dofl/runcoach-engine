@@ -208,6 +208,10 @@ def render_route_box(
     title_lbl = "Samenlooproute" if is_joint_workout else "Hardlooproute"
     h_px = 195 if compact else 230
 
+    stale = ""
+    if cur and workout.status == "planned" and not RouteService.route_fits(cur, workout):
+        stale = "Deze route past niet meer bij de afstand van je training. Kies 'Nieuwe routes'; je startplek blijft staan."
+
     return f"""
       <div class="rc-route-box" data-athlete-id="{aid}" data-date="{d_iso}" data-target-km="{km_target:.1f}" data-rungo="{rungo_attr}" data-garmin="{garmin_attr}" data-joint="{joint_attr}" data-center="{map_center}" data-routes="{data_attr}">
         <div class="rc-route-head">
@@ -247,5 +251,5 @@ def render_route_box(
             <ol class="rc-cue-list tnum"></ol>
           </details>
         </div>
-        <div class="rc-route-status" style="display:none"></div>
+        <div class="rc-route-status" {'' if stale else 'style="display:none"'}>{stale}</div>
       </div>"""
