@@ -17,6 +17,8 @@ from typing import Any
 
 import requests
 
+from integrations import status
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_OVERPASS_URL = "https://overpass-api.de/api/interpreter"
@@ -207,6 +209,7 @@ class OsmAreaStore:
             raise RuntimeError("geen wegen in dit gebied")
         return area
 
+    @status.track("overpass")
     def _fetch(self, query: str) -> dict[str, Any]:
         for wait in (*RETRY_WAITS_S, None):
             resp = requests.post(

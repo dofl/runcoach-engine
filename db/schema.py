@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA_SQL = """
 PRAGMA journal_mode=WAL;
@@ -181,7 +181,23 @@ CREATE TABLE IF NOT EXISTS sync_logs (
     component TEXT NOT NULL,
     status TEXT NOT NULL,
     message TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    duration_ms INTEGER
+);
+
+-- Last result per connection (athlete_id '' = not per runner) and per scheduled job ('job:<name>')
+CREATE TABLE IF NOT EXISTS service_status (
+    service TEXT NOT NULL,
+    athlete_id TEXT NOT NULL DEFAULT '',
+    ok_at TEXT,
+    error_at TEXT,
+    error TEXT NOT NULL DEFAULT '',
+    limited_since TEXT,
+    limited_until TEXT,
+    paused_until TEXT,
+    duration_ms INTEGER,
+    note TEXT,
+    PRIMARY KEY (service, athlete_id)
 );
 
 CREATE TABLE IF NOT EXISTS users (
@@ -299,11 +315,18 @@ _COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     ("workout_routes", "garmin_course_id", "TEXT NOT NULL DEFAULT ''"),
     ("workout_routes", "garmin_course_url", "TEXT NOT NULL DEFAULT ''"),
     ("day_overrides", "min_minutes", "INTEGER"),
+    ("sync_logs", "duration_ms", "INTEGER"),
+    ("service_status", "note", "TEXT"),
 )
 
 
 def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
     return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def _missing_columns(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
+    columns = {table: _table_columns(conn, table) for table in {t for t, _c, _d in _COLUMN_MIGRATIONS}}
+    return [(t, c, d) for t, c, d in _COLUMN_MIGRATIONS if columns[t] and c not in columns[t]]
 
 
 def apply_migrations(conn: sqlite3.Connection) -> None:
@@ -312,13 +335,11 @@ def apply_migrations(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.executescript(SCHEMA_SQL)
 
-    current_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
-    if current_version < SCHEMA_VERSION:
-        col_cache: dict[str, set[str]] = {}
-        for table, column, col_def in _COLUMN_MIGRATIONS:
-            if table not in col_cache:
-                col_cache[table] = _table_columns(conn, table)
-            if col_cache[table] and column not in col_cache[table]:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
-                col_cache[table].add(column)
+    # Missing columns are added whatever the version says: a database from another branch can carry a higher number
+    # and would otherwise skip them. The version is never lowered.
+    if _missing_columns(conn):
+        conn.execute("BEGIN IMMEDIATE")  # one process at a time: web, bot and scheduler start together
+        for table, column, col_def in _missing_columns(conn):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+    if int(conn.execute("PRAGMA user_version").fetchone()[0]) < SCHEMA_VERSION:
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

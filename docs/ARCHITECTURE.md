@@ -132,3 +132,30 @@ Replaces the former 1,400-line stdlib `BaseHTTPRequestHandler` (`do_POST` was 91
 | `bot/claude_coach.py` & `bot/nl_parser.py` | `coach/claude.py` & `coach/nl_parser.py` | Old paths kept as compatibility re-exports |
 | Hardcoded host/location/quick-user defaults | `config.py` env vars (`.env.example`) | Set `RUNCOACH_PUBLIC_BASE_URL`, `RUNCOACH_WEATHER_*`, `RUNCOACH_VAPID_SUBJECT`, `RUNCOACH_LOGIN_QUICK_USERS`, `RUNCOACH_DEFAULT_ATHLETE` |
 | Single-file tests | `tests/test_*.py` + `tests/base.py` | Included in repo + GitHub Actions CI |
+
+## Systeemstatus
+
+Admin card under Instellingen → Beheer (`web/components/system_status.py`). `checks.py` actively checks every
+configured connection with one small read; the scheduler runs `cli.py check` at start and every 15 minutes, and the
+button "Nu controleren" runs them on demand (5 minute cooldown). Results are stored as `check:<key>` in
+`service_status`, and the verdict rests on them only. Drawing the page calls no service.
+
+| Connection | What is checked | Automatically every |
+|---|---|---|
+| Garmin read | key → token, then the newest activity (Personal API) | 6 h |
+| Garmin watch upload | stored session: one profile read; never the password, nothing to the watch | 12 h |
+| Intervals.icu, Strava | own athlete profile (Strava: token refreshed when expired) | 1 h |
+| Telegram | `getMe` per bot token (not whether the bot process runs) | 1 h |
+| AI coach | OpenRouter key info (per-key limit only) or Anthropic model info; both free | 1 h |
+| Weather, map data, elevation | tiny forecast for 0,0; Overpass `/status`; HEAD of one tile | 1 h |
+| Map tiles | HEAD of one tile, no image | 24 h |
+| Calendar | the .ics starts like a calendar | 1 h |
+| Web push | VAPID keys match, subscriptions complete; delivery only with the test button | 15 min |
+| Database, disk | `quick_check`, free space | 15 min |
+| Scheduler | time since it last ran a check or job | on drawing |
+
+Not checked: RunGo (would need a password login), a custom Overpass address without `/interpreter`.
+A 429 pauses that connection for the time the service names, otherwise 60 minutes; checks skip it until then.
+The stored Garmin session is used by one process at a time (`tokens.lock`).
+Error texts are cleaned before they are stored and shown as our own Dutch words. The action log (`sync_logs`,
+with `duration_ms`; 5000 rows, 30 days) is kept as before.

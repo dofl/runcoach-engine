@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 import requests
 
 from db import Database
+from integrations import status
 
 
 logger = logging.getLogger(__name__)
@@ -165,6 +166,8 @@ class WebPushManager:
         subs = self.db.list_push_subscriptions(athlete_id)
         sent = 0
         failed = 0
+        problem = ""
+        started = time.monotonic()
         pub_k = self.public_key_b64url
         for sub in subs:
             endpoint = sub["endpoint"]
@@ -190,7 +193,9 @@ class WebPushManager:
                     # Subscription expired/revoked -> clean up
                     self.db.delete_push_subscription(endpoint)
                     failed += 1
+                    problem = problem or "aanmelding van het apparaat verlopen"
                 else:
+                    problem = f"HTTP {resp.status_code}"
                     logger.warning(
                         "Web Push delivery failed for %s (HTTP %s): %s",
                         athlete_id,
@@ -200,5 +205,19 @@ class WebPushManager:
                     failed += 1
             except Exception as exc:
                 logger.warning("Web Push delivery exception for %s: %s", athlete_id, exc)
+                problem = f"{type(exc).__name__}: {exc}"
                 failed += 1
+        if subs:
+            self._record(athlete_id, sent, len(subs), problem, int((time.monotonic() - started) * 1000))
         return {"subscriptions": len(subs), "sent": sent, "failed": failed}
+
+    def _record(self, athlete_id: str, sent: int, total: int, problem: str, duration_ms: int) -> None:
+        if sent:
+            status.ok("webpush", athlete_id, db=self.db)
+        else:
+            status.fail("webpush", athlete_id, problem, db=self.db)
+        message = f"Melding naar {sent} van {total} apparaten gestuurd." if sent else f"Melding niet verstuurd: {problem}"
+        try:
+            self.db.log_sync("push_notify", "ok" if sent else "error", message, athlete_id, duration_ms)
+        except Exception as exc:
+            logger.warning("Web Push not logged: %s", type(exc).__name__)

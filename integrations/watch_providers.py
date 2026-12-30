@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from typing import Callable, Protocol
 
 from db import Database
+from integrations import status
 from models import Activity, Athlete, PlannedWorkout
 
 WATCH_PLATFORMS: dict[str, str] = {
@@ -148,11 +149,13 @@ class WatchSync:
             own = sum(1 for a in self.db.list_activities(athlete.athlete_id) if a.source == p.source)
             days = 180 if own < 5 else 45  # full history on first link, rolling window afterwards
             try:
-                new.extend(p.pull_activities(athlete, days))
+                with status.timed():
+                    new.extend(p.pull_activities(athlete, days))
             except Exception as exc:
                 self.db.log_sync(p.log_component, "error", f"Activities pull: {exc}"[:500], athlete.athlete_id)
             try:
-                wellness += p.pull_wellness(athlete)
+                with status.timed():
+                    wellness += p.pull_wellness(athlete)
             except Exception as exc:
                 self.db.log_sync(p.log_component, "error", f"Wellness pull: {exc}"[:500], athlete.athlete_id)
         return new, wellness
@@ -162,10 +165,11 @@ class WatchSync:
         p = self.push_provider(athlete)
         if p is None:
             return None
-        try:
-            return p.push_planned_workouts(athlete, workouts)
-        except Exception as exc:
-            last = self.db.last_sync_log(athlete.athlete_id, "watch_push") or {}
-            if last.get("status") != "error" or str(exc)[:80] not in str(last.get("message", "")):
-                self.db.log_sync("watch_push", "error", f"{p.label} push: {exc}"[:500], athlete.athlete_id)
-            return 0
+        with status.timed():
+            try:
+                return p.push_planned_workouts(athlete, workouts)
+            except Exception as exc:
+                last = self.db.last_sync_log(athlete.athlete_id, "watch_push") or {}
+                if last.get("status") != "error" or status.clean(exc)[:80] not in str(last.get("message", "")):
+                    self.db.log_sync("watch_push", "error", f"{p.label} push: {exc}"[:500], athlete.athlete_id)
+                return 0

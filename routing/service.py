@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import gc
 import logging
+from contextlib import nullcontext
 from datetime import date, timedelta
 from typing import Any
 
 from config import Settings
 from db import Database
+from integrations import status
 from models import Athlete, PlannedWorkout
 from routing.elevation import ElevationStore
 from routing.exporters import (
@@ -384,7 +386,16 @@ class RouteService:
         )
         return short_final if requester.athlete_id == short_ath.athlete_id else long_final
 
-    def generate_for_workout(
+    @status.timed()
+    def generate_for_workout(self, athlete_id: str, scheduled_date: date, **options: Any) -> list[dict[str, Any]]:
+        """`_generate_for_workout`, with a failure written to the action log."""
+        try:
+            return self._generate_for_workout(athlete_id, scheduled_date, **options)
+        except Exception as exc:
+            self.db.log_sync("routing", "error", f"{exc}"[:500], athlete_id)
+            raise
+
+    def _generate_for_workout(
         self,
         athlete_id: str,
         scheduled_date: date,
@@ -549,6 +560,7 @@ class RouteService:
         fname = f"runcoach_{scheduled_date.isoformat()}_{rt['distance_m']/1000.0:.1f}km.{exp.file_extension}"
         return exp.serialize(gen, name=name), exp.content_type, fname
 
+    @status.timed()
     def push_route(
         self,
         athlete_id: str,
@@ -618,13 +630,18 @@ class RouteService:
             route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
             desc = f"RunCoach · {w.title} ({scheduled_date.isoformat()})" if w else f"RunCoach · {scheduled_date.isoformat()}"
 
-        res = exp.push(
-            self._dict_to_generated_route(rt),
-            name=route_name,
-            location=loc,
-            description=desc,
-            athlete_id=athlete_id,
-        )
+        try:
+            with status.track("rungo", athlete_id, db=self.db) if exporter_key == "rungo" else nullcontext():
+                res = exp.push(
+                    self._dict_to_generated_route(rt),
+                    name=route_name,
+                    location=loc,
+                    description=desc,
+                    athlete_id=athlete_id,
+                )
+        except Exception as exc:
+            self.db.log_sync(f"{exporter_key}_push", "error", f"Route push: {exc}"[:500], athlete_id)
+            raise
         self.select_route(athlete_id, scheduled_date, rt["route_id"])
         if exporter_key == "rungo":
             self.db.set_workout_route_rungo(rt["route_id"], res.external_id, res.url)
@@ -637,7 +654,7 @@ class RouteService:
         self.db.log_sync(
             f"{exporter_key}_push",
             "ok",
-            f"Route '{route_name}' ({km_txt} km) gepusht naar {exp.label} ({res.external_id})",
+            f"Route van {km_txt} km gestuurd naar {exp.label}.",
             athlete_id,
         )
         return self.db.get_workout_route(rt["route_id"]) or rt
@@ -744,7 +761,7 @@ class RouteService:
                 try:
                     existing = self.push_route(athlete_id, scheduled_date, exporter_key="garmin", route_id=existing["route_id"])
                 except Exception as exc:
-                    self.db.log_sync("garmin_push", "error", f"Route push: {exc}"[:500], athlete_id)
+                    log.warning("Route push failed: %s", status.clean(exc))  # already in the action log
         return existing
 
     def is_auto_pushed(self, athlete: Athlete, scheduled_date: date) -> bool:
@@ -760,7 +777,7 @@ class RouteService:
         try:
             self.push_route(athlete_id, scheduled_date, exporter_key="garmin")
         except Exception as exc:
-            self.db.log_sync("garmin_push", "error", f"Route vervangen: {exc}"[:500], athlete_id)
+            log.warning("Route not replaced: %s", status.clean(exc))  # already in the action log
 
     def push_routes_for_date(self, scheduled_date: date) -> dict[str, str]:
         """Prepare and push the route of every athlete who enabled automatic route push.

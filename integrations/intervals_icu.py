@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta
+from functools import wraps
 from typing import Any
 
 import requests
@@ -17,6 +18,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from db import Database
+from integrations import status
 from engine.metrics import compute_activity_loads
 from models import Activity, Athlete, PlannedWorkout, ReadinessCheckin, WellnessDay, WorkoutStep, format_pace
 
@@ -420,6 +422,19 @@ def analyze_run_streams(
     return out
 
 
+def _tracked(method):
+    """Record for "Systeemstatus" how a call to Intervals.icu went."""
+
+    @wraps(method)
+    def run(self, athlete, *args, **kwargs):
+        if not self.is_configured(athlete) or (method.__name__ == "push_planned_workouts" and athlete.shadow_mode):
+            return method(self, athlete, *args, **kwargs)
+        with status.track("intervals", athlete.athlete_id, db=self.db):
+            return method(self, athlete, *args, **kwargs)
+
+    return run
+
+
 class IntervalsClient:
     def __init__(self, db: Database):
         self.db = db
@@ -482,6 +497,7 @@ class IntervalsClient:
             logger.warning("Intervals.icu stale event cleanup failed for %s: %s", athlete.athlete_id, exc)
         return deleted
 
+    @_tracked
     def push_planned_workouts(
         self, athlete: Athlete, workouts: list[PlannedWorkout]
     ) -> int:
@@ -563,6 +579,7 @@ class IntervalsClient:
         )
         return len(payload)
 
+    @_tracked
     def pull_activities(self, athlete: Athlete, days_back: int = 180) -> list[Activity]:
         """Pull completed activities directly from Intervals.icu (Apple Health / Garmin / etc.).
 
@@ -841,6 +858,7 @@ class IntervalsClient:
                             ]
                 elif resp.status_code in (401, 403, 429):
                     logger.warning("Intervals.icu GPS import stopped: HTTP %s", resp.status_code)
+                    status.fail("intervals", athlete.athlete_id, f"HTTP {resp.status_code}", db=self.db)
                     break  # every other run would fail too; the next sync continues
                 elif resp.status_code != 404:  # 404 = no streams, so nothing to retry
                     logger.warning("Intervals.icu GPS track %s: HTTP %s, will be retried", ext_id, resp.status_code)
@@ -853,6 +871,7 @@ class IntervalsClient:
             added += 1
         return added, len(todo) - added
 
+    @_tracked
     def pull_wellness(self, athlete: Athlete, days: int | None = None) -> int:
         """Pull resting HR, HRV (rMSSD + Apple Watch SDNN), sleep, respiration, SpO2, steps & weight."""
         if not self.is_configured(athlete):

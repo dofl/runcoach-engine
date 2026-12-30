@@ -15,6 +15,7 @@ from typing import Any
 import requests
 
 from config import coach_link
+from integrations import status
 
 log = logging.getLogger("runcoach.coach.connection")
 
@@ -147,6 +148,7 @@ def _post(service: str, url: str, headers: dict[str, str], body: dict[str, Any],
         )
     except requests.RequestException as exc:
         log.warning("AI service %s not reachable: %s", service, type(exc).__name__)
+        status.fail("coach", problem=exc, code="network")
         raise CoachError(f"Geen verbinding met {LABELS[service]}. Probeer het later opnieuw.") from None
     try:
         data = r.json()
@@ -159,7 +161,10 @@ def _post(service: str, url: str, headers: dict[str, str], body: dict[str, Any],
         error = choices[0].get("error") or (choices[0].get("finish_reason") == "error" and {"code": 502})
     if r.status_code >= 300 or error or not ("content" in data or choices):
         kind = CoachError if r.status_code >= 300 or error else UnusableAnswer
-        raise kind(_explain(service, r.status_code, error if isinstance(error, dict) else {}))
+        reason = _explain(service, r.status_code, error if isinstance(error, dict) else {})
+        status.fail("coach", problem=f"HTTP {r.status_code} {reason}")
+        raise kind(reason)
+    status.ok("coach")
     return data
 
 

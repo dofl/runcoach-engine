@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import subprocess
+import time
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -51,6 +52,10 @@ class CoachReply:
     text: str
     parse_markdown: bool = True
     workout_for_keyboard: PlannedWorkout | None = None
+
+
+def _ms_since(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
 
 
 class CoachService:
@@ -554,6 +559,7 @@ class CoachService:
 
         ai_failed = False
         if conn := connection(self.settings):
+            started = time.monotonic()
             try:
                 coach = AICoach(self.service, self.settings)
                 answer = coach.ask(athlete, clean)
@@ -561,14 +567,14 @@ class CoachService:
                 ai_failed = True
                 reason = str(exc) if isinstance(exc, CoachError) else f"Onverwachte fout ({type(exc).__name__})."
                 log.warning("AI coach failed for %s: %s", athlete.athlete_id, reason)
-                self.service.db.log_sync(conn.log_name, "fallback", reason, athlete.athlete_id)
+                self.service.db.log_sync(conn.log_name, "fallback", reason, athlete.athlete_id, _ms_since(started))
                 if isinstance(exc, UnusableAnswer):
                     return CoachReply(text=f"{reason} Er is niets aan je schema veranderd.", parse_markdown=False)
             else:
                 # The plan may have changed already: a failing log must not run the message a second time
                 try:
                     status = "fallback" if coach.problem else "ok"
-                    self.service.db.log_sync(conn.log_name, status, coach.problem or "Antwoord gegeven.", athlete.athlete_id)
+                    self.service.db.log_sync(conn.log_name, status, coach.problem or "Antwoord gegeven.", athlete.athlete_id, _ms_since(started))
                 except Exception as exc:
                     log.warning("AI coach answer not logged: %s", type(exc).__name__)
                 return CoachReply(text=answer, parse_markdown=True)
@@ -579,6 +585,8 @@ class CoachService:
                 return CoachReply(text=self.ask_antigravity(athlete, clean), parse_markdown=True)
             except Exception as exc:
                 log.warning("Antigravity coach failed for %s: %s", athlete.athlete_id, exc)
-                self.service.db.log_sync("telegram_agy", "fallback", str(exc), athlete.athlete_id)
+                # A process error quotes its command line, and that holds the chat
+                reason = type(exc).__name__ if isinstance(exc, subprocess.SubprocessError) else str(exc)
+                self.service.db.log_sync("telegram_agy", "fallback", reason, athlete.athlete_id)
 
         return self.handle_with_local_parser(athlete, clean, today, ai_failed)

@@ -18,6 +18,8 @@ from pathlib import Path
 
 import requests
 
+from integrations import status
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -59,12 +61,16 @@ class TileStore:
             resp = self._session.get(self.url.format(z=z, x=x, y=y), headers=headers, timeout=(5, 10))
         except requests.RequestException as exc:
             logger.warning("Map tile download failed: %s", exc)
+            status.fail("tiles", problem=exc)
             return body
         if resp.status_code == 200 and resp.content.startswith(PNG):
             body = resp.content
         elif not (resp.status_code == 304 and body):
             logger.warning("Map tile server answered HTTP %s", resp.status_code)
+            if resp.status_code != 404:
+                status.fail("tiles", problem=f"HTTP {resp.status_code}")
             return body
+        status.ok("tiles")
         age = re.search(r"max-age=(\d+)", resp.headers.get("Cache-Control", ""))
         meta = {
             "etag": resp.headers.get("ETag") or meta.get("etag", ""),

@@ -22,6 +22,8 @@ from typing import Any
 
 import requests
 
+from integrations import status
+
 logger = logging.getLogger(__name__)
 
 XY = tuple[float, float]
@@ -300,6 +302,7 @@ class ElevationStore:
             self._failed.pop(name, None)
         return path
 
+    @status.track("elevation")
     def _download(self, name: str, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(f".{os.getpid()}.tmp")

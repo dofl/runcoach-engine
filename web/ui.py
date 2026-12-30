@@ -65,6 +65,11 @@ def _watch_sync_pill(service: RunCoachService, athlete) -> str:
             f"<a class='pill pill-red' href='{settings_href}' title='{esc(when)} UTC: {esc(str(last.get('message') or '')[:200])}'>"
             "Watch-sync fout</a>"
         )
+    if last.get("status") == "skipped" and "Garmin beperkt" in str(last.get("message")):
+        return (
+            f"<a class='pill pill-amber' href='{settings_href}' title='{esc(str(last.get('message'))[:200])}'>"
+            "Watch-sync wacht</a>"
+        )
     return (
         f"<span class='pill pill-green' title='Laatste push via {esc(provider.label)}: {esc(when)} UTC. "
         "Je horloge haalt de trainingen op bij de volgende sync.'>Watch-sync actief</span>"

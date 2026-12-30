@@ -2,6 +2,7 @@
 
 Runs `python cli.py <job>` on a schedule, in local time (TZ):
 
+  check           at start and every 15 minutes: the connections whose turn it is (see checks.py)
   sync            every RUNCOACH_SYNC_MINUTES (default 30)
   daily-briefing  daily at RUNCOACH_DAILY_BRIEFING_AT (default 07:00)   -- only if a Telegram token is set
   briefing        Mondays at RUNCOACH_WEEKLY_BRIEFING_AT (default 07:30) -- only if a Telegram token is set
@@ -22,17 +23,18 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
+CHECK_MIN = 15  # each check has its own, longer interval
 
 
 def log(msg: str) -> None:
     print(f"{datetime.now():%Y-%m-%d %H:%M:%S} [scheduler] {msg}", flush=True)
 
 
-def run(job: str) -> None:
+def run(job: str, *args: str) -> None:
     log(f"start {job}")
     t0 = time.monotonic()
     try:
-        proc = subprocess.run([sys.executable, "cli.py", job], cwd=APP, capture_output=True, text=True, timeout=3600)
+        proc = subprocess.run([sys.executable, "cli.py", job, *args], cwd=APP, capture_output=True, text=True, timeout=3600)
         out = (proc.stdout + proc.stderr).strip()
         if out:
             print(out[-4000:], flush=True)
@@ -77,6 +79,8 @@ def main() -> None:
     due: dict[str, datetime] = {job: next_daily(now, hm, wd) for job, hm, wd in timed}
     if sync_min > 0:
         due["sync"] = now + timedelta(seconds=60)  # first sync shortly after start
+    due["check"] = now + timedelta(seconds=15)
+    started = True
     for job, when in sorted(due.items(), key=lambda kv: kv[1]):
         log(f"next {job}: {when:%a %Y-%m-%d %H:%M}")
 
@@ -86,9 +90,12 @@ def main() -> None:
         if wait > 0:
             time.sleep(min(wait, 300))  # re-check at least every 5 min (clock changes / DST)
             continue
-        run(job)
+        run(job, *(["--startup"] if job == "check" and started else []))
         now = datetime.now()
-        if job == "sync":
+        if job == "check":
+            started = False
+            due[job] = now + timedelta(minutes=CHECK_MIN)
+        elif job == "sync":
             due[job] = now + timedelta(minutes=sync_min)
         else:
             hm, wd = next((h, w) for j, h, w in timed if j == job)
