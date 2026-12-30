@@ -72,6 +72,14 @@ class UserManagementTests(RunCoachTestCase):
 
     # --- password from the admin ---
 
+    def test_head_does_not_save_a_password(self) -> None:
+        password, _ = self.give()
+        c = self.login("runner_b", password)
+        with patch.object(self.db, "change_password") as change:
+            resp = c.head("/new-password", data={"new_password": "lang-genoeg-1", "repeat_password": "lang-genoeg-1"})
+        change.assert_not_called()
+        self.assertEqual(resp.status_code, 200)
+
     def test_password_is_shown_once_and_leaks_nowhere(self) -> None:
         records: list[str] = []
         handler = logging.Handler(logging.DEBUG)
