@@ -81,6 +81,12 @@ VARIETY_LABELS = {
     VARIETY_NORMAL: "Normaal: de mooiste route mag vaker terugkomen",
     VARIETY_HIGH: "Veel: liever andere straten dan de afgelopen 3 weken",
 }
+LIGHTING_AUTO, LIGHTING_DAYLIGHT, LIGHTING_DARK = "auto", "daylight", "dark"
+LIGHTING_LABELS = {
+    LIGHTING_AUTO: "Automatisch: op basis van je gebruikelijke looptijd",
+    LIGHTING_DAYLIGHT: "Altijd overdag: standaard buitengebied (per training aanpasbaar)",
+    LIGHTING_DARK: "Altijd in het donker: standaard verlichte paden",
+}
 BUSY = {"primary", "secondary", "tertiary"}
 PATHS = {"path", "footway", "cycleway", "track", "bridleway", "pedestrian"}
 UNPAVED = {"unpaved", "ground", "dirt", "earth", "grass", "sand", "mud", "gravel", "fine_gravel", "compacted",

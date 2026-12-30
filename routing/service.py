@@ -25,11 +25,24 @@ from routing.joint import (
     find_branch_split_point,
     pick_best_solo_extension,
 )
-from routing.local_planner import REST_DAYS, ROUTE_STYLES, STYLE_MIXED, VARIETIES, VARIETY_NORMAL, LocalPlanner, PlannerSession, _PLAN_LOCK
+from routing.local_planner import (
+    LIGHTING_AUTO,
+    LIGHTING_DARK,
+    LIGHTING_DAYLIGHT,
+    LIGHTING_LABELS,
+    REST_DAYS,
+    ROUTE_STYLES,
+    STYLE_MIXED,
+    VARIETIES,
+    VARIETY_NORMAL,
+    LocalPlanner,
+    PlannerSession,
+    _PLAN_LOCK,
+    is_dark,
+)
 from routing.models import GeneratedRoute, RouteExporter, StartLocation
 from routing.map_tiles import DEFAULT_TILE_URL, TileStore
 from routing.osm_area import DEFAULT_OVERPASS_URL, OsmAreaStore
-from routing.local_planner import is_dark
 
 class RouteService:
     """Standalone routing domain service (mirrors `coach.service.CoachService`).
@@ -468,8 +481,13 @@ class RouteService:
 
     @staticmethod
     def expects_dark(athlete: Athlete, day: date, start: StartLocation, tz_name: str = "") -> bool:
-        """Whether it's dark at the athlete's usual running hour; the route box can override it per workout."""
+        """Default dark/daylight mode from athlete preference (auto = usual running hour); overridable per workout."""
         prefs = athlete.preferences
+        mode = prefs.route_lighting if prefs.route_lighting in LIGHTING_LABELS else LIGHTING_AUTO
+        if mode == LIGHTING_DAYLIGHT:
+            return False
+        if mode == LIGHTING_DARK:
+            return True
         hour = prefs.weekend_workout_hour if day.weekday() >= 5 else prefs.preferred_workout_hour
         return is_dark(day, hour, start.lat, start.lon, tz_name or "Europe/Amsterdam")
 

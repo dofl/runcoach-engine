@@ -276,7 +276,7 @@ class ConfigTests(unittest.TestCase):
             "RUNCOACH_TELEGRAM_BOT_TOKEN": "main", "RUNCOACH_TELEGRAM_BOT_TOKEN_RUNNER_A": "own",
             "RUNCOACH_RUNGO_EMAIL": "all@example.com", "RUNCOACH_RUNGO_PASSWORD_RUNNER_A": "pw",
             "RUNCOACH_LOGIN_QUICK_USERS": "runner_a:Anna, bob,,", "RUNCOACH_AGY_ENABLED": "0",
-            "RUNCOACH_TELEGRAM_ALLOWED_CHAT_IDS": "1, 2", "RUNCOACH_TILE_URL": "", "RUNCOACH_PUBLIC_BASE_URL": "https://run.example.com/",
+            "RUNCOACH_TELEGRAM_ALLOWED_CHAT_IDS": "1, 2", "RUNCOACH_TILE_URL": "", "RUNCOACH_PUBLIC_BASE_URL": "https://runcoach.example.com/",
         }
         with patch.dict(os.environ, env, clear=True), patch.object(config, "ENV_CANDIDATES", []), patch("pathlib.Path.home", return_value=Path("/tmp")):
             s = config.get_settings()
@@ -284,5 +284,5 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(s.rungo_credentials_for_athlete("runner_a"), ("all@example.com", "pw"))
         self.assertEqual(s.rungo_credentials_for_athlete("runner_b"), ("all@example.com", ""))
         self.assertEqual(s.login_quick_users, (("runner_a", "Anna"), ("bob", "Bob")))
-        self.assertEqual((s.agy_enabled, s.telegram_allowed_chat_ids, s.public_base_url), (False, ("1", "2"), "https://run.example.com"))
+        self.assertEqual((s.agy_enabled, s.telegram_allowed_chat_ids, s.public_base_url), (False, ("1", "2"), "https://runcoach.example.com"))
         self.assertIn("openstreetmap", s.tile_url)

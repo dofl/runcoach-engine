@@ -15,7 +15,7 @@ from integrations.strava import StravaClient
 from integrations.strava_archive import import_strava_upload
 from integrations.watch_providers import WATCH_PLATFORMS
 from integrations.weather import resolve_location
-from routing.local_planner import ROUTE_STYLES, VARIETIES
+from routing.local_planner import LIGHTING_LABELS, ROUTE_STYLES, VARIETIES
 from web.state import (
     can_access_athlete,
     current_user,
@@ -161,6 +161,9 @@ def route_settings():
         variety = request.form.get("route_variety") or ""
         if variety in VARIETIES:
             athlete.preferences.route_variety = variety
+        lighting = request.form.get("route_lighting") or ""
+        if lighting in LIGHTING_LABELS:
+            athlete.preferences.route_lighting = lighting
         svc.db.upsert_athlete(athlete)
         return see_other(f"/?athlete={aid}&tab=settings&msg=Routevoorkeur+opgeslagen.+Klik+bij+je+training+op+Nieuwe+routes.")
     if op == "history_import":

@@ -257,7 +257,12 @@ class ServiceTests(unittest.TestCase):
             athlete.preferences.preferred_workout_hour, athlete.preferences.weekend_workout_hour = 18, 11
             start = StartLocation(52.0, 5.0, "Test")
             days = (date(2026, 12, 30), date(2027, 1, 2), date(2027, 6, 23))  # winter weekday, winter weekend, summer
+            self.assertEqual(athlete.preferences.route_lighting, "auto")
             self.assertEqual([svc.routing.expects_dark(athlete, d, start) for d in days], [True, False, False])
+            athlete.preferences.route_lighting = "daylight"
+            self.assertEqual([svc.routing.expects_dark(athlete, d, start) for d in days], [False, False, False])
+            athlete.preferences.route_lighting = "dark"
+            self.assertEqual([svc.routing.expects_dark(athlete, d, start) for d in days], [True, True, True])
 
     def test_style_setting_is_used_and_a_failure_keeps_the_existing_route(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -269,13 +274,25 @@ class ServiceTests(unittest.TestCase):
             c = create_app(service=svc).test_client()
             c.post("/login", data={"username": "runner_b", "password": "pwB"})
             self.assertEqual(svc.db.get_athlete("runner_b").preferences.route_style, "mixed")
-            form = {"athlete_id": "runner_b", "op": "style", "route_style": "green", "route_variety": "high"}
+            form = {
+                "athlete_id": "runner_b",
+                "op": "style",
+                "route_style": "green",
+                "route_variety": "high",
+                "route_lighting": "daylight",
+            }
             self.assertEqual(svc.db.get_athlete("runner_b").preferences.route_variety, "normal")
+            self.assertEqual(svc.db.get_athlete("runner_b").preferences.route_lighting, "auto")
             c.post("/actions/route_settings", data=form)
-            c.post("/actions/route_settings", data={**form, "route_style": "bogus", "route_variety": "bogus"})
+            c.post(
+                "/actions/route_settings",
+                data={**form, "route_style": "bogus", "route_variety": "bogus", "route_lighting": "bogus"},
+            )
             prefs = svc.db.get_athlete("runner_b").preferences
-            self.assertEqual((prefs.route_style, prefs.route_variety), ("green", "high"))
-            self.assertIn("Voorkeur voor routes", c.get("/?tab=settings&athlete=runner_b").get_data(as_text=True))
+            self.assertEqual((prefs.route_style, prefs.route_variety, prefs.route_lighting), ("green", "high", "daylight"))
+            settings_page = c.get("/?tab=settings&athlete=runner_b").get_data(as_text=True)
+            self.assertIn("Voorkeur voor routes", settings_page)
+            self.assertIn("Daglicht / donker", settings_page)
 
             with patch.object(svc.routing.planner, "session", wraps=svc.routing.planner.session) as session:
                 svc.routing.generate_for_workout("runner_b", day.scheduled_date, distance_override_m=5000, seed=1)

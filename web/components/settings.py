@@ -142,7 +142,7 @@ def render_settings_view(
         platform_card_html = ""
 
     # --- Route planner: preference + opt-in GPS history ---
-    from routing.local_planner import ROUTE_STYLES, VARIETY_LABELS
+    from routing.local_planner import LIGHTING_LABELS, ROUTE_STYLES, VARIETY_LABELS
 
     prefs = athlete.preferences
     style_opts = "".join(
@@ -150,6 +150,9 @@ def render_settings_view(
     )
     variety_opts = "".join(
         f'<option value="{k}"{" selected" if prefs.route_variety == k else ""}>{esc(v)}</option>' for k, v in VARIETY_LABELS.items()
+    )
+    lighting_opts = "".join(
+        f'<option value="{k}"{" selected" if prefs.route_lighting == k else ""}>{esc(v)}</option>' for k, v in LIGHTING_LABELS.items()
     )
     if prefs.route_history:
         n_tracks = len(service.db.list_run_tracks(athlete.athlete_id))
@@ -178,6 +181,8 @@ def render_settings_view(
             <select name="route_style">{style_opts}</select>
             <label class="fld" style="margin-top:12px">Afwisseling</label>
             <select name="route_variety">{variety_opts}</select>
+            <label class="fld" style="margin-top:12px">Daglicht / donker</label>
+            <select name="route_lighting">{lighting_opts}</select>
             <button class="btn btn-primary btn-sm" type="submit" name="op" value="style" style="margin-top:12px">Opslaan</button>
             <p class="muted" style="font-size:12px;margin:6px 0 0">RunCoach rekent de routes zelf uit: passend bij je training, met weinig bochten en met afwisseling. Je startpunt gaat niet naar een routeserver.</p>
           </form>
