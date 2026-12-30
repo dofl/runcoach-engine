@@ -238,14 +238,8 @@ class TrajectoryOptimizer:
             and getattr(wellness_summary, "has_data", False)
             and getattr(wellness_summary, "illness_warning", False)
         )
-        self.acute_rest_until = (
-            as_of + timedelta(days=1)
-            if (
-                (latest_readiness and (latest_readiness.sick or latest_readiness.soreness >= 3))
-                or bio_illness
-            )
-            else None
-        )
+        reported_ill = bool(latest_readiness and (latest_readiness.sick or latest_readiness.soreness >= 3))
+        self.acute_rest_until = as_of + timedelta(days=1) if (reported_ill or bio_illness) else None
         self.returning_from_break = (
             snap.days_since_last_run >= 10 and (snap.recent_runs_count_28d > 0 or snap.ctl >= 4.0)
         )
@@ -297,9 +291,17 @@ class TrajectoryOptimizer:
             for d in wdays:
                 if d < as_of or d > end_date or d in completed_dates:
                     continue
-                if self.acute_rest_until and d <= self.acute_rest_until and d != self.race_date:
-                    continue
                 ov = overrides.get(d)
+                # Rest because of measurements gives way to a day the athlete chose: easy running plus a warning.
+                # A joint day can be the partner's choice; what the athlete reported himself always means rest.
+                chosen = bool(ov and not ov.blocked and (ov.min_minutes or (ov.preferred and ov.source != "joint")))
+                if (
+                    self.acute_rest_until
+                    and d <= self.acute_rest_until
+                    and d != self.race_date
+                    and (reported_ill or not chosen)
+                ):
+                    continue
                 if ov and ov.blocked and d != self.race_date:
                     continue
                 # Protect 24h pre-race rest day (Bosquet 2007 taper best practice) unless explicitly requested
@@ -471,6 +473,9 @@ class TrajectoryOptimizer:
             return ["RACE"]
         ov = self.overrides.get(d)
         req = (ov.requested_workout_type or "").strip() if ov else ""
+        if self.acute_rest_until and d <= self.acute_rest_until:
+            # Chosen by the athlete despite poor recovery: always easy
+            return ["LONG_RUN" if req in LONG_RUN_TYPES else "RECOVERY_RUN" if req == "RECOVERY_RUN" else "EASY_RUN"]
         if req and req in TYPE_SPECS:
             return [req]
 

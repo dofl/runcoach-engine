@@ -384,7 +384,7 @@ def main() -> None:
             sick=args.sick,
             note=args.note,
         )
-        print(f"OK: readiness gelogd (risico={snap.risk_band}, {int(snap.injury_risk*100)}%)")
+        print(f"OK: readiness gelogd (risico={snap.risk_band}, {int(snap.injury_risk*100)}%).{svc.unplanned_note(args.athlete)}")
     elif args.cmd == "goal":
         svc = RunCoachService()
         rd = date.fromisoformat(args.race_date) if args.race_date else None

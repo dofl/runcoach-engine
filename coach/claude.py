@@ -392,7 +392,10 @@ class ClaudeCoach:
                 sick=bool(args.get("sick", False)),
                 note=str(args.get("note") or "")[:300],
             )
-            return f"OK: check-in gelogd, risico nu {snap.risk_band} ({int(snap.injury_risk * 100)}%)."
+            return (
+                f"OK: check-in gelogd, risico nu {snap.risk_band} ({int(snap.injury_risk * 100)}%)."
+                + svc.unplanned_note(athlete_id)
+            )
         if name == "set_goal":
             rd = date.fromisoformat(args["race_date"]) if args.get("race_date") else None
             svc.set_goal(athlete_id, args["goal_type"], race_date=rd, race_name=str(args.get("race_name") or ""))

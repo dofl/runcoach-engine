@@ -448,6 +448,11 @@ def _compose_workout_reasoning(
                 "blijf strikt binnen je hartslagzone."
             )
     ws_info = snap.wellness_summary or {}
+    if ws_info.get("illness_warning") and ov and wtype != "RACE" and 0 <= (d - snap.snapshot_date).days <= 1:
+        parts.append(
+            f"Let op: je lichaam liet op {snap.snapshot_date.strftime('%d-%m')} tekenen zien van onvoldoende herstel. "
+            "Je koos zelf voor deze dag, dus de training blijft staan, maar inkorten of overslaan is verstandig."
+        )
     if ws_info.get("coach_note"):
         day_offset = (d - snap.snapshot_date).days
         caution_h = int(ws_info.get("caution_horizon_days", 2))

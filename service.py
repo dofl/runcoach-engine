@@ -276,6 +276,15 @@ class RunCoachService:
             cur_week_mon = today - timedelta(days=today.weekday())
             any_in_cur_week = self.db.list_planned_workouts(athlete_id, start_date=cur_week_mon, end_date=cur_week_sun)
             if any_in_cur_week:
+                # A saved minimum duration also counts in a frozen week: add that run when it is missing or too short
+                current = {w.scheduled_date: w for w in any_in_cur_week}
+                for w in workouts:
+                    ov, old = overrides.get(w.scheduled_date), current.get(w.scheduled_date)
+                    if w.scheduled_date > cur_week_sun or not ov or not ov.min_minutes:
+                        continue
+                    if old is None or (old.status == "planned" and old.total_duration_sec < ov.min_minutes * 60):
+                        self.db.replace_future_plan(athlete_id, w.scheduled_date, w.scheduled_date, [w])
+                        existing_cur_week = [x for x in existing_cur_week if x.scheduled_date != w.scheduled_date] + [w]
                 future_only = [w for w in workouts if w.scheduled_date >= next_monday]
                 if next_monday <= end_date:
                     self.db.replace_future_plan(athlete_id, next_monday, end_date, future_only)
@@ -341,6 +350,57 @@ class RunCoachService:
             self.watch.push(athlete, workouts)
 
         return workouts, snap, cal_notes
+
+    def rest_cause(self, athlete_id: str, target_date: date) -> str:
+        """Why the planner wants rest on this day (today and tomorrow only); empty when it doesn't."""
+        today = date.today()
+        if not today <= target_date <= today + timedelta(days=1):
+            return ""
+        readiness = self.db.get_latest_readiness(athlete_id, today)
+        if readiness and readiness.sick:
+            return "je hebt je ziek gemeld"
+        if readiness and readiness.soreness >= 3:
+            return "je hebt veel spierpijn of pijn gemeld"
+        if (self.get_snapshot(athlete_id).wellness_summary or {}).get("illness_warning"):
+            return "je lichaam laat tekenen zien van onvoldoende herstel (ademhaling en hartslag)"
+        return ""
+
+    def unplanned_reason(self, athlete_id: str, target_date: date) -> str:
+        """Why a day saved as 'Wel lopen' has no (or a too short) workout; empty when it is planned as asked."""
+        ov = self.db.list_day_overrides(athlete_id, target_date, target_date).get(target_date)
+        if not ov or ov.blocked or not (ov.preferred or ov.min_minutes):
+            return ""
+        w = self.db.get_workout_for_date(athlete_id, target_date)
+        if w and w.status == "planned":
+            if w.total_duration_sec >= (ov.min_minutes or 0) * 60 or w.workout_type == "RACE":
+                return ""
+            return f"de training duurt {w.total_duration_sec // 60} min, korter dan je minimum van {ov.min_minutes} min"
+        today = date.today()
+        if target_date < today:
+            return "deze dag is al voorbij"
+        if target_date > today + timedelta(days=20 - today.weekday()):
+            return "het schema loopt nog niet zo ver vooruit"
+        if (w and w.status == "completed") or any(
+            a.run_date == target_date and a.sport_type.lower() in ("run", "trailrun", "virtualrun", "treadmill")
+            for a in self.db.list_activities(athlete_id, since=target_date)
+        ):
+            return "je hebt op deze dag al gelopen"
+        athlete = self.db.get_athlete(athlete_id)
+        if athlete and not ov.preferred and get_match_minutes_for_date(athlete.preferences, target_date) > 0:
+            return "er staat op deze dag een wedstrijd"
+        return self.rest_cause(athlete_id, target_date) or (
+            "er staan deze week al genoeg trainingen. Wil je toch lopen, vul dan een minimale duur in"
+        )
+
+    def unplanned_note(self, athlete_id: str) -> str:
+        """Days saved as 'Wel lopen' that got no workout, with the reason; goes behind every success message."""
+        today = date.today()
+        note = ""
+        for d in sorted(self.db.list_day_overrides(athlete_id, today, today + timedelta(days=20 - today.weekday()))):
+            problem = self.unplanned_reason(athlete_id, d)
+            if problem:
+                note += f" Niet gepland op {d.strftime('%d-%m')}: {problem}."
+        return note
 
     def default_joint_partner(self, athlete_id: str) -> Athlete | None:
         """Return the default active joint-run partner for `athlete_id` (if another active athlete exists)."""
