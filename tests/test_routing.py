@@ -318,6 +318,20 @@ class RouteServiceAndApiTests(unittest.TestCase):
             self.assertEqual(r_tcx.status_code, 200)
             self.assertIn(b"<CoursePoint>", r_tcx.data)
 
+    def test_generate_rejects_a_malformed_number(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "numbers.db"
+            svc = RunCoachService(db=Database(db_path), settings=self._make_settings(db_path))
+            svc.db.upsert_user("runner_b", "runner_b", "pwB", is_admin=False)
+            c = create_app(service=svc).test_client()
+            c.post("/login", data={"username": "runner_b", "password": "pwB"})
+            body = {"athlete_id": "runner_b", "date": date.today().isoformat()}
+            for key in ("preferred_bearing", "distance_m", "start_lat", "start_lon"):
+                for value in ("x", [1]):
+                    with self.subTest(key=key, value=value):
+                        resp = c.post("/api/routes/generate", json={**body, key: value})
+                        self.assertEqual((resp.status_code, resp.get_json()), (400, {"error": "invalid_number"}))
+
     def test_garmin_course_exporter_push_and_cleanup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "garmin_routes.db"

@@ -144,14 +144,16 @@ def api_generate_routes():
     except ValueError:
         return _json_response({"error": "invalid_date"}, 400)
     preset = str(body.get("preset") or "").strip()
-    pref_b = body.get("preferred_bearing")
-    bearing = float(pref_b) if pref_b is not None and str(pref_b).strip() != "" else None
-    dist_ov = body.get("distance_m")
-    dist_m = float(dist_ov) if dist_ov is not None and str(dist_ov).strip() != "" else None
-    raw_slat = body.get("start_lat")
-    raw_slon = body.get("start_lon")
-    start_lat = float(raw_slat) if raw_slat is not None and str(raw_slat).strip() != "" else None
-    start_lon = float(raw_slon) if raw_slon is not None and str(raw_slon).strip() != "" else None
+
+    def number(key: str) -> float | None:
+        raw = body.get(key)
+        return float(raw) if raw is not None and str(raw).strip() != "" else None
+
+    try:
+        bearing, dist_m = number("preferred_bearing"), number("distance_m")
+        start_lat, start_lon = number("start_lat"), number("start_lon")
+    except (TypeError, ValueError):
+        return _json_response({"error": "invalid_number"}, 400)
     if start_lat is not None and start_lon is not None:
         if not (-90.0 <= start_lat <= 90.0 and -180.0 <= start_lon <= 180.0):
             return _json_response({"error": "invalid_coordinates"}, 400)
