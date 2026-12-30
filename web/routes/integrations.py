@@ -261,6 +261,7 @@ def route_settings():
     athlete.preferences.route_start_name = name or athlete.weather_location or "Thuis"
     athlete.preferences.route_start_lat = round(lat, 6)
     athlete.preferences.route_start_lon = round(lon, 6)
+    athlete.preferences.route_auto_regen = request.form.get("route_auto_regen") == "1"
     if svc.routing.rungo_configured_for(athlete):
         athlete.preferences.rungo_enabled = request.form.get("rungo_enabled") == "1"
     if svc.routing.rungo_configured_for(athlete) or svc.routing.is_garmin_enabled_for(athlete):

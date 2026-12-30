@@ -229,6 +229,47 @@ class AgreedRunTests(WebTestCase):
             self.act(action, target_date=self.TOMORROW, **extra)
             self.assertEqual(self.db.get_selected_workout_route("runner_a", self.TOMORROW)["start_name"], "Stadspark", action)
 
+    def test_route_auto_regen_option(self) -> None:
+        self.assertFalse(self.athlete().preferences.route_auto_regen)
+        self.act(
+            "route_settings",
+            op="save",
+            route_start_name="Thuis",
+            route_start_lat="52.09",
+            route_start_lon="5.12",
+            route_auto_regen="1",
+        )
+        self.assertTrue(self.athlete().preferences.route_auto_regen)
+
+        self.save(min_minutes="60", max_minutes="60")
+        route = GeneratedRoute(
+            label="Oost", compass_dir="O", bearing_deg=90, costing="pedestrian", distance_m=self.tomorrow().estimated_distance_m,
+            target_distance_m=self.tomorrow().estimated_distance_m, elevation_gain_m=0, quality_score=80, track=[], waypoints=[], encoded_path="")
+        self.db.replace_workout_routes("runner_a", self.TOMORROW, [route], 52.02, 5.03, "Stadspark")
+
+        seen_starts: list[tuple[float | None, float | None, str | None]] = []
+
+        def fake_gen(aid: str, d, count: int = 3, **kw):
+            seen_starts.append((kw.get("start_lat"), kw.get("start_lon"), kw.get("start_name")))
+            w = self.db.get_workout_for_date(aid, d)
+            new_r = GeneratedRoute(
+                label="Nieuw", compass_dir="N", bearing_deg=0, costing="pedestrian",
+                distance_m=w.estimated_distance_m, target_distance_m=w.estimated_distance_m,
+                elevation_gain_m=0, quality_score=85, track=[], waypoints=[], encoded_path="",
+            )
+            self.db.replace_workout_routes(aid, d, [new_r], kw.get("start_lat", 52.0), kw.get("start_lon", 5.0), kw.get("start_name", ""))
+            return [self.db.get_selected_workout_route(aid, d)]
+
+        with patch.object(self.service.routing, "generate_for_workout", side_effect=fake_gen):
+            msg = self.act("shorter", target_date=self.TOMORROW, minutes="25")
+        self.assertEqual(seen_starts, [(52.02, 5.03, "Stadspark")])
+        self.assertNotIn("past niet meer", msg)
+        self.assertEqual(self.db.get_selected_workout_route("runner_a", self.TOMORROW)["start_name"], "Stadspark")
+
+        # Switching it off restores default behavior
+        self.act("route_settings", op="save", route_start_name="Thuis", route_start_lat="52.09", route_start_lon="5.12")
+        self.assertFalse(self.athlete().preferences.route_auto_regen)
+
     def test_a_report_elsewhere_names_the_lost_day_too(self) -> None:
         self.history(TODAY)
         lost = f"Niet gepland op {self.TOMORROW:%d-%m}: je hebt je ziek gemeld"

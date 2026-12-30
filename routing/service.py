@@ -683,6 +683,25 @@ class RouteService:
         wanted = workout.estimated_distance_m
         return abs(route["target_distance_m"] - wanted) <= max(300.0, wanted * 0.06)
 
+    def refresh_stale_routes(self, athlete_id: str, dates: list[date]) -> int:
+        """Regenerate existing routes whose distance no longer fits, keeping the chosen start place."""
+        refreshed = 0
+        for d in dates:
+            existing = self.db.get_selected_workout_route(athlete_id, d)
+            if not existing:
+                continue
+            w = self.db.get_workout_for_date(athlete_id, d)
+            if not w or w.status != "planned":
+                continue
+            if self.route_fits(existing, w):
+                continue
+            try:
+                if self.ensure_route_for_date(athlete_id, d):
+                    refreshed += 1
+            except Exception as exc:
+                log.warning("Auto-regenerate route failed for %s on %s: %s", athlete_id, d, exc)
+        return refreshed
+
     def ensure_route_for_date(self, athlete_id: str, scheduled_date: date) -> dict[str, Any] | None:
         """Ensure a planned run has a route and auto-push to RunGo and/or Garmin Connect."""
         athlete = self.db.get_athlete(athlete_id)

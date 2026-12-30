@@ -349,6 +349,11 @@ class RunCoachService:
         if push_to_watch:
             self.watch.push(athlete, workouts)
 
+        if athlete.preferences.route_auto_regen:
+            self.routing.refresh_stale_routes(
+                athlete_id, [w.scheduled_date for w in workouts if w.status == "planned"]
+            )
+
         return workouts, snap, cal_notes
 
     def rest_cause(self, athlete_id: str, target_date: date) -> str:

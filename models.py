@@ -236,6 +236,9 @@ class Preferences:
     route_presets: list[dict[str, Any]] = field(default_factory=list)
     rungo_enabled: bool = False  # Optional per-athlete RunGo push (primarily Apple Watch voice nav)
     rungo_auto_push: bool = False
+    # Opt-in (default False): when True, changing a workout's duration/intensity immediately
+    # regenerates an existing route for that day (keeping the chosen start place).
+    route_auto_regen: bool = False
     # Strictly opt-in (default False!): when True, pushing a new Garmin Course also removes
     # older non-favorite RunCoach-created courses from past dates (tracked in workout_routes)
     # so the watch's Courses list stays tidy. Never touches manually created Garmin courses
@@ -275,6 +278,7 @@ class Preferences:
             "route_presets": list(self.route_presets),
             "rungo_enabled": self.rungo_enabled,
             "rungo_auto_push": self.rungo_auto_push,
+            "route_auto_regen": self.route_auto_regen,
             "garmin_cleanup_old_courses": self.garmin_cleanup_old_courses,
             "route_style": self.route_style,
             "route_variety": self.route_variety,
@@ -331,6 +335,7 @@ class Preferences:
             ],
             rungo_enabled=bool(data.get("rungo_enabled", False)),
             rungo_auto_push=bool(data.get("rungo_auto_push", False)),
+            route_auto_regen=bool(data.get("route_auto_regen", False)),
             garmin_cleanup_old_courses=bool(data.get("garmin_cleanup_old_courses", False)),
             route_style=str(data.get("route_style") or "mixed").replace("classic", "mixed"),
             route_variety=str(data.get("route_variety") or "normal"),
