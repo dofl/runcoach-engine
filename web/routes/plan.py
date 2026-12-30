@@ -6,11 +6,12 @@ import logging
 from datetime import date, timedelta
 from urllib.parse import quote_plus
 
-from flask import Blueprint, request
+from flask import Blueprint, Response, request
 
 from models import WEEKDAY_CODES, DayOverride, Goal, SportBreak
 from web.components import PAUSE_HELP
 from web.state import current_user, get_service, resolve_form_athlete, see_other
+from web.state import can_access_athlete
 
 log = logging.getLogger("runcoach.web.plan")
 plan_bp = Blueprint("plan", __name__)
@@ -84,6 +85,25 @@ def runner_active():
     svc.db.upsert_athlete(runner)
     msg = f"{runner.name} staat {'aan' if runner.active else 'uit'}."
     return see_other(f"/?athlete={user['athlete_id']}&tab=settings&msg={quote_plus(msg)}")
+
+
+@plan_bp.post("/actions/runner_name")
+def runner_name():
+    """Change a runner's name: the admin for everyone, others only for themselves."""
+    user, aid, _tab, err = _auth_action()
+    if err is not None:
+        return err
+    runner_id = request.form.get("runner_id") or aid
+    if not can_access_athlete(user, runner_id):
+        return Response("Forbidden", status=403, mimetype="text/plain")
+    try:
+        msg = f"Naam opgeslagen: {get_service().rename_athlete(runner_id, request.form.get('name') or '')}."
+    except ValueError as exc:
+        msg = str(exc)
+    except Exception as exc:
+        log.warning("Action /actions/runner_name failed for %s: %s", runner_id, exc)
+        msg = "Er ging iets mis bij het opslaan. Probeer het opnieuw."
+    return see_other(f"/?athlete={aid}&tab=settings&msg={quote_plus(msg)}")
 
 
 @plan_bp.post("/actions/toggle_shadow")

@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 import fcntl
 import os
+import re
 import threading
 from typing import Iterator
 
@@ -33,7 +34,20 @@ from models import (
     PlannedWorkout,
     ReadinessCheckin,
     WeatherDay,
+    WorkoutStep,
 )
+
+MAX_NAME_LENGTH = 40
+
+
+def _replace_name(item: PlannedWorkout | WorkoutStep, old: str, new: str) -> None:
+    """Put the partner's new name in the texts of a planned joint run."""
+    for field in ("title", "reasoning", "physiological_purpose", "label", "notes"):
+        text = getattr(item, field, "")
+        if text:
+            setattr(item, field, re.sub(rf"(?<!\w){re.escape(old)}(?!\w)", lambda _: new, text))
+    for step in getattr(item, "steps", None) or getattr(item, "substeps", None) or ():
+        _replace_name(step, old, new)
 
 
 class RunCoachService:
@@ -331,6 +345,50 @@ class RunCoachService:
             if a.athlete_id != athlete_id:
                 return a
         return None
+
+    def rename_athlete(self, athlete_id: str, raw_name: str) -> str:
+        """Give a runner another name; texts of planned joint runs that mention it are renewed.
+
+        Raises ValueError with a Dutch message when the name is not usable.
+        """
+        # One line without invisible characters, so a name cannot break a message or calendar file
+        name = "".join(c for c in " ".join(raw_name.split()) if c.isprintable()).strip()
+        if not name:
+            raise ValueError("Vul een naam in.")
+        if len(name) > MAX_NAME_LENGTH:
+            raise ValueError(f"Deze naam is te lang. Gebruik maximaal {MAX_NAME_LENGTH} tekens.")
+        if any(c in name for c in ":()*`"):  # these have a meaning in joint run titles and chat messages
+            raise ValueError("Gebruik geen haakjes, dubbele punt, sterretje of ` in de naam.")
+        with self._lock_for(athlete_id), self._process_lock(athlete_id):
+            athlete = self.db.get_athlete(athlete_id)
+            if not athlete:
+                raise ValueError("Deze loper bestaat niet.")
+            if athlete.name == name:
+                return name
+            old_name, athlete.name = athlete.name, name
+            self.db.upsert_athlete(athlete)
+
+        # Only the texts change: a recalculation could move or drop runs of a week that is already set
+        today = date.today()
+        for day, pair in self.db.list_joint_run_days(today, today + timedelta(days=60)).items():
+            if athlete_id not in pair:
+                continue
+            partner_id = pair[1] if pair[0] == athlete_id else pair[0]
+            ov = self.db.list_day_overrides(partner_id, day, day).get(day)
+            if ov and ov.source == "joint":
+                ov.reason = f"Samenlopen met {name}"
+                self.db.upsert_day_override(ov)
+            for route in self.db.list_workout_routes(partner_id, day):
+                joint = route["metrics"].get("joint") or {}
+                if joint.get("partner_id") == athlete_id:
+                    joint["partner_name"] = name
+                    self.db.update_workout_route_metrics(route["route_id"], route["metrics"])
+            with self._lock_for(partner_id), self._process_lock(partner_id):
+                w = self.db.get_workout_for_date(partner_id, day)
+                if w and w.status == "planned":
+                    _replace_name(w, old_name, name)
+                    self.db.upsert_planned_workout(w)
+        return name
 
     def set_joint_run_day(
         self,

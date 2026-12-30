@@ -31,7 +31,7 @@ def login():
         if current_user():
             return see_other("/")
         err = (request.args.get("err") or "").strip()
-        return Response(render_login_page(err, settings=svc.settings), mimetype="text/html")
+        return Response(render_login_page(err, settings=svc.settings, db=svc.db), mimetype="text/html")
 
     ip = client_ip()
     now = time.time()
