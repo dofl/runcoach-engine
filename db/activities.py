@@ -197,9 +197,9 @@ class ActivitiesMixin:
                 (
                     checkin.athlete_id,
                     checkin.checkin_date.isoformat(),
-                    checkin.energy,
+                    checkin.energy or 0,  # 0 = not given (the column is NOT NULL)
                     checkin.soreness,
-                    checkin.sleep_quality,
+                    checkin.sleep_quality or 0,
                     int(checkin.sick),
                     checkin.resting_hr,
                     checkin.hrv_ms,
@@ -225,9 +225,9 @@ class ActivitiesMixin:
         return ReadinessCheckin(
             checkin_date=date.fromisoformat(row["checkin_date"]),
             athlete_id=row["athlete_id"],
-            energy=int(row["energy"]),
+            energy=int(row["energy"]) or None,
             soreness=int(row["soreness"]),
-            sleep_quality=int(row["sleep_quality"]),
+            sleep_quality=int(row["sleep_quality"]) or None,
             sick=bool(row["sick"]),
             resting_hr=row["resting_hr"],
             hrv_ms=row["hrv_ms"],

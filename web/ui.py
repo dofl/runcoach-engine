@@ -12,6 +12,7 @@ from service import RunCoachService
 from web.analytics import compute_fitness_timeseries, compute_weekly_duration_bars
 from web.components import PAUSE_GOES_ON, PAUSE_HELP, PAUSE_STOPS, esc
 from web.components.analytics_view import render_analytics_view
+from web.components.checkin import render_checkin_card
 from web.components.notifications_view import render_notifications_view
 from web.components.overview import render_overview_view
 from web.components.planning import render_calendar_window_payload, render_planning_view
@@ -261,6 +262,13 @@ def render_dashboard(
         joint_partner_name=partner.name if partner else None,
         joint_dates=joint_dates,
     )
+    overview_html += render_checkin_card(
+        athlete.athlete_id,
+        today,
+        service.db.get_latest_readiness(athlete.athlete_id, today),
+        snap.wellness_summary or {},
+        has_watch=service.has_watch(athlete),
+    )
     planning_html = render_planning_view(
         athlete,
         today,
@@ -315,7 +323,7 @@ def render_dashboard(
         "plan": "Dashboard",
         "schedule": "Kalender & Planning",
         "analytics": "Grafieken & Analyse",
-        "recovery": "Geschiedenis & Check-in",
+        "recovery": "Geschiedenis",
         "notifications": "Coach & Meldingen",
         "settings": "Instellingen",
     }

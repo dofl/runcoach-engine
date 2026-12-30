@@ -61,6 +61,14 @@ def esc(val: object) -> str:
     return html.escape(str(val if val is not None else ""))
 
 
+def recovery_label(ws: dict) -> str:
+    """The recovery status in words, the same on every card."""
+    band = ws.get("status_band", "green")
+    if band == "green" and ws.get("acute_today_only"):
+        return "Groen · vandaag mild"
+    return {"green": "Sterk herstel", "yellow": "Let op herstel", "red": "Herstel eerst"}.get(band, "Actief")
+
+
 def night_missing_note(ws: dict) -> str:
     """Name the values of last night that are not in yet ("" when none are missing)."""
     missing = ws.get("night_missing") or []

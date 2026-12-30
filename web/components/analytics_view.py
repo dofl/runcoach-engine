@@ -14,6 +14,7 @@ from web.components import (
     esc,
     format_race_pace,
     format_race_time,
+    recovery_label,
     wellness_data_note,
 )
 
@@ -301,7 +302,7 @@ def _render_wellness_biometrics_card(
     recent = wellness_days[-60:]
     wb_band = ws.get("status_band", "green")
     wb_pill = {"green": "pill-green", "yellow": "pill-amber", "red": "pill-red"}.get(wb_band, "pill-neutral")
-    wb_lbl = {"green": "Sterk herstel", "yellow": "Let op herstel", "red": "Herstel eerst"}.get(wb_band, "Actief")
+    wb_lbl = recovery_label(ws)
 
     # Build 60-day SVG with Top Panel = HRV (7d rolling + daily dots + SWC band) & Bottom Panel = RHR
     w, h = 980, 290

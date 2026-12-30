@@ -84,7 +84,7 @@
     plan: 'Dashboard',
     schedule: 'Kalender & Planning',
     analytics: 'Grafieken & Analyse',
-    recovery: 'Geschiedenis & Check-in',
+    recovery: 'Geschiedenis',
     notifications: 'Coach & Meldingen',
     settings: 'Instellingen',
   };
