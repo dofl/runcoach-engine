@@ -55,7 +55,8 @@
 
   // 1. Theme (Light default, authentic TAO Charcoal Dark mode)
   const root = document.documentElement;
-  const savedTheme = localStorage.getItem('rc_theme');
+  let savedTheme = null;
+  try { savedTheme = localStorage.getItem('rc_theme'); } catch (e) {}
   if (savedTheme === 'dark' || savedTheme === 'light') {
     root.setAttribute('data-theme', savedTheme);
   }
@@ -69,7 +70,7 @@
     btn.addEventListener('click', () => {
       const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       root.setAttribute('data-theme', next);
-      localStorage.setItem('rc_theme', next);
+      try { localStorage.setItem('rc_theme', next); } catch (e) {}
       syncThemeBtns();
     });
   });
@@ -918,23 +919,17 @@
   }
 })();
 
-/* --- Meldingen & Coach Chat + Web Push (Android, desktop, iOS 16.4+ home-screen app) --- */
+/* --- Coach Chat --- */
 (function initNotificationsAndCoachChat() {
   const root = document.querySelector('.notif-layout');
   if (!root) return;
   const aid = root.dataset.athleteId || '';
-  const vapidKey = root.dataset.vapidKey || '';
 
   const chatBox = document.getElementById('chat-messages');
   const chatForm = document.getElementById('chat-form');
   const chatInput = document.getElementById('chat-input');
   const chatSendBtn = document.getElementById('chat-send-btn');
   const chatClearBtn = document.getElementById('btn-chat-clear');
-  const enablePushBtn = document.getElementById('btn-enable-push');
-  const testPushBtn = document.getElementById('btn-test-push');
-  const pushFeedback = document.getElementById('push-feedback');
-  const pushStatusPill = document.getElementById('push-status-pill');
-
   function escHtml(s) {
     return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   }
@@ -1020,6 +1015,47 @@
       }
     });
   }
+
+})();
+
+/* --- Web Push (Instellingen → Meldingen; Android, desktop, iOS 16.4+ home-screen app) --- */
+(function initPushSettings() {
+  const root = document.getElementById('push-card');
+  if (!root) return;
+  const aid = root.dataset.athleteId || '';
+  const vapidKey = root.dataset.vapidKey || '';
+  const subHashes = (root.dataset.subs || '').split(' ');
+
+  const enablePushBtn = document.getElementById('btn-enable-push');
+  const testPushBtn = document.getElementById('btn-test-push');
+  const pushFeedback = document.getElementById('push-feedback');
+  const pushStatusPill = document.getElementById('push-status-pill');
+
+  function setDeviceState(on) {
+    if (!pushStatusPill) return;
+    pushStatusPill.className = on ? 'pill pill-green' : 'pill pill-amber';
+    pushStatusPill.textContent = on ? 'Aan op dit apparaat' : 'Uit op dit apparaat';
+  }
+
+  // The server only knows how many devices are on; whether this is one of them is asked here.
+  async function showDeviceState() {
+    let on = false;
+    try {
+      if (Notification.permission === 'granted') {
+        const reg = await navigator.serviceWorker.getRegistration('/');
+        const sub = reg && await reg.pushManager.getSubscription();
+        if (sub) {
+          const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sub.endpoint));
+          const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+          on = subHashes.includes(hex);
+        }
+      }
+    } catch (e) {
+      // No push support in this browser: it is off here
+    }
+    setDeviceState(on);
+  }
+  showDeviceState();
 
   function urlBase64ToUint8Array(base64String) {
     const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -1136,11 +1172,18 @@
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const data = await resp.json();
         if (data.ok) {
-          if (pushStatusPill) {
-            pushStatusPill.className = 'pill pill-green';
-            pushStatusPill.textContent = `Actief (${data.subscriptions} apparaat)`;
+          setDeviceState(true);
+          const menuState = document.querySelector('.set-link[data-set-section="notifications"] small');
+          if (menuState && menuState.textContent !== 'Gepauzeerd') {
+            menuState.textContent = `Aan op ${data.subscriptions} ${data.subscriptions === 1 ? 'apparaat' : 'apparaten'}`;
           }
-          notify('✅ Pushmeldingen staan aan voor dit apparaat! Tik op "Test-melding sturen" om het te proberen.', false);
+          const banner = document.getElementById('push-once-banner');
+          if (banner) banner.remove();
+          // From the dashboard banner the test button is not on screen: say where it is
+          const next = testPushBtn && testPushBtn.offsetParent
+            ? 'Tik op "Test-melding sturen" om het te proberen.'
+            : 'Testen kan bij Instellingen → Meldingen.';
+          notify('✅ Pushmeldingen staan aan voor dit apparaat! ' + next, false);
         } else {
           notify('Activeren mislukt: ' + (data.error || 'onbekende fout'), true);
         }
@@ -1182,37 +1225,46 @@
   }
 })();
 
-/* One-time Push Opt-in Banner (shown once per device when athlete has 0 subscriptions) */
+/* One-time Push Opt-in Banner (athlete has 0 subscriptions; "Niet meer vragen" holds for this device) */
 (function initOneTimePushBanner() {
   const banner = document.getElementById('push-once-banner');
   if (!banner) return;
-  const aid = banner.dataset.athleteId || '';
-  const storageKey = `rc_push_prompt_seen_${aid}`;
-  if (localStorage.getItem(storageKey) === '1') return;
-  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-    localStorage.setItem(storageKey, '1');
-    return;
+  const storageKey = 'rc_push_prompt_seen';
+  // Storage can be blocked: the banner then still closes, it just is not remembered
+  function seen() {
+    try {
+      // The suffixed key is what earlier versions saved, per runner
+      return localStorage.getItem(storageKey) === '1' || localStorage.getItem(`${storageKey}_${banner.dataset.athleteId || ''}`) === '1';
+    } catch (e) {
+      return false;
+    }
   }
+  function remember() {
+    try { localStorage.setItem(storageKey, '1'); } catch (e) {}
+  }
+  if (seen()) return;
+  // Already answered in the browser: allowed, or blocked (asking again cannot work then)
+  if (typeof Notification !== 'undefined' && Notification.permission !== 'default') return;
   banner.style.display = 'flex';
 
   const dismissBtn = document.getElementById('btn-banner-dismiss-push');
   const enableBtn = document.getElementById('btn-banner-enable-push');
   if (dismissBtn) {
     dismissBtn.addEventListener('click', () => {
-      localStorage.setItem(storageKey, '1');
+      remember();
       banner.remove();
     });
   }
   if (enableBtn) {
     enableBtn.addEventListener('click', async () => {
-      localStorage.setItem(storageKey, '1');
+      remember();
       if (window.showToast) window.showToast('Pushmeldingen worden geactiveerd...');
       const mainBtn = document.getElementById('btn-enable-push');
       if (mainBtn) {
         mainBtn.click();
         banner.remove();
       } else {
-        if (window.showToast) window.showToast('Open het tabblad Coach & Meldingen om push aan te zetten.', true);
+        if (window.showToast) window.showToast('Ga naar Instellingen → Meldingen om push aan te zetten.', true);
         banner.remove();
       }
     });

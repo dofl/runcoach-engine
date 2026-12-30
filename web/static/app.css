@@ -1970,6 +1970,11 @@ html[data-theme="dark"] .tcal-joint-tag {
 .notif-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-bottom: 2px; }
 .notif-ts { font-size: 11px; color: var(--text-3); white-space: nowrap; }
 .notif-body { font-size: 12.5px; color: var(--text-3); line-height: 1.4; }
+.notif-setup { display: inline-block; margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--brand-text); }
+.push-text { font-size: 13px; margin: 0 0 8px; line-height: 1.45; }
+ul.push-text { padding-left: 18px; }
+.push-hint { font-size: 12.5px; margin: 0 0 12px; line-height: 1.45; }
+.push-paused { font-size: 13px; margin: 0 0 12px; line-height: 1.45; padding: 10px 12px; border-radius: 10px; background: var(--amber-soft); color: var(--amber-text); border: 1px solid var(--amber-border); }
 .notif-dot, .notif-badge-dot {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
