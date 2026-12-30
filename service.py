@@ -402,6 +402,10 @@ class RunCoachService:
                 note += f" Niet gepland op {d.strftime('%d-%m')}: {problem}."
         return note
 
+    def has_watch(self, athlete: Athlete) -> bool:
+        """True when sleep and recovery come from a linked watch, so the athlete doesn't fill them in."""
+        return bool(self.watch.readers(athlete))
+
     def default_joint_partner(self, athlete_id: str) -> Athlete | None:
         """Return the default active joint-run partner for `athlete_id` (if another active athlete exists)."""
         for a in self.db.list_athletes(active_only=True):
@@ -829,6 +833,26 @@ class RunCoachService:
             athlete_id, as_of=d, fetch_weather=False, sync_external_calendar=False
         )
         return workouts, snap
+
+    def log_complaints(self, athlete_id: str, soreness: int | None = None, sick: bool | None = None) -> None:
+        """Switch soreness or illness on or off; what isn't passed stays as it is now.
+
+        Energy and sleep are left empty, so the watch data (also when corrected later) keeps deciding those.
+        """
+        today = date.today()
+        now = self.db.get_latest_readiness(athlete_id, today)
+        if now is None or now.is_automatic:
+            now = ReadinessCheckin(today, athlete_id, energy=None, sleep_quality=None)
+        elif now.checkin_date != today:  # an earlier report that still counts: carry on the complaint only
+            now = ReadinessCheckin(today, athlete_id, energy=None, sleep_quality=None, soreness=now.soreness, sick=now.sick)
+        if soreness is not None:
+            now.soreness = max(0, min(3, soreness))
+        if sick is not None:
+            now.sick = sick
+        if not now.soreness and not now.sick:  # all clear also replaces an earlier report and its scores
+            now = ReadinessCheckin(today, athlete_id, energy=None, sleep_quality=None)
+        self.db.upsert_readiness(now)
+        self.recalculate_plan(athlete_id, as_of=today, fetch_weather=False, sync_external_calendar=False)
 
     def set_goal(
         self,

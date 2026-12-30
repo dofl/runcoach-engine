@@ -463,20 +463,23 @@ def compute_fitness_snapshot(
     if (
         has_live_wellness
         and latest_readiness is not None
-        and "auto wellness sync" in (latest_readiness.note or "").lower()
+        and latest_readiness.is_automatic
         and not latest_readiness.sick
         and latest_readiness.soreness == 0
     ):
         effective_readiness = None
 
     readiness = 0.85
+    sore_pen = 0.0
     if effective_readiness:
+        sore_pen = {0: 0.0, 1: 0.12, 2: 0.32, 3: 0.70}.get(effective_readiness.soreness, 0.0)
         if effective_readiness.sick or effective_readiness.soreness >= 3:
             readiness = 0.15
+        elif effective_readiness.energy is None or effective_readiness.sleep_quality is None:
+            readiness -= sore_pen
         else:
             e_norm = (effective_readiness.energy - 1) / 4.0
             s_norm = (effective_readiness.sleep_quality - 1) / 4.0
-            sore_pen = {0: 0.0, 1: 0.12, 2: 0.32, 3: 0.70}.get(effective_readiness.soreness, 0.0)
             rhr_pen = 0.0
             if effective_readiness.resting_hr and effective_readiness.resting_hr > athlete.hr_rest + 5:
                 rhr_pen = min(0.25, (effective_readiness.resting_hr - athlete.hr_rest - 4) * 0.03)
@@ -530,7 +533,7 @@ def compute_fitness_snapshot(
             risk += 0.25
         elif effective_readiness.soreness == 1:
             risk += 0.08
-        if effective_readiness.energy <= 2:
+        if effective_readiness.energy is not None and effective_readiness.energy <= 2:
             risk += 0.12
 
     # 7. Objective autonomic biometrics (HRV EWMA + CV, sleep-validated RHR, sleep, respiration)
@@ -538,9 +541,9 @@ def compute_fitness_snapshot(
         risk += float(getattr(wellness_summary, "injury_risk_delta", 0.0))
         bio_readiness = float(getattr(wellness_summary, "recovery_score", 80.0)) / 100.0
         if not (effective_readiness and (effective_readiness.sick or effective_readiness.soreness >= 2)):
-            # When no separate manual check-in exists, let objective biometrics drive readiness cleanly
-            if effective_readiness is None:
-                readiness = round(max(0.15, min(1.0, bio_readiness)), 2)
+            # When the athlete gave no energy or sleep score, let objective biometrics drive readiness cleanly
+            if effective_readiness is None or effective_readiness.energy is None or effective_readiness.sleep_quality is None:
+                readiness = round(max(0.15, min(1.0, bio_readiness - sore_pen)), 2)
             else:
                 readiness = round(max(0.15, min(1.0, 0.55 * readiness + 0.45 * bio_readiness)), 2)
 

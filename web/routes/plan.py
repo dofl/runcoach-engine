@@ -725,6 +725,12 @@ def readiness():
         return err
     form = request.form
     try:
+        if "energy" not in form:  # the one-tap buttons for athletes with a watch
+            soreness, sick = form.get("soreness"), form.get("sick")
+            get_service().log_complaints(aid, None if soreness is None else int(soreness), None if sick is None else sick == "1")
+            done = "Uitgezet" if "0" in (soreness, sick) else "Opgeslagen"
+            msg = f"{done}. Je schema is bijgewerkt." + _unplanned_note(aid)
+            return see_other(f"/?athlete={aid}&tab=plan&msg={quote_plus(msg)}")
         get_service().log_readiness(
             athlete_id=aid,
             energy=int(form.get("energy", "4")),
@@ -733,7 +739,7 @@ def readiness():
             sick=("sick" in form),
             note=(form.get("note") or ""),
         )
-        msg = "Readiness verwerkt en schema aangepast." + _unplanned_note(aid)
+        msg = "Check-in opgeslagen. Je schema is bijgewerkt." + _unplanned_note(aid)
         return see_other(f"/?athlete={aid}&tab=plan&msg={quote_plus(msg)}")
     except Exception as exc:
         log.warning("Action /actions/readiness failed for %s: %s", aid, exc)

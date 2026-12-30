@@ -34,6 +34,7 @@ from web.components import (
     render_adherence_card,
     render_profile_bar,
     render_steps_list,
+    recovery_label,
     render_stream_breakdown,
     render_tao_arc_gauge,
     render_workout_actions,
@@ -359,12 +360,8 @@ def render_overview_view(
     bio_card_html = ""
     if ws_bio.get("has_data"):
         wb_band = ws_bio.get("status_band", "green")
-        wb_acute = bool(ws_bio.get("acute_today_only"))
         wb_pill = {"green": "pill-green", "yellow": "pill-amber", "red": "pill-red"}.get(wb_band, "pill-neutral")
-        if wb_band == "green" and wb_acute:
-            wb_lbl = "Groen · vandaag mild"
-        else:
-            wb_lbl = {"green": "Sterk herstel", "yellow": "Let op herstel", "red": "Herstel eerst"}.get(wb_band, "Actief")
+        wb_lbl = recovery_label(ws_bio)
         hrv_primary = ws_bio.get("hrv_ewma") if ws_bio.get("hrv_ewma") is not None else ws_bio.get("hrv_7d_avg")
         hrv_val_txt = f"{hrv_primary:.0f} ms" if hrv_primary is not None else "—"
         hrv_sub_txt = (

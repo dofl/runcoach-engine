@@ -428,13 +428,18 @@ class WellnessDay:
 class ReadinessCheckin:
     checkin_date: date
     athlete_id: str
-    energy: int = 4  # 1 (exhausted) - 5 (fresh)
+    energy: int | None = 4  # 1 (exhausted) - 5 (fresh); None = not given, the watch data speaks for itself
     soreness: int = 0  # 0 (none) - 3 (sharp pain / injury)
-    sleep_quality: int = 4  # 1 - 5
+    sleep_quality: int | None = 4  # 1 - 5; None = not given
     sick: bool = False
     resting_hr: int | None = None
     hrv_ms: float | None = None
     note: str = ""
+
+    @property
+    def is_automatic(self) -> bool:
+        """Written by the watch sync, not filled in by the athlete."""
+        return "auto wellness sync" in self.note.lower()
 
 
 @dataclass

@@ -1,4 +1,4 @@
-"""Trainingen & Check-in view: Readiness check-in, Strava upload & recent runs RPE table."""
+"""Historie view: Strava upload & recent runs RPE table."""
 
 from __future__ import annotations
 
@@ -85,45 +85,7 @@ def render_training_log_view(
 
     return f"""
     {latest_adh_html}
-    <div class="grid-2">
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">Dagelijkse Check-in</h2>
-            <p class="card-sub">Laat je coach weten hoe je je voelt — het schema past zich direct aan bij vermoeidheid of pijntjes.</p>
-          </div>
-        </div>
-        <form method="post" action="/actions/readiness">
-          <input type="hidden" name="athlete_id" value="{aid}">
-          <input type="hidden" name="return_tab" value="recovery">
-
-          <label class="fld">Energie vandaag (1 = uitgeput · 5 = fris)</label>
-          <div class="pill-radios">
-            {''.join(f"<label><input type='radio' name='energy' value='{n}' {'checked' if n == 4 else ''}><span>{n}</span></label>" for n in range(1, 6))}
-          </div>
-
-          <label class="fld">Slaapkwaliteit (1–5)</label>
-          <div class="pill-radios">
-            {''.join(f"<label><input type='radio' name='sleep_quality' value='{n}' {'checked' if n == 4 else ''}><span>{n}</span></label>" for n in range(1, 6))}
-          </div>
-
-          <label class="fld">Spierpijn of blessuregevoel</label>
-          <select name="soreness">
-            <option value="0">0 — Geen klachten</option>
-            <option value="1">1 — Lichte vermoeidheid</option>
-            <option value="2">2 — Duidelijke stijfheid / spierpijn (rustiger plannen)</option>
-            <option value="3">3 — Scherpe pijn / blessure (direct rustbuffer)</option>
-          </select>
-
-          <label class="check-row"><input type="checkbox" name="sick" value="1"> Ziek of koorts (direct rustdagen inplannen)</label>
-
-          <label class="fld">Notitie (optioneel)</label>
-          <input type="text" name="note" placeholder="Bijv. lichte kuit na gisteren">
-
-          <button class="btn btn-primary btn-block" type="submit" style="margin-top:18px">Check-in opslaan &amp; schema bijwerken</button>
-        </form>
-      </div>
-
+    <div>
       <div class="card" style="display:flex;flex-direction:column;gap:18px">
         <div>
           <div class="card-head">
