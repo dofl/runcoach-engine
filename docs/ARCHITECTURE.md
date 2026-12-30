@@ -77,7 +77,8 @@ See [docs/ROUTING.md](ROUTING.md) for full details, scoring weights, and API spe
 Decouples coaching logic from `bot/telegram_coach.py` so the Web UI, Telegram bot, and weekly audit share one service cleanly.
 
 - `coach/guard.py` — Strict running-only security filter (`is_blocked_off_topic_request`) rejecting host/system/credential prompts before reaching any LLM backend.
-- `coach/claude.py` — `ClaudeCoach` (Anthropic Messages API with per-athlete scoped tool use).
+- `coach/claude.py` — `ClaudeCoach` (per-athlete scoped tool use, strict argument checks).
+- `coach/connection.py` — request to the Anthropic Messages API, error texts and privacy filter.
 - `coach/nl_parser.py` — Deterministic Dutch natural-language intent parser (offline fallback).
 - `coach/service.py` — `CoachService`: slash commands (`/week`, `/vandaag`, `/status`, `/agenda`, `/sync`, `/nieuw`, `/help`), compact message formatters, Claude/CLI routing, and fallback handling.
 - `bot/claude_coach.py` & `bot/nl_parser.py` remain thin compatibility re-exports.

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from coach.claude import ClaudeCoach, is_configured as claude_configured
+from coach.connection import CoachError, UnusableAnswer
 from coach.guard import BLOCKED_REQUEST_REPLY, is_blocked_off_topic_request
 from coach.nl_parser import parse_dutch_message
 from config import BASE_DIR, Settings
@@ -319,7 +320,7 @@ class CoachService:
 
     # --- Local NL parser fallback ---
 
-    def handle_with_local_parser(self, athlete: Athlete, clean: str, today: date) -> CoachReply:
+    def handle_with_local_parser(self, athlete: Athlete, clean: str, today: date, ai_failed: bool = False) -> CoachReply:
         """Fast deterministic Dutch fallback parser when AI backends are disabled or offline."""
         intent = parse_dutch_message(clean, today=today)
 
@@ -445,10 +446,15 @@ class CoachService:
             )
 
         ai_on = claude_configured(self.settings) or (self.settings.agy_enabled and Path(self.settings.agy_bin).exists())
+        if ai_failed:
+            lead = "De AI-coach geeft nu geen antwoord. Ik begrijp nu alleen vaste opdrachten."
+        elif ai_on:
+            lead = "Ik begreep dat niet helemaal 🤔"
+        else:
+            lead = "De AI-coach is niet gekoppeld. Ik begrijp nu alleen vaste opdrachten."
         return CoachReply(
             text=(
-                ("Ik begreep dat niet helemaal 🤔" if ai_on else "De AI-coach is niet gekoppeld. Ik begrijp nu alleen vaste opdrachten.")
-                + " Probeer bijv.:\n"
+                lead + " Probeer bijv.:\n"
                 "• 'Verplaats vandaag naar morgen'\n"
                 "• 'Ik kan donderdag niet'\n"
                 "• 'Deze week wil ik ma, wo en zo lopen'\n"
@@ -532,12 +538,26 @@ class CoachService:
         if is_blocked_off_topic_request(clean):
             return CoachReply(text=BLOCKED_REQUEST_REPLY, parse_markdown=False)
 
+        ai_failed = False
         if claude_configured(self.settings):
             try:
-                return CoachReply(text=ClaudeCoach(self.service, self.settings).ask(athlete, clean), parse_markdown=True)
+                coach = ClaudeCoach(self.service, self.settings)
+                answer = coach.ask(athlete, clean)
             except Exception as exc:
-                log.warning("Claude coach failed for %s: %s", athlete.athlete_id, exc)
-                self.service.db.log_sync("coach_claude", "fallback", str(exc)[:300], athlete.athlete_id)
+                ai_failed = True
+                reason = str(exc) if isinstance(exc, CoachError) else f"Onverwachte fout ({type(exc).__name__})."
+                log.warning("Claude coach failed for %s: %s", athlete.athlete_id, reason)
+                self.service.db.log_sync("coach_claude", "fallback", reason, athlete.athlete_id)
+                if isinstance(exc, UnusableAnswer):
+                    return CoachReply(text=f"{reason} Er is niets aan je schema veranderd.", parse_markdown=False)
+            else:
+                # The plan may have changed already: a failing log must not run the message a second time
+                try:
+                    status = "fallback" if coach.problem else "ok"
+                    self.service.db.log_sync("coach_claude", status, coach.problem or "Antwoord gegeven.", athlete.athlete_id)
+                except Exception as exc:
+                    log.warning("Claude coach answer not logged: %s", type(exc).__name__)
+                return CoachReply(text=answer, parse_markdown=True)
 
         if use_agy and self.settings.agy_enabled and Path(self.settings.agy_bin).exists():
             try:
@@ -546,4 +566,4 @@ class CoachService:
                 log.warning("Antigravity coach failed for %s: %s", athlete.athlete_id, exc)
                 self.service.db.log_sync("telegram_agy", "fallback", str(exc), athlete.athlete_id)
 
-        return self.handle_with_local_parser(athlete, clean, today)
+        return self.handle_with_local_parser(athlete, clean, today, ai_failed)
