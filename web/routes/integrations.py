@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+import re
 from urllib.parse import quote_plus
 
 import requests
 from flask import Blueprint, Response, request
 
-from config import get_settings, save_env_values
+from coach.connection import MODELS, CoachError, check_connection, openrouter_connection
+from config import coach_link, get_settings, save_coach_link, save_env_values
 from engine.audit import run_full_audit
 from integrations.garmin import GarminError
 from integrations.strava import StravaClient
@@ -86,6 +88,47 @@ def strava_app():
         svc.settings = get_settings()
         svc.strava = StravaClient(svc.db, svc.settings)
     return see_other(f"/?athlete={aid}&tab=settings&msg=Strava+API+opgeslagen!+Klik+nu+op+Koppel+Strava.")
+
+
+@integrations_bp.post("/actions/coach_link")
+def link_coach():
+    user, aid, _tab, err = _auth_action()
+    if err is not None:
+        return err
+    if not user["is_admin"]:
+        return Response("Forbidden", status=403, mimetype="text/plain")
+    svc = get_service()
+
+    def done(text: str) -> Response:
+        return see_other(f"/?athlete={aid}&tab=settings&section=services&msg={quote_plus(text)}")
+
+    try:
+        if request.form.get("op") == "remove":
+            with get_state().state_lock:
+                save_coach_link()
+            svc.db.log_sync("coach_ai", "ok", "Ontkoppeld.", aid)
+            return done("AI-coach ontkoppeld. De sleutel is hier gewist.")
+        model = request.form.get("ai_model") or ""
+        if model not in MODELS:
+            return done("Kies een model.")
+        key = (request.form.get("ai_key") or "").strip() or coach_link()[0]
+        if not key:
+            return done("Plak eerst je sleutel van OpenRouter.")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,300}", key):
+            return done("Dit lijkt geen sleutel. Kopieer hem opnieuw, zonder spaties.")
+        if key.startswith("sk-ant-"):
+            return done("Dit is een sleutel van Anthropic. Plak een sleutel van OpenRouter.")
+        check_connection(openrouter_connection(key, model))
+        with get_state().state_lock:
+            save_coach_link(key, model)
+    except CoachError as exc:
+        svc.db.log_sync("coach_ai", "error", str(exc), aid)
+        return done(f"Niet opgeslagen. {exc}")
+    except OSError as exc:
+        log.warning("Saving the AI coach link failed: %s", type(exc).__name__)
+        return done("Opslaan lukt niet. De app kan niet schrijven in de map config.")
+    svc.db.log_sync("coach_ai", "ok", "Gekoppeld via OpenRouter.", aid)
+    return done(f"AI-coach gekoppeld ({MODELS[model][1]}). Je kunt meteen chatten.")
 
 
 @integrations_bp.post("/actions/run_audit")

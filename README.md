@@ -29,9 +29,9 @@ On first start, `db.py` creates `data/runcoach.db` and seeds `runner_a` (admin) 
 
 See [docs/DOCKER.md](docs/DOCKER.md): `cp .env.example .env && docker compose up -d --build` starts the web app plus a scheduler for sync, weekly plan, briefings and audit.
 
-## Coach chat with Claude
+## AI coach
 
-Set `RUNCOACH_COACH_PROVIDER=claude` and `ANTHROPIC_API_KEY` to use Claude (tool use, scoped per athlete) for the coach chat, the Telegram bot and the weekly AI audit. See [docs/COACH_CLAUDE_SETUP.md](docs/COACH_CLAUDE_SETUP.md).
+Paste an OpenRouter key at Settings > Koppelingen to use an AI model (Claude Haiku, DeepSeek Flash or Gemini Flash) for the coach chat, the Telegram bot and the weekly AI audit. No restart needed. Or set `RUNCOACH_COACH_PROVIDER=claude` and `ANTHROPIC_API_KEY` to use Claude directly. See [docs/COACH_CLAUDE_SETUP.md](docs/COACH_CLAUDE_SETUP.md).
 
 ## Automated Running Routes
 

@@ -181,6 +181,20 @@ def _write_private(path: Path, text: str) -> None:
             Path(tmp).unlink(missing_ok=True)
 
 
+def coach_link() -> tuple[str, str]:
+    """AI coach linked in the app: (OpenRouter key, model choice), empty when not linked.
+
+    Read from the file on every use: the web app, the Telegram bot and the scheduler jobs all see a change at once.
+    """
+    values = _parse_env_file(BASE_DIR / "config" / "env")
+    return values.get("RUNCOACH_OPENROUTER_KEY", ""), values.get("RUNCOACH_OPENROUTER_MODEL", "")
+
+
+def save_coach_link(key: str = "", model: str = "") -> None:
+    """Save the AI coach link; without arguments it is removed."""
+    save_env_values({"RUNCOACH_OPENROUTER_KEY": key, "RUNCOACH_OPENROUTER_MODEL": model})
+
+
 def get_settings() -> Settings:
     load_env()
     raw_chats = os.environ.get("RUNCOACH_TELEGRAM_ALLOWED_CHAT_IDS", "").strip()

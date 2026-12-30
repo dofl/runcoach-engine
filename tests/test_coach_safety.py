@@ -50,6 +50,7 @@ class SafetyTestCase(RunCoachTestCase):
         super().setUp()
         self.post = MagicMock(return_value=answer("ok"))
         for p in (patch("coach.claude.requests.post", self.post),
+                  patch("coach.connection.coach_link", return_value=("", "")),  # not the link of this machine
                   patch("service.fetch_weather_forecast", return_value={})):
             p.start()
             self.addCleanup(p.stop)
@@ -214,7 +215,7 @@ class OutcomeTests(SafetyTestCase):
         far = LAST_PLANNED + timedelta(days=3)
         out, _ = self.use("set_max_minutes", date=far, minutes=30)
         self.assertEqual(out, f"OK: {far} maximaal 30 min. Op {far} is geen training gepland: "
-                              "het schema heeft daar geen training gezet.")
+                              "het schema loopt nog niet zo ver vooruit.")
         out, _ = self.use("set_joint_run", date=far + timedelta(days=1), enabled=True)
         self.assertNotIn("ingeschakeld", out)
         self.assertIn("is geen training gepland", out)
@@ -225,6 +226,16 @@ class OutcomeTests(SafetyTestCase):
         out, _ = self.use("make_easier", date=TODAY)
         self.assertNotIn("is nu een rustige herstelloop", out)
         self.assertIn("is geen training gepland", out)
+
+    def test_the_reason_a_chosen_day_has_no_run_is_passed_on(self) -> None:
+        far = LAST_PLANNED + timedelta(days=3)
+        with patch.object(self.service, "unplanned_reason", return_value="je hebt je ziek gemeld"):
+            out, _ = self.use("set_max_minutes", date=far, minutes=30)
+        self.assertEqual(out, f"OK: {far} maximaal 30 min. Op {far} is geen training gepland: je hebt je ziek gemeld.")
+        with patch.object(self.service, "unplanned_note", return_value=" Niet gepland op 01-01: x."):
+            out, did = self.use("set_run_days", days=["mon"], this_week_only=True)
+        self.assertIn("Niet gepland op 01-01", out)
+        self.assertTrue(did.no_run)
 
     def test_a_run_that_stays_is_reported(self) -> None:
         day = next(d for d in self.planned_days()

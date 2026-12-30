@@ -3,7 +3,7 @@
 Handles:
 - Running-only security scope guard
 - Quick slash-command formatting (/start, /help, /nieuw, /agenda, /sync, /vandaag, /week, /status)
-- Claude API (tool use, scoped per athlete)
+- AI coach through OpenRouter or the Claude API (tool use, scoped per athlete)
 - Antigravity CLI (`agy -p`) with sanitized environment & per-athlete locking
 - Deterministic Dutch NL parser fallback
 """
@@ -19,8 +19,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from coach.claude import ClaudeCoach, is_configured as claude_configured
-from coach.connection import CoachError, UnusableAnswer
+from coach.claude import AICoach
+from coach.connection import CoachError, UnusableAnswer, connection
 from coach.guard import BLOCKED_REQUEST_REPLY, is_blocked_off_topic_request
 from coach.nl_parser import parse_dutch_message
 from config import BASE_DIR, Settings
@@ -42,6 +42,8 @@ if TYPE_CHECKING:
     from service import RunCoachService
 
 log = logging.getLogger("runcoach.coach")
+
+MARK_NOTE = "Past de AI-coach je schema aan, dan zie je een regel met ✅. Zonder die regel heeft de coach niets veranderd."
 
 
 @dataclass
@@ -218,7 +220,6 @@ class CoachService:
             )
         plan_block = "\n".join(plan_lines) if plan_lines else "  (geen trainingen gepland)"
         cli = f"python3 {BASE_DIR}/cli.py"
-
         return (
             f"[RunCoach Coach-chat verzoek van {athlete.name} (athlete_id={athlete.athlete_id}, horloge={athlete.watch_model})]\n"
             f"Vandaag is {today.isoformat()} ({WEEKDAY_NL[WEEKDAY_CODES[today.weekday()]]}).\n"
@@ -446,13 +447,18 @@ class CoachService:
                 parse_markdown=True,
             )
 
-        ai_on = claude_configured(self.settings) or (self.settings.agy_enabled and Path(self.settings.agy_bin).exists())
+        ai_on = connection(self.settings) is not None or (self.settings.agy_enabled and Path(self.settings.agy_bin).exists())
         if ai_failed:
             lead = "De AI-coach geeft nu geen antwoord. Ik begrijp nu alleen vaste opdrachten."
         elif ai_on:
             lead = "Ik begreep dat niet helemaal 🤔"
         else:
             lead = "De AI-coach is niet gekoppeld. Ik begrijp nu alleen vaste opdrachten."
+        if (ai_failed or not ai_on) and any(
+            u["is_admin"] and u["athlete_id"] == athlete.athlete_id for u in self.service.db.list_users()
+        ):
+            what = "Bekijk de fout" if ai_failed else "Koppel hem"
+            lead += f" {what} in de app bij Instellingen > Koppelingen."
         return CoachReply(
             text=(
                 lead + " Probeer bijv.:\n"
@@ -465,6 +471,11 @@ class CoachService:
         )
 
     # --- Unified message entrypoint ---
+
+    def _mark_note(self) -> str:
+        """How to tell a real change from a claim; only the OpenRouter coach always marks its changes."""
+        conn = connection(self.settings)
+        return f"\n\n{MARK_NOTE}" if conn and conn.service == "openrouter" else ""
 
     def handle_message(
         self,
@@ -481,7 +492,7 @@ class CoachService:
         if low.startswith("/start") or low.startswith("/help"):
             return CoachReply(
                 text=(
-                    f"Hoi {athlete.name}! Ik ben jouw slimme AI-hardloopcoach (gekoppeld aan Antigravity) 🏃\n\n"
+                    f"Hoi {athlete.name}! Ik ben jouw slimme hardloopcoach 🏃\n\n"
                     "Elke maandagochtend stuur ik je het complete weekoverzicht.\n\n"
                     "Snelle commando's:\n"
                     "• /week — Overzicht komende 7 dagen\n"
@@ -495,6 +506,7 @@ class CoachService:
                     "• 'Ik kan donderdag niet en heb vrijdag maar 30 min'\n"
                     "• 'Mijn kuit voelt stijf na gisteren, wat is slim?'\n"
                     "• 'Ik wil trainen voor een 10K op 2027-05-10'"
+                    + self._mark_note()
                 ),
                 parse_markdown=False,
             )
@@ -502,7 +514,8 @@ class CoachService:
         if low.startswith("/nieuw") or low.startswith("/reset"):
             athlete.telegram_conversation_id = None
             self.service.db.upsert_athlete(athlete)
-            return CoachReply(text="🆕 Nieuw coach-gesprek gestart! Waarmee kan ik je helpen?", parse_markdown=False)
+            text = "🆕 Nieuw coach-gesprek gestart! Waarmee kan ik je helpen?" + self._mark_note()
+            return CoachReply(text=text, parse_markdown=False)
 
         if low.startswith("/agenda"):
             ics_url = f"{self.settings.public_base_url}/calendar/{athlete.athlete_id}/{athlete.ics_token}.ics"
@@ -540,27 +553,28 @@ class CoachService:
             return CoachReply(text=BLOCKED_REQUEST_REPLY, parse_markdown=False)
 
         ai_failed = False
-        if claude_configured(self.settings):
+        if conn := connection(self.settings):
             try:
-                coach = ClaudeCoach(self.service, self.settings)
+                coach = AICoach(self.service, self.settings)
                 answer = coach.ask(athlete, clean)
             except Exception as exc:
                 ai_failed = True
                 reason = str(exc) if isinstance(exc, CoachError) else f"Onverwachte fout ({type(exc).__name__})."
-                log.warning("Claude coach failed for %s: %s", athlete.athlete_id, reason)
-                self.service.db.log_sync("coach_claude", "fallback", reason, athlete.athlete_id)
+                log.warning("AI coach failed for %s: %s", athlete.athlete_id, reason)
+                self.service.db.log_sync(conn.log_name, "fallback", reason, athlete.athlete_id)
                 if isinstance(exc, UnusableAnswer):
                     return CoachReply(text=f"{reason} Er is niets aan je schema veranderd.", parse_markdown=False)
             else:
                 # The plan may have changed already: a failing log must not run the message a second time
                 try:
                     status = "fallback" if coach.problem else "ok"
-                    self.service.db.log_sync("coach_claude", status, coach.problem or "Antwoord gegeven.", athlete.athlete_id)
+                    self.service.db.log_sync(conn.log_name, status, coach.problem or "Antwoord gegeven.", athlete.athlete_id)
                 except Exception as exc:
-                    log.warning("Claude coach answer not logged: %s", type(exc).__name__)
+                    log.warning("AI coach answer not logged: %s", type(exc).__name__)
                 return CoachReply(text=answer, parse_markdown=True)
 
-        if use_agy and self.settings.agy_enabled and Path(self.settings.agy_bin).exists():
+        # agy has no zero-retention setting, so a runner linked through OpenRouter never falls back to it
+        if use_agy and not (conn and conn.service == "openrouter") and self.settings.agy_enabled and Path(self.settings.agy_bin).exists():
             try:
                 return CoachReply(text=self.ask_antigravity(athlete, clean), parse_markdown=True)
             except Exception as exc:

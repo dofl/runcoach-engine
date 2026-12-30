@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from coach.connection import MODELS, connection
 from engine.audit import load_latest_audit
 from models import Athlete
 from service import MAX_NAME_LENGTH, RunCoachService
@@ -20,6 +21,56 @@ def _name_form(aid: str, runner: Athlete) -> str:
               <input type="text" name="name" value="{esc(runner.name)}" maxlength="{MAX_NAME_LENGTH}" required autocomplete="off" aria-label="Naam" style="flex:1;min-width:0">
               <button class="btn btn-primary btn-sm" type="submit">Opslaan</button>
             </form>"""
+
+
+def _coach_card(service: RunCoachService, aid: str, conn) -> str:
+    """Link the AI coach by pasting an OpenRouter key (admin only). The key itself is never put in the page."""
+    in_app = bool(conn and conn.choice)
+    log_name = conn.log_name if conn else "coach_ai"
+    logs = [service.db.last_sync_log(a.athlete_id, log_name) for a in service.db.list_athletes()]
+    last = max((row for row in logs if row), key=lambda row: row["id"], default={})
+    error = ""
+    if last.get("status") in ("error", "fallback"):
+        error = (
+            f"<p style='font-size:13px;margin:0 0 10px'><strong>Laatste fout:</strong> {esc(last['message'])} "
+            f"<span class='muted'>({esc(str(last['created_at'])[:16])} UTC)</span></p>"
+        )
+    if in_app:
+        sub = f"Gekoppeld via OpenRouter met {MODELS[conn.choice][1]}. Je kunt vrij chatten met de coach."
+    elif conn:
+        sub = "Gekoppeld via de serverinstellingen. Koppel je hier OpenRouter, dan gaat dat voor."
+    else:
+        sub = "Plak één keer een sleutel van OpenRouter. Daarna kun je vrij chatten met de coach."
+    models = "".join(
+        f'<option value="{k}"{" selected" if in_app and conn.choice == k else ""}>{name}</option>'
+        for k, (_id, name, _text) in MODELS.items()
+    )
+    about = "".join(f"<li><strong>{name}:</strong> {text}</li>" for _id, name, text in MODELS.values())
+    return f"""
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">AI-coach</h2>
+            <p class="card-sub">{sub}</p>
+          </div>
+          <span class="pill {'pill-green' if conn else 'pill-neutral'}">{'Gekoppeld' if conn else 'Niet gekoppeld'}</span>
+        </div>
+        {error}
+        <form method="post" action="/actions/coach_link" autocomplete="off">
+          <input type="hidden" name="athlete_id" value="{aid}">
+          <div class="grid-2" style="gap:10px">
+            <div><label class="fld" for="ai-key">Sleutel (API key)</label><input type="password" id="ai-key" name="ai_key" value="" maxlength="300" placeholder="{'•••••••• (opgeslagen)' if in_app else 'Plak hier je sleutel'}" autocomplete="new-password"></div>
+            <div><label class="fld" for="ai-model">Model</label><select id="ai-model" name="ai_model">{models}</select></div>
+          </div>
+          <ul class="muted" style="font-size:12.5px;margin:8px 0 0;padding-left:18px;line-height:1.5">{about}</ul>
+          <p class="muted" style="font-size:12.5px;margin:8px 0 0">Maak een sleutel op <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. Je betaalt per bericht, meestal minder dan een cent.</p>
+          <p class="muted" style="font-size:12.5px;margin:6px 0 0">Naar de AI-dienst gaan namen, chatberichten, het trainingsschema, recente runs en herstelcijfers, maar geen GPS-locaties, e-mailadressen of sleutels.</p>
+          <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+            <button class="btn btn-primary btn-sm" type="submit" name="op" value="save">Koppelen</button>
+            {'<button class="btn btn-subtle btn-sm" type="submit" name="op" value="remove">Ontkoppelen</button>' if in_app else ''}
+          </div>
+        </form>
+      </div>"""
 
 
 def render_settings_view(
@@ -203,9 +254,11 @@ def render_settings_view(
             {history_btns}
           </form>"""
 
-    runners_card = admin_card = strava_card = ""
+    runners_card = admin_card = strava_card = coach_card = ""
+    coach_conn = connection(service.settings) if is_admin else None
     login_note = " De naam staat ook op de knop van de inlogpagina." if service.settings.login_quick_users else ""
     if is_admin:
+        coach_card = _coach_card(service, aid, coach_conn)
         runners = service.db.list_athletes()
         names = {a.athlete_id: a.name for a in runners}
         latest_audit = load_latest_audit()
@@ -420,7 +473,7 @@ def render_settings_view(
           </form>
       </div>
 """
-    services_page = f"""
+    services_page = f"""{coach_card}
       <div class="card">
         <div class="card-head">
           <div>
@@ -503,7 +556,7 @@ def render_settings_view(
 """
 
     goal_names = {"general_fitness": "Conditie", "5k": "5 km", "10k": "10 km", "half_marathon": "Halve marathon", "marathon": "Marathon"}
-    services_on = [n for n, on in (("Intervals.icu", intervals_ok), ("Telegram", athlete.telegram_chat_id), ("Strava", service.strava.configured)) if on]
+    services_on = [n for n, on in (("AI-coach", coach_conn), ("Intervals.icu", intervals_ok), ("Telegram", athlete.telegram_chat_id), ("Strava", service.strava.configured)) if on]
     # (key, icon, title, current state, page)
     pages = [
         ("training", "runner", "Training", f"{prefs.runs_per_week}× per week · {goal_names.get(prefs.goal.goal_type, prefs.goal.goal_type)}",

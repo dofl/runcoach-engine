@@ -8,7 +8,7 @@ import sys
 from datetime import date, datetime, timedelta
 
 from bot.telegram_coach import TelegramCoachBot, run_all_bots_forever
-from config import configure_logging, get_settings
+from config import coach_link, configure_logging, get_settings
 from engine.audit import run_full_audit
 from engine.calibration import compute_hr_zones, pace_zones_from_vdot
 from engine.workouts import format_workout_human
@@ -318,7 +318,8 @@ def main() -> None:
         cmd_route_push(args)
     elif args.cmd == "audit":
         svc = RunCoachService()
-        rep = run_full_audit(svc, include_ai=args.ai, notify_max=args.notify)
+        # A coach linked in the app also writes the weekly review; the scheduler runs this job without --ai
+        rep = run_full_audit(svc, include_ai=args.ai or bool(coach_link()[0]), notify_max=args.notify)
         print(f"Audit voltooid ({rep['generated_at']}) — issues={rep['has_issues']}")
         for ar in rep["athletes"]:
             print(f"• {ar['name']} (ACWR={ar['acwr']}, {ar['risk_band']}):")
