@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import sys
+from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock, patch
@@ -10,8 +12,12 @@ from urllib.parse import parse_qs, unquote_plus, urlparse
 
 import requests
 
+import cli
+from bot.telegram_coach import TelegramCoachBot
+from coach.claude import ClaudeCoach
+from coach.service import CoachService
 from integrations.garmin import GarminError
-from models import Activity
+from models import Activity, DayOverride, WellnessDay
 from tests.base import RunCoachTestCase
 from web.app import create_app
 
@@ -96,6 +102,131 @@ class AccessTests(WebTestCase):
             guest.post("/login", data={"username": "runner_a", "password": "fout"})
         resp = guest.post("/login", data={"username": "runner_a", "password": "nieuw-geheim-1"})
         self.assertIn("Te+veel", resp.headers["Location"])
+
+
+class AgreedRunTests(WebTestCase):
+    """'Wel lopen' with a minimum duration is an agreement: warn about it, never drop it."""
+
+    TOMORROW = TODAY + timedelta(days=1)
+    FORM = {"day_op": "save_day_settings", "run_setting": "preferred", "min_minutes": "90", "max_minutes": "90",
+            "workout_focus": "LONG_RUN"}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.db.clear_user_overrides("runner_a", TODAY, TODAY + timedelta(days=20))
+
+    def history(self, as_of: date, run_today: bool = False) -> None:
+        """A few runs of at most 44 minutes."""
+        for days_ago, minutes in ((25, 42), (18, 43), (7, 44)) + (((0, 30),) if run_today else ()):
+            start = datetime.combine(as_of - timedelta(days=days_ago), datetime.min.time()).replace(hour=7)
+            self.service.add_manual_activity(Activity(
+                activity_id=f"h-{start.date()}", athlete_id="runner_a", source="sim", external_id=f"h-{start.date()}", start_time=start,
+                sport_type="Run", distance_m=minutes * 155, moving_time_sec=minutes * 60, elapsed_time_sec=minutes * 60, avg_hr=145, max_hr=160))
+
+    def illness_signal(self, as_of: date) -> None:
+        for days_ago in range(55, -1, -1):
+            ill = days_ago <= 2
+            self.db.upsert_wellness_day(WellnessDay(
+                wellness_date=as_of - timedelta(days=days_ago), athlete_id="runner_a", resting_hr=66.0 if ill else 56.0,
+                hrv_ms=30.0 if ill else 46.0, hrv_type="SDNN", sleep_secs=19000 if ill else 26500, respiration_rpm=13.0 if ill else 10.8))
+
+    def plan(self, as_of: date, locked: bool = False) -> dict[date, tuple[str, int]]:
+        self.service.recalculate_plan(
+            "runner_a", as_of=as_of, fetch_weather=False, sync_external_calendar=False, push_to_watch=False, preserve_current_week=locked)
+        return {w.scheduled_date: (w.workout_type, w.total_duration_sec // 60)
+                for w in self.db.list_planned_workouts("runner_a", start_date=as_of) if w.status == "planned"}
+
+    def agree(self, day: date, minutes: int) -> None:
+        self.db.upsert_day_override(DayOverride(
+            override_date=day, athlete_id="runner_a", preferred=True, min_minutes=minutes, max_minutes=minutes, requested_workout_type="LONG_RUN"))
+
+    def save(self, **data) -> str:
+        return self.act("day_quick_edit", target_date=self.TOMORROW, **{**self.FORM, **data})
+
+    def tomorrow(self):
+        return self.db.get_workout_for_date("runner_a", self.TOMORROW)
+
+    def test_saved_run_survives_the_rest_advice(self) -> None:
+        self.history(TODAY)
+        self.illness_signal(TODAY)
+        msg = self.save()
+        self.assertIsNotNone(self.tomorrow(), msg)
+        self.assertEqual((self.tomorrow().workout_type, self.tomorrow().total_duration_sec), ("LONG_RUN", 90 * 60))
+        self.assertIn("flinke stap", msg)
+        self.assertIn("onvoldoende herstel", msg)
+        self.assertIn("overslaan is verstandig", msg)
+        self.assertEqual(self.tomorrow().intensity_bucket, "easy")
+        self.assertIn("overslaan is verstandig", self.tomorrow().reasoning)
+        self.assertIn("overslaan is verstandig", self.web.get("/?tab=schedule").get_data(as_text=True))
+        self.assertIsNone(self.db.get_workout_for_date("runner_a", TODAY))  # not chosen: still protected
+        self.assertEqual(self.act("recalc"), "14-daags schema herberekend!")
+        self.assertEqual(self.tomorrow().total_duration_sec, 90 * 60)
+        self.assertEqual(self.plan(TODAY, locked=True)[self.TOMORROW], ("LONG_RUN", 90))
+
+        # Asking for intervals, or no minimum: still a run, always an easy one
+        for data in ({"workout_focus": "FILTER:INTERVALS"}, {"workout_focus": "FILTER:INTERVALS", "min_minutes": "", "max_minutes": ""}):
+            self.assertIn("overslaan is verstandig", self.save(**data))
+            self.assertEqual(self.tomorrow().workout_type, "EASY_RUN")
+
+    def test_every_weekday_with_a_run_today(self) -> None:
+        for i in range(7):
+            today = date(2027, 3, 1) + timedelta(days=i)
+            with self.subTest(today.strftime("%a")):
+                self.db.clear_user_overrides("runner_a", today - timedelta(days=10), today + timedelta(days=30))
+                with self.db.connect() as conn:
+                    for table in ("activities", "wellness_daily", "planned_workouts"):
+                        conn.execute(f"DELETE FROM {table} WHERE athlete_id = 'runner_a'")
+                self.history(today, run_today=bool(i % 2))
+                self.agree(today, 30)  # planned today, or already done
+                self.agree(today + timedelta(days=1), 60)
+                self.assertEqual(self.plan(today)[today + timedelta(days=1)], ("LONG_RUN", 60))
+                self.illness_signal(today)
+                self.assertEqual(self.plan(today, locked=True)[today + timedelta(days=1)], ("LONG_RUN", 60))
+                self.agree(today + timedelta(days=1), 90)
+                self.assertEqual(self.plan(today)[today + timedelta(days=1)], ("LONG_RUN", 90))
+
+    def test_frozen_week_adds_the_missing_run_only(self) -> None:
+        wednesday = date(2027, 3, 3)
+        thursday = wednesday + timedelta(days=1)
+        self.history(wednesday)
+        self.plan(wednesday)
+        self.service.db.replace_future_plan("runner_a", thursday, thursday, [])
+        sunday = wednesday + timedelta(days=4)
+        before = {w.scheduled_date: w.workout_id for w in self.db.list_planned_workouts("runner_a", wednesday, sunday)}
+        self.assertTrue(before)
+        self.agree(thursday, 90)
+        self.illness_signal(wednesday)
+        self.assertEqual(self.plan(wednesday, locked=True)[thursday], ("LONG_RUN", 90))
+        after = {w.scheduled_date: w.workout_id for w in self.db.list_planned_workouts("runner_a", wednesday, sunday)}
+        added = after.pop(thursday)
+        self.assertEqual(after, before)
+        self.plan(wednesday, locked=True)
+        self.assertEqual(self.db.get_workout_for_date("runner_a", thursday).workout_id, added)  # not replaced at every sync
+
+    def test_an_unplanned_day_gets_a_reason(self) -> None:
+        self.history(TODAY)
+        self.save()
+        self.assertIn("ziek gemeld", self.act("readiness", sick="1"))
+        self.assertIsNone(self.tomorrow())
+        for msg in (self.save(), self.act("recalc")):
+            self.assertIn("niet gepland", msg.lower())
+            self.assertIn("ziek gemeld", msg)
+        self.add_run("now", days_ago=0)
+        self.assertIn("al gelopen", self.act("day_quick_edit", target_date=TODAY, **self.FORM))
+
+    def test_a_report_elsewhere_names_the_lost_day_too(self) -> None:
+        self.history(TODAY)
+        lost = f"Niet gepland op {self.TOMORROW:%d-%m}: je hebt je ziek gemeld"
+        self.save()
+        self.assertIn(lost, CoachService(self.service).handle_message(self.athlete(), "Ik ben ziek", use_agy=False).text)
+        self.assertIn(lost, ClaudeCoach(self.service)._run_tool("runner_a", "log_readiness", {"soreness": 0, "sick": True}))
+        out = io.StringIO()
+        with patch.object(sys, "argv", ["cli.py", "readiness", "runner_a", "--sick"]), patch("cli.RunCoachService", return_value=self.service), \
+             patch("cli.get_settings", return_value=self.settings), redirect_stdout(out):
+            cli.main()
+        self.assertIn(lost, out.getvalue())
+        with patch.object(self.service, "unplanned_note", return_value=" " + lost):  # after a hard run the planner itself decides
+            self.assertIn(lost, TelegramCoachBot(self.service).handle_callback(f"rpe|runner_a|{TODAY}|9")[1])
 
 
 class PlanActionTests(WebTestCase):

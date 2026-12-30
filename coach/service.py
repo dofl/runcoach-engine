@@ -425,7 +425,7 @@ class CoachService:
             )
             return CoachReply(
                 text=(
-                    f"🩺 Genoteerd (blessurerisico nu {int(snap.injury_risk * 100)}% — {snap.risk_band}). {extra}\n\n"
+                    f"🩺 Genoteerd (blessurerisico nu {int(snap.injury_risk * 100)}% — {snap.risk_band}). {extra}{self.service.unplanned_note(athlete.athlete_id)}\n\n"
                     + self.format_week_overview(athlete, today)
                 ),
                 parse_markdown=True,

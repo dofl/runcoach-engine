@@ -15,6 +15,30 @@ log = logging.getLogger("runcoach.web.plan")
 plan_bp = Blueprint("plan", __name__)
 
 
+def _day_result(aid: str, td: date, flash: str) -> str:
+    """The message after saving a day: what really happened, plus what the runner should know."""
+    svc = get_service()
+    problem = svc.unplanned_reason(aid, td)
+    if problem:
+        return f"Je instelling voor {td.strftime('%d-%m')} is opgeslagen, maar de training is niet gepland zoals je vroeg: {problem}."
+    ov = svc.db.list_day_overrides(aid, td, td).get(td)
+    w = svc.db.get_workout_for_date(aid, td)
+    if not w or w.status != "planned":
+        return flash
+    if ov and ov.min_minutes and not ov.blocked:
+        longest = float(svc.get_snapshot(aid).recent_longest_min_30d or 0.0)
+        if ov.min_minutes > max(30.0, longest * 1.1):
+            flash += f" Let op: {ov.min_minutes} min is een flinke stap; je langste run van de laatste 30 dagen was {longest:.0f} min."
+    cause = svc.rest_cause(aid, td) if ov and not ov.blocked else ""
+    if cause:
+        flash += f" Let op: {cause}. Inkorten of overslaan is verstandig."
+    return flash
+
+
+def _unplanned_note(aid: str) -> str:
+    return get_service().unplanned_note(aid)
+
+
 def _auth_action():
     user = current_user()
     if not user:
@@ -29,8 +53,10 @@ def recalc():
     if err is not None:
         return err
     try:
-        get_service().recalculate_plan(aid)
-        return see_other(f"/?athlete={aid}&tab=plan&msg=14-daags+schema+herberekend!")
+        svc = get_service()
+        svc.recalculate_plan(aid)
+        msg = "14-daags schema herberekend!" + _unplanned_note(aid)
+        return see_other(f"/?athlete={aid}&tab=plan&msg={quote_plus(msg)}")
     except Exception as exc:
         log.warning("Action /actions/recalc failed for %s: %s", aid, exc)
         return see_other(f"/?athlete={aid}&tab={tab}&msg=Er+ging+iets+mis+bij+het+opslaan.+Probeer+het+opnieuw.")
@@ -440,6 +466,7 @@ def day_quick_edit():
                         )
                     svc.set_joint_run_day(aid, partner_obj.athlete_id, td, enabled=True)
                     flash = f"Samenloopdag met {partner_obj.name} op {td.strftime('%d-%m')} ingesteld; beide schema's gesynchroniseerd!"
+                    flash = _day_result(aid, td, flash)
                     return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(flash)}")
                 should_disable_joint = bool(
                     cur_joint_partner
@@ -465,6 +492,7 @@ def day_quick_edit():
                     )
                     svc.set_joint_run_day(aid, cur_joint_partner, td, enabled=True)
                     flash = f"Instellingen voor samenloopdag op {td.strftime('%d-%m')} opgeslagen en gesynchroniseerd!"
+                    flash = _day_result(aid, td, flash)
                     return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(flash)}")
 
                 if run_st == "default" and max_m is None and min_m is None and req_wt is None:
@@ -585,11 +613,8 @@ def day_quick_edit():
                     flash = f"Samenloopdag en uitzonderingen op {td.strftime('%d-%m')} hersteld naar standaard!"
                     return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(flash)}")
                 flash = f"Uitzonderingen op {td.strftime('%d-%m')} hersteld naar standaard!"
-            _, snap, _ = svc.recalculate_plan(aid, fetch_weather=False, sync_external_calendar=False)
-            new_ov = svc.db.list_day_overrides(aid, td, td).get(td)
-            longest = float(snap.recent_longest_min_30d or 0.0)
-            if op == "save_day_settings" and new_ov and new_ov.min_minutes and new_ov.min_minutes > max(30.0, longest * 1.1):
-                flash += f" Let op: {new_ov.min_minutes} min is een flinke stap; je langste run van de laatste 30 dagen was {longest:.0f} min."
+            svc.recalculate_plan(aid, fetch_weather=False, sync_external_calendar=False)
+            flash = _day_result(aid, td, flash)
         return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(flash)}")
     except Exception as exc:
         log.warning("Action /actions/day_quick_edit failed for %s: %s", aid, exc)
@@ -682,7 +707,8 @@ def readiness():
             sick=("sick" in form),
             note=(form.get("note") or ""),
         )
-        return see_other(f"/?athlete={aid}&tab=plan&msg=Readiness+verwerkt+en+schema+aangepast.")
+        msg = "Readiness verwerkt en schema aangepast." + _unplanned_note(aid)
+        return see_other(f"/?athlete={aid}&tab=plan&msg={quote_plus(msg)}")
     except Exception as exc:
         log.warning("Action /actions/readiness failed for %s: %s", aid, exc)
         return see_other(f"/?athlete={aid}&tab={tab}&msg=Er+ging+iets+mis+bij+het+opslaan.+Probeer+het+opnieuw.")
