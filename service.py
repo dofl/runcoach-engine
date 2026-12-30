@@ -11,6 +11,7 @@ import re
 import threading
 from typing import IO, Iterator
 
+from accounts import MAX_NAME_LENGTH, AccountsMixin, clean_name  # noqa: F401  (MAX_NAME_LENGTH: for the web forms)
 from config import Settings, get_settings
 from db.auth import name_key
 from db import Database
@@ -49,8 +50,6 @@ from models import (
 
 logger = logging.getLogger(__name__)
 
-MAX_NAME_LENGTH = 40
-
 
 def _day_nl(day: date) -> str:
     return f"{WEEKDAY_NL[WEEKDAY_CODES[day.weekday()]]} {day.strftime('%d-%m')}"
@@ -66,7 +65,7 @@ def _replace_name(item: PlannedWorkout | WorkoutStep, old: str, new: str) -> Non
         _replace_name(step, old, new)
 
 
-class RunCoachService(DeletionMixin, JointNoticeMixin):
+class RunCoachService(AccountsMixin, DeletionMixin, JointNoticeMixin):
     def __init__(self, db: Database | None = None, settings: Settings | None = None):
         self.settings = settings or get_settings()
         self.db = db or Database(self.settings.db_path)
@@ -605,20 +604,14 @@ class RunCoachService(DeletionMixin, JointNoticeMixin):
 
         Raises ValueError with a Dutch message when the name is not usable.
         """
-        # One line without invisible characters, so a name cannot break a message or calendar file
-        name = "".join(c for c in " ".join(raw_name.split()) if c.isprintable()).strip()
-        if not name:
-            raise ValueError("Vul een naam in.")
-        if len(name) > MAX_NAME_LENGTH:
-            raise ValueError(f"Deze naam is te lang. Gebruik maximaal {MAX_NAME_LENGTH} tekens.")
-        if any(c in name for c in ":()*`"):  # these have a meaning in joint run titles and chat messages
-            raise ValueError("Gebruik geen haakjes, dubbele punt, sterretje of ` in de naam.")
-        with self._lock_for(athlete_id), self._process_lock(athlete_id):
+        name = clean_name(raw_name)
+        with self._lock_for("_names"), self._process_lock("_names"), self._lock_for(athlete_id), self._process_lock(athlete_id):
             athlete = self.db.get_athlete(athlete_id)
             if not athlete:
                 raise ValueError("Deze loper bestaat niet.")
             if athlete.name == name:
                 return name
+            self.check_name_free(name, athlete_id)
             old_name, athlete.name = athlete.name, name
             self.db.upsert_athlete(athlete)
 

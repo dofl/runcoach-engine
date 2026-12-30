@@ -43,7 +43,7 @@ random ones are written to `/app/data/initial_credentials.txt`:
 
 ```bash
 docker compose exec web cat data/initial_credentials.txt
-docker compose exec web python cli.py set-password runner_a '<new password>'
+docker compose exec web python cli.py set-password '<name>' '<new password>'
 ```
 
 Backup (consistent while running). Make one before upgrading and before deleting a user at Settings > Beheer: deleting cannot be undone. A backup still holds deleted users, and the Garmin tokens in `data/garmin/` are not part of it:
@@ -65,7 +65,7 @@ docker compose cp web:/app/data/backup.db ./runcoach-backup.db
   Tunnel straight to RunCoach is fine), so a stranger's wrong passwords can block your login for up to 10 minutes. Set it only when RunCoach cannot be reached around Cloudflare.
 - Two proxies behind each other, or a proxy with a public address: set `RUNCOACH_CLIENT_IP_HEADER` to a header
   that your proxy overwrites with the visitor's address (for example `X-Real-IP`).
-- A username with 30 wrong passwords in 10 minutes gets only 3 tries per address. It is never closed completely.
+- A user (name and older usernames count together) with 30 wrong passwords in 10 minutes gets only 3 tries per address. It is never closed completely.
 - Web Push (PWA notifications) only works over HTTPS.
 
 ## Updating

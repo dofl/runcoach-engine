@@ -16,6 +16,7 @@ from typing import Any
 
 import requests
 
+from db.auth import name_key
 from coach.guard import is_blocked_off_topic_request
 from coach.service import CoachService
 from config import Settings
@@ -337,15 +338,18 @@ class TelegramCoachBot:
                 return ("⛔ Deze chat heeft geen toegang tot RunCoach.", None, False)
 
         if not is_web and low.startswith("/koppel"):
-            parts = low.split()
+            parts = clean.split(maxsplit=1)
             if len(parts) < 2:
                 if self.bound_athlete_id:
                     aid = self.bound_athlete_id
                 else:
-                    names = ", ".join(a.athlete_id for a in self.service.db.list_athletes())
+                    names = ", ".join(a.name for a in self.service.db.list_athletes())
                     return (f"Gebruik: /koppel <naam> (beschikbaar: {names})", None, False)
             else:
-                aid = parts[1]
+                aid = parts[1].strip().lower()  # a name (or the old id)
+                if not self.service.db.get_athlete(aid):
+                    named = [a.athlete_id for a in self.service.db.list_athletes() if name_key(a.name) == name_key(parts[1])]
+                    aid = named[0] if len(named) == 1 else aid
             if self.bound_athlete_id and aid != self.bound_athlete_id:
                 return (
                     f"⛔ Deze persoonlijke bot hoort bij profiel '{self.bound_athlete_id}'.",
@@ -376,7 +380,7 @@ class TelegramCoachBot:
                         self.service.db.upsert_athlete(bound_a)
                 athlete = bound_a
         if not athlete:
-            names = ", ".join(a.athlete_id for a in self.service.db.list_athletes())
+            names = ", ".join(a.name for a in self.service.db.list_athletes())
             return (
                 f"Welkom bij RunCoach! 🏃\n"
                 f"Koppel eerst je profiel met `/koppel <naam>` (beschikbaar: {names}).\n"

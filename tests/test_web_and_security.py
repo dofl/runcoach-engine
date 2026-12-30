@@ -518,7 +518,7 @@ class WebAndSecurityTests(RunCoachTestCase):
                 body = r.read().decode("utf-8")
                 self.assertEqual(r.status, 200)
                 self.assertIn("Garmin Forerunner 165", body)
-                self.assertIn("Ingelogd als <strong>runner_b</strong>", body)
+                self.assertIn("Ingelogd als <strong>Runner B</strong>", body)
 
             try:
                 op_evi.open(f"{base}/api/athletes/runner_a/plan")
@@ -533,7 +533,7 @@ class WebAndSecurityTests(RunCoachTestCase):
             with op_max.open(Request(f"{base}/login", data=login_max)) as r:
                 body = r.read().decode("utf-8")
                 self.assertEqual(r.status, 200)
-                self.assertIn("Ingelogd als <strong>runner_a</strong>", body)
+                self.assertIn("Ingelogd als <strong>Runner A</strong>", body)
 
             with op_max.open(f"{base}/api/athletes/runner_b/plan") as r:
                 data = json.loads(r.read().decode("utf-8"))

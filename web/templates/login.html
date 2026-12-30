@@ -34,8 +34,8 @@
         <div class="login-err">{{ error_msg }}</div>
         {% endif %}
         <form method="post" action="/login">
-          <label class="fld" for="username">Gebruikersnaam</label>
-          <input id="username" name="username" type="text" autocomplete="username" required autofocus placeholder="{{ username_placeholder }}">
+          <label class="fld" for="username">Naam</label>
+          <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus placeholder="Je naam">
           <label class="fld" for="password">Wachtwoord</label>
           <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="Wachtwoord">
           <button class="btn btn-navy btn-block" type="submit" style="margin-top:18px">Inloggen</button>

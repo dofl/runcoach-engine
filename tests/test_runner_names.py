@@ -147,9 +147,9 @@ class RunnerNameTests(RunCoachTestCase):
         object.__setattr__(settings, "login_quick_users", (("runner_a", "Etiket A"), ("runner_b", "Etiket B"), ("weg", "Etiket C")))
         self.rename("Loper Twee")
         page = self.page(self.app.test_client(), "/login")
-        self.assertIn('data-quick-user="runner_b">Loper Twee</button>', page)
+        self.assertIn('data-quick-user="Loper Twee">Loper Twee</button>', page)
         self.assertIn(">Etiket A</button>", page)  # name never changed: the configured label stays
-        self.assertIn(">Etiket C</button>", page)
+        self.assertNotIn("Etiket C", page)  # this username does not exist
         object.__setattr__(settings, "login_quick_users", ())
         self.assertNotIn("Loper Twee", self.page(self.app.test_client(), "/login"))
 

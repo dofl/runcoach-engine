@@ -313,10 +313,10 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None
         print(f"OK: doel {args.goal_type} ingesteld (race_date={args.race_date or 'geen'})")
     elif args.cmd == "set-password":
         svc = RunCoachService()
-        u = svc.db.get_user(args.username)
-        if not u:
-            sys.exit(f"Onbekende gebruiker: {args.username}")
-        svc.db.upsert_user(args.username, u["athlete_id"], args.password, is_admin=bool(u["is_admin"]))
+        runners = {u["athlete_id"] for u in svc.db.login_accounts(args.username)}
+        if len(runners) != 1:
+            sys.exit(f"Onbekende gebruiker: {args.username}" if not runners else "Meer gebruikers met deze naam: gebruik de oude gebruikersnaam.")
+        svc.db.set_password(runners.pop(), args.password)
         print(f"OK: wachtwoord bijgewerkt voor gebruiker '{args.username}'")
     elif args.cmd == "weekly-plan":
         cmd_weekly_plan(args)
@@ -459,7 +459,7 @@ def main() -> None:
     p_goal.add_argument("--race-name", default="")
 
     p_pw = sub.add_parser("set-password", help="Set web login password for a user")
-    p_pw.add_argument("username")
+    p_pw.add_argument("username", metavar="name", help="The user's name (quote it when it has spaces)")
     p_pw.add_argument("password")
 
     p_rt = sub.add_parser("route", help="Generate automated running routes for a planned workout")

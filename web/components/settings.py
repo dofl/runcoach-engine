@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from coach.connection import MODELS, connection
+from db.auth import name_key
 from engine.audit import load_latest_audit
 from integrations.garmin_archive import MAX_UPLOAD_BYTES, MB
 from models import Athlete
@@ -40,16 +42,13 @@ def _confirm(pop: str, button: str, button_class: str, title: str, body: str, ac
             </div>"""
 
 
-def _user_block(aid: str, runner: Athlete, logins: list[dict], own: bool) -> str:
-    """One user on the admin page: name, login names, on or off, new password and delete (`aid`: escaped id of the runner on screen)."""
+def _user_block(aid: str, runner: Athlete, logins: list[dict], own: bool, double: bool) -> str:
+    """One user on the admin page: name, on or off, a new password and delete (`aid`: escaped id of the runner on screen)."""
     rid, name = esc(runner.athlete_id), esc(runner.name)
     pills = f"<span class='pill {'pill-green' if runner.active else 'pill-neutral'}'>{'Staat aan' if runner.active else 'Staat uit'}</span>"
     if any(u["is_admin"] for u in logins):
         pills += "<span class='pill pill-navy'>Beheerder</span>"
     notes, buttons, switch = [], "", ""
-    if logins:
-        names = " of ".join(f"<strong>{esc(u['username'])}</strong>" for u in logins)
-        notes.append(f"Inloggen met {names}.")
     if own:
         pills += "<span class='pill pill-neutral'>Jij</span>"
     else:
@@ -76,10 +75,19 @@ def _user_block(aid: str, runner: Athlete, logins: list[dict], own: bool) -> str
             notes.append("Nog geen wachtwoord gegeven.")
         elif "temporary" in states:
             notes.append("Moet bij het inloggen nog een eigen wachtwoord kiezen.")
+    # Older usernames keep working; a new user's internal one is not shown
+    older = [
+        u["username"] for u in logins
+        if name_key(u["username"]) != name_key(runner.name) and not re.fullmatch(r"u[0-9a-f]{10}", u["username"])
+    ]
+    if older:
+        notes.append("Inloggen kan ook nog met " + " of ".join(f"<strong>{esc(u)}</strong>" for u in older) + ".")
+    if double:
+        notes.append("<strong>Deze naam komt twee keer voor. Geef een van de twee een andere naam.</strong>")
     note = f"<p class='muted' style='font-size:12.5px;margin:6px 0 0'>{' '.join(notes)}</p>" if notes else ""
     return f"""<div style="padding:14px 0;border-top:1px solid var(--border)">
           <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px"><strong style="overflow-wrap:anywhere">{name}</strong>{pills}{switch}</div>
-          <div class="fld">Naam</div>
+          <div class="fld">Naam (hiermee logt deze gebruiker in)</div>
           {_name_form(aid, runner)}
           {note}{buttons}
         </div>"""
@@ -345,14 +353,18 @@ def render_settings_view(
             audit_body = "<p class='card-sub'>Nog geen audit uitgevoerd. Draait automatisch elke zondag om 20:00.</p>"
 
         logins = service.db.list_users()
+        counts = Counter(name_key(a.name) for a in runners)
         user_blocks = "".join(
-            _user_block(aid, a, [u for u in logins if u["athlete_id"] == a.athlete_id], own=a.athlete_id == session_user["athlete_id"])
-            for a in runners
+            _user_block(
+                aid, a, [u for u in logins if u["athlete_id"] == a.athlete_id],
+                own=a.athlete_id == session_user["athlete_id"], double=counts[name_key(a.name)] > 1,
+            )
+            for a in sorted(runners, key=lambda a: name_key(a.name))
         )
         runners_card = f"""
         <div class="card">
           <h2 class="card-title">Gebruikers</h2>
-          <p class="card-sub" style="margin-bottom:10px">Elke gebruiker heeft een eigen login, een eigen schema en een eigen horloge. Als beheerder kun je de gegevens van alle gebruikers zien en aanpassen.</p>
+          <p class="card-sub" style="margin-bottom:10px">Elke gebruiker logt in met zijn eigen naam en heeft een eigen schema en horloge. Als beheerder kun je de gegevens van alle gebruikers zien en aanpassen.</p>
           <p class="card-sub" style="margin-bottom:10px">Staat een gebruiker uit, dan kan die niet inloggen en verdwijnt samen hardlopen. De gegevens blijven bewaard.{login_note}</p>
           {user_blocks}
           <p class="muted" style="font-size:12.5px;margin:0">Je eigen wachtwoord wijzig je bij <a data-set-section="account" href="/?athlete={aid}&amp;tab=settings&amp;section=account">Account</a>.</p>
@@ -616,10 +628,11 @@ def render_settings_view(
     own_name_card = "" if is_admin else f"""
       <div class="card">
         <h2 class="card-title">Jouw naam</h2>
-        <p class="card-sub" style="margin-bottom:10px">Zo heet je in de app en in berichten.{login_note}</p>
+        <p class="card-sub" style="margin-bottom:10px">Zo heet je in de app en in berichten. Met deze naam log je ook in.{login_note}</p>
         {_name_form(aid, athlete)}
       </div>
 """
+    own = service.db.get_athlete(session_user["athlete_id"])
     account_page = f"""
       <div class="card">
         <div class="card-head">
@@ -646,7 +659,7 @@ def render_settings_view(
         <div class="card-head">
           <div>
             <h2 class="card-title">Wachtwoord</h2>
-            <p class="card-sub">Ingelogd als <strong>{esc(session_user['username'])}</strong></p>
+            <p class="card-sub">Ingelogd als <strong>{esc(own.name if own else "")}</strong></p>
           </div>
         </div>
           <form method="post" action="/actions/change_password">
