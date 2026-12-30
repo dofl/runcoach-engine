@@ -6,10 +6,20 @@ import re
 
 from engine.audit import load_latest_audit
 from models import Athlete
-from service import RunCoachService
+from service import MAX_NAME_LENGTH, RunCoachService
 from web.components import esc
 from web.components.planning import render_training_settings
 from web.icons import icon
+
+
+def _name_form(aid: str, runner: Athlete) -> str:
+    """Name field with its own save button (`aid`: escaped id of the runner on screen)."""
+    return f"""<form method="post" action="/actions/runner_name" style="display:flex;align-items:center;gap:8px;flex:1 1 230px;min-width:0;margin:0">
+              <input type="hidden" name="athlete_id" value="{aid}">
+              <input type="hidden" name="runner_id" value="{esc(runner.athlete_id)}">
+              <input type="text" name="name" value="{esc(runner.name)}" maxlength="{MAX_NAME_LENGTH}" required autocomplete="off" aria-label="Naam" style="flex:1;min-width:0">
+              <button class="btn btn-primary btn-sm" type="submit">Opslaan</button>
+            </form>"""
 
 
 def render_settings_view(
@@ -194,12 +204,15 @@ def render_settings_view(
           </form>"""
 
     runners_card = admin_card = strava_card = ""
+    login_note = " De naam staat ook op de knop van de inlogpagina." if service.settings.login_quick_users else ""
     if is_admin:
+        runners = service.db.list_athletes()
+        names = {a.athlete_id: a.name for a in runners}
         latest_audit = load_latest_audit()
         if latest_audit:
             f_lines = "".join(
                 f"<div style='padding:10px 12px;background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;margin-bottom:8px;font-size:13.5px'>"
-                f"<strong>{esc(ar['name'])}</strong> <span class='tnum' style='color:var(--text-3)'>(ACWR {ar['acwr']:.2f}, {esc(ar['risk_band'])})</span> — "
+                f"<strong>{esc(names.get(ar.get('athlete_id'), ar['name']))}</strong> <span class='tnum' style='color:var(--text-3)'>(ACWR {ar['acwr']:.2f}, {esc(ar['risk_band'])})</span> — "
                 f"{esc('; '.join(f['message'] for f in ar.get('findings', [])))}</div>"
                 for ar in latest_audit.get("athletes", [])
             )
@@ -217,7 +230,7 @@ def render_settings_view(
             audit_body = "<p class='card-sub'>Nog geen audit uitgevoerd. Draait automatisch elke zondag om 20:00.</p>"
 
         runner_rows = ""
-        for a in service.db.list_athletes():
+        for a in runners:
             own = a.athlete_id == session_user["athlete_id"]
             action = (
                 "<span class='pill pill-neutral'>Jij</span>"
@@ -228,15 +241,16 @@ def render_settings_view(
                   <button class="btn btn-secondary btn-sm" type="submit" name="active" value="{0 if a.active else 1}">{'Uitzetten' if a.active else 'Aanzetten'}</button>
                 </form>"""
             )
-            state = "" if a.active else " <span class='muted'>(staat uit)</span>"
+            state = "" if a.active else "<span class='muted'>Staat uit</span>"
             runner_rows += (
-                "<div style='display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;"
-                f"border-top:1px solid var(--border)'><span><strong>{esc(a.name)}</strong>{state}</span>{action}</div>"
+                "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 0;"
+                f"border-top:1px solid var(--border)'>{_name_form(aid, a)}{state}{action}</div>"
             )
         runners_card = f"""
         <div class="card">
           <h2 class="card-title">Wie gebruiken deze app?</h2>
           <p class="card-sub" style="margin-bottom:10px">Loop je alleen, zet de andere loper dan uit. Samen hardlopen en het wisselen van loper verdwijnen dan. Gegevens blijven bewaard; je kunt de loper altijd weer aanzetten.</p>
+          <p class="card-sub" style="margin-bottom:10px">Pas hier de namen aan.{login_note}</p>
           {runner_rows}
         </div>
 """
@@ -447,7 +461,14 @@ def render_settings_view(
         </form>
       </div>
       {strava_card}"""
-    account_page = f"""
+    own_name_card = "" if is_admin else f"""
+      <div class="card">
+        <h2 class="card-title">Jouw naam</h2>
+        <p class="card-sub" style="margin-bottom:10px">Zo heet je in de app en in berichten.{login_note}</p>
+        {_name_form(aid, athlete)}
+      </div>
+"""
+    account_page = f"""{own_name_card}
       <div class="card">
         <div class="card-head">
           <div>

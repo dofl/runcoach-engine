@@ -248,6 +248,10 @@ p { margin: 0; }
   border-radius: 999px;
 }
 .ath-sw-link {
+  max-width: 110px;  /* a long name may not push the buttons off the screen */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 4px 12px;
   border-radius: 999px;
   font-size: 12.5px;
@@ -323,6 +327,7 @@ p { margin: 0; }
   align-items: center;
   gap: 7px;
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-3);
@@ -350,6 +355,7 @@ p { margin: 0; }
   .topbar-inner { padding: 0 12px; height: 54px; gap: 6px; }
   .subbar-inner { padding: 10px 12px; gap: 8px; }
   .theme-lbl-txt { display: none; }
+  .ath-sw-link { max-width: 79px; padding: 4px 9px; }
   .page-wrap { padding: 14px 12px 92px; }
   .page-h1 { font-size: 18px; }
 
@@ -1798,7 +1804,8 @@ tbody tr:hover { background: var(--surface-alt); }
   background: var(--red-soft); border: 1px solid var(--red-border); color: var(--red-text);
   padding: 10px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; margin-bottom: 14px;
 }
-.quick-users { display: flex; gap: 8px; margin-top: 14px; }
+.quick-users { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.quick-users .btn { min-width: 0; max-width: 100%; height: auto; min-height: 32px; padding-block: 6px; white-space: normal; overflow-wrap: anywhere; }
 
 /* ---------- Joint Run ("Samenloopdag") Controls & Badges ---------- */
 .tao-joint-toggle {

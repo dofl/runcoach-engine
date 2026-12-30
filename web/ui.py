@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from urllib.parse import urlparse
 
 from config import Settings
+from db import Database
 from engine.adherence import match_activities_to_planned
 from service import RunCoachService
 from web.analytics import compute_fitness_timeseries, compute_weekly_duration_bars
@@ -121,8 +122,19 @@ def build_calendar_window_json(
     )
 
 
-def render_login_page(error_msg: str = "", settings: Settings | None = None) -> str:
+def _login_label(db: Database, username: str, label: str) -> str:
+    """The runner's own name on the login button; the configured label as long as nobody changed the demo name."""
+    user = db.get_user(username)
+    athlete = db.get_athlete(user["athlete_id"]) if user else None
+    if not athlete or athlete.name == athlete.athlete_id.replace("_", " ").title():
+        return label
+    return athlete.name
+
+
+def render_login_page(error_msg: str = "", settings: Settings | None = None, db: Database | None = None) -> str:
     quick_users = settings.login_quick_users if settings else ()
+    if db:
+        quick_users = tuple((u, _login_label(db, u, label)) for u, label in quick_users)
     if quick_users:
         placeholder = " of ".join(u for u, _ in quick_users[:2])
     else:
