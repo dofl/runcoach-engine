@@ -417,6 +417,7 @@ class CoachService:
                 sleep_quality=intent.params["sleep_quality"],
                 sick=intent.params["sick"],
                 note=intent.params["note"],
+                keep_complaints=intent.params["soreness"] > 0,  # only "I feel great" cancels an earlier report
             )
             extra = (
                 "Neem vooral rust en forceer niets — ik heb extra herstel ingepland."

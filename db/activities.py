@@ -66,7 +66,7 @@ class ActivitiesMixin:
                     max_hr=excluded.max_hr,
                     elevation_gain_m=excluded.elevation_gain_m,
                     avg_cadence=excluded.avg_cadence,
-                    perceived_effort=excluded.perceived_effort,
+                    perceived_effort=COALESCE(activities.perceived_effort, excluded.perceived_effort),
                     trimp=excluded.trimp,
                     rtss=excluded.rtss,
                     training_load=excluded.training_load,
