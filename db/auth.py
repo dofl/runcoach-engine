@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import secrets
 import time
+import unicodedata
 
 from db.base import hash_password, verify_password
+
+
+def name_key(name: str) -> str:
+    """How a name is compared: capitals, extra spaces and the way an accent is typed make no difference."""
+    return " ".join(unicodedata.normalize("NFKC", name).split()).casefold()
 
 
 class AuthMixin:

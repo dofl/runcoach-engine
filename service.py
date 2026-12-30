@@ -11,6 +11,7 @@ import threading
 from typing import Iterator
 
 from config import Settings, get_settings
+from db.auth import name_key
 from db import Database
 from engine.external_sport import get_match_minutes_for_date
 from engine.joint_run import align_joint_workout_pair
@@ -37,9 +38,14 @@ from models import (
     WeatherDay,
     WellnessDay,
     WorkoutStep,
+    WEEKDAY_NL,
 )
 
 MAX_NAME_LENGTH = 40
+
+
+def _day_nl(day: date) -> str:
+    return f"{WEEKDAY_NL[WEEKDAY_CODES[day.weekday()]]} {day.strftime('%d-%m')}"
 
 
 def _replace_name(item: PlannedWorkout | WorkoutStep, old: str, new: str) -> None:
@@ -239,16 +245,12 @@ class RunCoachService:
         wellness_days = self.db.list_wellness(athlete_id, since=today - timedelta(days=90), until=today)
 
         # Pass joint-run awareness to optimizer so faster partner prefers Easy on joint days
-        all_joint_days = self.db.list_joint_run_days(today, end_date)
-        my_joint_dates: set[date] = set()
-        joint_is_faster = False
-        for jd, (pa, pb) in all_joint_days.items():
-            if athlete_id in (pa, pb):
-                my_joint_dates.add(jd)
-                partner_id = pb if athlete_id == pa else pa
-                partner_obj = self.db.get_athlete(partner_id)
-                if partner_obj and athlete.vdot > partner_obj.vdot + 0.5:
-                    joint_is_faster = True
+        my_joint = self.db.list_joint_run_days(today, end_date, athlete_id)
+        my_joint_dates = set(my_joint)
+        joint_is_faster = any(
+            partner_obj and athlete.vdot > partner_obj.vdot + 0.5
+            for partner_obj in map(self.db.get_athlete, my_joint.values())
+        )
 
         workouts, snap, cal_notes = generate_adaptive_plan(
             athlete=athlete,
@@ -302,14 +304,11 @@ class RunCoachService:
 
         # Synchronize any Joint Run days ("Samenloopdagen") in [today, end_date] with partner
         joint_start = next_monday if frozen_cur_week else today
-        joint_days = self.db.list_joint_run_days(joint_start, end_date) if joint_start <= end_date else {}
+        joint_days = self.db.list_joint_run_days(joint_start, end_date, athlete_id)
         if joint_days:
             w_by_date = {w.scheduled_date: w for w in workouts}
             updated_list = False
-            for j_date, (pa, pb) in joint_days.items():
-                if athlete_id not in (pa, pb):
-                    continue
-                partner_id = pb if athlete_id == pa else pa
+            for j_date, partner_id in joint_days.items():
                 own_w = w_by_date.get(j_date)
                 partner = self.db.get_athlete(partner_id)
                 partner_w = self.db.get_workout_for_date(partner_id, j_date) if partner else None
@@ -417,12 +416,46 @@ class RunCoachService:
         """True when sleep and recovery come from a linked watch, so the athlete doesn't fill them in."""
         return bool(self.watch.readers(athlete))
 
-    def default_joint_partner(self, athlete_id: str) -> Athlete | None:
-        """Return the default active joint-run partner for `athlete_id` (if another active athlete exists)."""
-        for a in self.db.list_athletes(active_only=True):
-            if a.athlete_id != athlete_id:
-                return a
-        return None
+    def joint_partners(self, athlete_id: str) -> list[Athlete]:
+        """Everybody `athlete_id` can run together with: the other users that are switched on."""
+        return [a for a in self.db.list_athletes(active_only=True) if a.athlete_id != athlete_id]
+
+    def joint_refusal(self, athlete_id: str, partner_id: str, day: date) -> str:
+        """Why these two cannot run together on `day`; empty when they can."""
+        partner = self.db.get_athlete(partner_id)
+        if not partner or not partner.active or partner_id == athlete_id:
+            return "Kies met wie je wilt samenlopen."
+        other = self.db.get_joint_partner_for_date(partner_id, day)
+        if other and other != athlete_id:
+            return f"{partner.name} loopt op {_day_nl(day)} al samen met iemand anders."
+        return ""
+
+    def pick_joint_partner(
+        self, athlete_id: str, day: date, text: str = "", enabled: bool = True
+    ) -> tuple[Athlete | None, str]:
+        """The partner a chat message or command means; otherwise (None, question or answer for the user).
+
+        Cancelling is only ever about the partner of that day, and not when somebody else is named.
+        """
+        partners = self.joint_partners(athlete_id)
+        if not partners and enabled:
+            return None, "Geen samenloop-partner gevonden in RunCoach."
+        said = name_key(text)
+        named = [p for p in partners if re.search(rf"(?<!\w){re.escape(name_key(p.name))}(?!\w)", said)]
+        current = self.db.get_joint_partner_for_date(athlete_id, day)
+        if not enabled:
+            partner = self.db.get_athlete(current) if current else None
+            if not partner:
+                return None, f"Op {_day_nl(day)} staat geen samenloop. Er is niets geannuleerd."
+            if named and current not in [p.athlete_id for p in named]:
+                return None, (
+                    f"Op {_day_nl(day)} loop je samen met {partner.name}, niet met {named[0].name}. Er is niets geannuleerd."
+                )
+            return partner, ""
+        for found in (named, [p for p in partners if p.athlete_id == current], partners):
+            if len(found) == 1:
+                return found[0], ""
+        return None, "Met wie? Noem de naam: " + ", ".join(p.name for p in partners) + "."
 
     def rename_athlete(self, athlete_id: str, raw_name: str) -> str:
         """Give a runner another name; texts of planned joint runs that mention it are renewed.
@@ -448,10 +481,7 @@ class RunCoachService:
 
         # Only the texts change: a recalculation could move or drop runs of a week that is already set
         today = date.today()
-        for day, pair in self.db.list_joint_run_days(today, today + timedelta(days=60)).items():
-            if athlete_id not in pair:
-                continue
-            partner_id = pair[1] if pair[0] == athlete_id else pair[0]
+        for day, partner_id in self.db.list_joint_run_days(today, today + timedelta(days=60), athlete_id).items():
             ov = self.db.list_day_overrides(partner_id, day, day).get(day)
             if ov and ov.source == "joint":
                 ov.reason = f"Samenlopen met {name}"
@@ -467,6 +497,14 @@ class RunCoachService:
                     _replace_name(w, old_name, name)
                     self.db.upsert_planned_workout(w)
         return name
+
+    def _end_joint(self, day: date, athlete_id: str, partner_id: str) -> None:
+        """Remove the joint run of these two and the day choices it made."""
+        self.db.delete_joint_run_day(day, athlete_id)
+        for aid in (athlete_id, partner_id):
+            ov = self.db.list_day_overrides(aid, day, day).get(day)
+            if ov and ov.source == "joint":
+                self.db.delete_day_override(aid, day)
 
     def set_joint_run_day(
         self,
@@ -486,7 +524,14 @@ class RunCoachService:
             raise ValueError("Onbekende atleet of samenloop-partner")
 
         d_iso = target_date.isoformat()
+        current = self.db.get_joint_partner_for_date(athlete_id, target_date)
+        previous = None  # a partner who is swapped for this one
         if enabled:
+            if refusal := self.joint_refusal(athlete_id, partner_id, target_date):
+                raise ValueError(refusal)
+            if current and current != partner_id:
+                previous = current
+                self._end_joint(target_date, athlete_id, previous)
             self.db.set_joint_run_day(target_date, athlete_id, partner_id)
             for ath, other in ((a_obj, p_obj), (p_obj, a_obj)):
                 # If this date had a recurring football match, clear match override so joint run is scheduled
@@ -511,12 +556,8 @@ class RunCoachService:
                         source="joint",
                     )
                 )
-        else:
-            self.db.delete_joint_run_day(target_date)
-            for ath_id in (athlete_id, partner_id):
-                existing_ov = self.db.list_day_overrides(ath_id, target_date, target_date).get(target_date)
-                if existing_ov and existing_ov.source == "joint":
-                    self.db.delete_day_override(ath_id, target_date)
+        elif current == partner_id:  # never touch a joint run with somebody else
+            self._end_joint(target_date, athlete_id, partner_id)
 
         # Recalculate partner first (so partner's fresh plan exists in DB), then athlete (which aligns both!)
         # When disabling, push partner directly too since athlete recalc won't see target_date as a joint day anymore.
@@ -540,6 +581,11 @@ class RunCoachService:
                 self.routing.clear_routes_for_date(ath_id, target_date)
             except Exception:
                 pass
+        if previous:  # last: when this fails, the new pair is already complete
+            self.recalculate_plan(
+                previous, as_of=today, fetch_weather=False, sync_external_calendar=False, push_to_watch=push_to_watch
+            )
+            self.routing.clear_routes_for_date(previous, target_date)
         return (
             self.db.get_workout_for_date(athlete_id, target_date),
             self.db.get_workout_for_date(partner_id, target_date),
@@ -628,11 +674,8 @@ class RunCoachService:
         partner_id = self.db.get_joint_partner_for_date(athlete_id, target_date)
         if not partner_id:
             return None
-        self.db.delete_joint_run_day(target_date)
+        self._end_joint(target_date, athlete_id, partner_id)
         for aid in (athlete_id, partner_id):
-            ov = self.db.list_day_overrides(aid, target_date, target_date).get(target_date)
-            if ov and ov.source == "joint":
-                self.db.delete_day_override(aid, target_date)
             try:
                 self.routing.clear_routes_for_date(aid, target_date)
             except Exception:

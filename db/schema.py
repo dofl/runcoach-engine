@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 8
 
 SCHEMA_SQL = """
 PRAGMA journal_mode=WAL;
@@ -218,11 +218,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     FOREIGN KEY (username) REFERENCES users(username) ON DELETE CASCADE
 );
 
+-- One row per pair; db/workouts.py keeps every runner in at most one pair per day
 CREATE TABLE IF NOT EXISTS joint_run_days (
-    run_date TEXT PRIMARY KEY,
+    run_date TEXT NOT NULL,
     partner_a TEXT NOT NULL,
     partner_b TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (run_date, partner_a)
 );
 
 CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -329,6 +331,11 @@ def _missing_columns(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
     return [(t, c, d) for t, c, d in _COLUMN_MIGRATIONS if columns[t] and c not in columns[t]]
 
 
+def _one_joint_run_a_day(conn: sqlite3.Connection) -> bool:
+    """True for the old joint_run_days table, keyed on the date alone."""
+    return [row["name"] for row in conn.execute("PRAGMA table_info(joint_run_days)") if row["pk"]] == ["run_date"]
+
+
 def apply_migrations(conn: sqlite3.Connection) -> None:
     """Create schema if absent and apply idempotent versioned migrations."""
     conn.execute("PRAGMA journal_mode = WAL")
@@ -341,5 +348,17 @@ def apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("BEGIN IMMEDIATE")  # one process at a time: web, bot and scheduler start together
         for table, column, col_def in _missing_columns(conn):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+    # One joint run per day for everyone -> one per pair. Decided by the table itself, not by user_version
+    if _one_joint_run_a_day(conn):
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        if _one_joint_run_a_day(conn):  # another process may just have done it
+            conn.execute("ALTER TABLE joint_run_days RENAME TO joint_run_days_old")
+            conn.execute(
+                "CREATE TABLE joint_run_days (run_date TEXT NOT NULL, partner_a TEXT NOT NULL, partner_b TEXT NOT NULL,"
+                " created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (run_date, partner_a))"
+            )
+            conn.execute("INSERT INTO joint_run_days SELECT run_date, partner_a, partner_b, created_at FROM joint_run_days_old")
+            conn.execute("DROP TABLE joint_run_days_old")
     if int(conn.execute("PRAGMA user_version").fetchone()[0]) < SCHEMA_VERSION:
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

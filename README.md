@@ -25,6 +25,8 @@ On first start, `db.py` creates `data/runcoach.db` and seeds `runner_a` (admin) 
 .venv/bin/python cli.py set-password runner_a <password>
 ```
 
+With more than two runners you choose with whom to run (`cli.py joint <runner> <date> --with <name>`), and several pairs can run on one day. This changes the joint-run table: back up the database before upgrading (see [docs/DOCKER.md](docs/DOCKER.md)); an older version can't use the upgraded database.
+
 ## Docker
 
 See [docs/DOCKER.md](docs/DOCKER.md): `cp .env.example .env && docker compose up -d --build` starts the web app plus a scheduler for sync, weekly plan, briefings and audit.

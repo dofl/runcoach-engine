@@ -105,9 +105,8 @@ def runner_active():
     runner.active = request.form.get("active") == "1"
     if not runner.active:
         today = date.today()
-        for d, (a, b) in svc.db.list_joint_run_days(today, today + timedelta(days=60)).items():
-            if runner.athlete_id in (a, b):
-                svc.set_joint_run_day(a, b, d, enabled=False)
+        for d, other in svc.db.list_joint_run_days(today, today + timedelta(days=60), runner.athlete_id).items():
+            svc.set_joint_run_day(*sorted((runner.athlete_id, other)), d, enabled=False)
         svc.db.delete_athlete_sessions(runner.athlete_id)
         fresh = svc.db.get_athlete(runner.athlete_id) or runner
         fresh.active = False
@@ -444,6 +443,17 @@ def day_quick_edit():
         if athlete:
             ext = athlete.preferences.external_sport
             if op == "save_day_settings":
+                partner_obj = None
+                if "joint_run" in form or svc.db.get_joint_partner_for_date(aid, td):
+                    # Who is meant: the choice in the form, else the partner of that day, else the only other user
+                    others = svc.joint_partners(aid)
+                    chosen = form.get("joint_with") or svc.db.get_joint_partner_for_date(aid, td)
+                    chosen = chosen or (others[0].athlete_id if len(others) == 1 else "")
+                    partner_obj = svc.db.get_athlete(chosen) if chosen else None
+                    wanted = "joint_run" in form and form.get("run_setting") != "blocked" and form.get("match_setting") not in ("45", "90")
+                    if wanted and others:  # nothing is saved when it cannot be done
+                        if refusal := svc.joint_refusal(aid, chosen, td):
+                            return see_other(f"/?athlete={aid}&tab={ret_tab}&msg={quote_plus(refusal)}")
                 run_st = (form.get("run_setting") or "default").strip()
                 raw_m = (form.get("max_minutes") or "").strip()
                 max_m = max(15, min(180, int(raw_m))) if raw_m.isdigit() else None
@@ -474,8 +484,6 @@ def day_quick_edit():
                 has_joint_toggle = "has_joint_toggle" in form
                 want_joint = "joint_run" in form and run_st != "blocked" and match_st not in ("45", "90")
                 cur_joint_partner = svc.db.get_joint_partner_for_date(aid, td)
-                other_athletes = [a for a in svc.db.list_athletes(active_only=True) if a.athlete_id != aid]
-                partner_obj = other_athletes[0] if other_athletes else None
 
                 if match_st in ("45", "90") and run_st == "preferred":
                     run_st = "default"

@@ -31,6 +31,7 @@ from web.components import (
     render_steps_list,
     render_workout_actions,
 )
+from web.components.joint import JointChoices, joint_controls
 from web.components.route_card import render_route_box
 from web.icons import icon
 
@@ -44,10 +45,11 @@ def render_day_sheet_template(
     routes: list[dict] | None = None,
     rungo_enabled: bool = False,
     garmin_enabled: bool = False,
-    joint_partner_name: str | None = None,
-    is_joint_day: bool = False,
+    joint: JointChoices | None = None,
 ) -> str:
     """Render a <template id=...> containing the unified slide-over panel for date `d`."""
+    joint = joint or JointChoices()
+    is_joint_day = d in joint.by_day
     aid = esc(athlete.athlete_id)
     d_iso = d.isoformat()
     wd_code = WEEKDAY_CODES[d.weekday()]
@@ -196,19 +198,6 @@ def render_day_sheet_template(
         else ""
     )
 
-    joint_controls = ""
-    if joint_partner_name:
-        jp = esc(joint_partner_name)
-        joint_controls = (
-            f"<input type='hidden' name='has_joint_toggle' value='1'>"
-            f"<label class='tao-joint-toggle {'is-active' if is_joint_day else ''}'>"
-            f"<input type='checkbox' name='joint_run' value='1' {'checked' if is_joint_day else ''}>"
-            f"<span class='tao-joint-body'>"
-            f"<strong>Samen hardlopen met {jp}</strong>"
-            f"<span>Zelfde schema &amp; tempo tot de splitsing; de langere loper pakt direct een solo-vervolg op.</span>"
-            f"</span>"
-            f"</label>"
-        )
 
     settings_form = (
         f"<div class='sheet-divider'>"
@@ -237,7 +226,7 @@ def render_day_sheet_template(
         f"<label><input type='radio' name='workout_focus' value='FILTER:INTERVALS' {'checked' if focus_state == 'FILTER:INTERVALS' else ''}><span>Intervallen / Tempo</span></label>"
         f"<label><input type='radio' name='workout_focus' value='LONG_RUN' {'checked' if focus_state == 'LONG_RUN' else ''}><span>Lange duurloop</span></label>"
         f"</div>"
-        f"{joint_controls}"
+        f"{joint_controls(joint, d)}"
         f"{football_controls}"
         f"<button class='btn btn-primary btn-block' type='submit' style='margin-top:16px'>Opslaan &amp; schema herberekenen</button>"
         f"</form>"

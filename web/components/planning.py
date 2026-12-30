@@ -30,6 +30,7 @@ from web.components import (
     render_steps_list,
     render_workout_actions,
 )
+from web.components.joint import JointChoices, joint_controls
 from web.components.route_card import render_route_box
 from web.icons import icon
 
@@ -72,13 +73,14 @@ def _render_inline_day_panel(
     missed_dates: set[date],
     is_selected: bool,
     completed_list: list[tuple] | None = None,
-    joint_partner_name: str | None = None,
-    is_joint_day: bool = False,
+    joint: JointChoices | None = None,
     routes: list[dict] | None = None,
     rungo_enabled: bool = False,
     garmin_enabled: bool = False,
 ) -> str:
     """Render the TrainAsONE inline day detail + quick override editor for a single calendar date."""
+    joint = joint or JointChoices()
+    is_joint_day, joint_partner_name = d in joint.by_day, joint.name(d)
     aid = esc(athlete.athlete_id)
     d_iso = d.isoformat()
     wd_code = WEEKDAY_CODES[d.weekday()]
@@ -228,19 +230,7 @@ def _render_inline_day_panel(
               <label><input type="radio" name="match_setting" value="90" {'checked' if m_val == '90' else ''}><span>90m</span></label>
             </div>"""
 
-        joint_controls_html = ""
-        if joint_partner_name:
-            jp = esc(joint_partner_name)
-            joint_controls_html = f"""
-            <input type="hidden" name="has_joint_toggle" value="1">
-            <label class="tao-joint-toggle {'is-active' if is_joint_day else ''}">
-              <input type="checkbox" name="joint_run" value="1" {'checked' if is_joint_day else ''}>
-              <span class="tao-joint-body">
-                <strong>Samen hardlopen met {jp}</strong>
-                <span>Zelfde schema &amp; rustige tempo tot de splitsing; de langere loper loopt daarna zelf door.</span>
-              </span>
-            </label>"""
-
+        joint_controls_html = joint_controls(joint, d)
         has_any_ov = bool(ov or has_match_ov or is_joint_day)
         reset_day_html = (
             f"""<form method="post" action="/actions/day_quick_edit" style="margin:8px 0 0">
@@ -313,7 +303,7 @@ def _render_inline_day_panel(
             else "<span class='pill pill-green'>Voltooide run</span>"
         )
     elif workout and not is_past:
-        if is_joint_day and joint_partner_name:
+        if is_joint_day:
             stage_pill = f"<span class='pill pill-purple'>Samen met {esc(joint_partner_name)}</span>"
         else:
             stage_pill = "<span class='pill pill-brand'>Geplande run</span>"
@@ -425,8 +415,7 @@ def render_calendar_window_payload(
     workouts: list[PlannedWorkout],
     activities_by_date: dict[date, list[tuple]] | None = None,
     selected_date: date | None = None,
-    joint_partner_name: str | None = None,
-    joint_dates: set[date] | None = None,
+    joint: JointChoices | None = None,
     routes_by_date: dict[date, list[dict]] | None = None,
     rungo_enabled: bool = False,
     garmin_enabled: bool = False,
@@ -440,7 +429,8 @@ def render_calendar_window_payload(
     workouts_by_date = {w.scheduled_date: w for w in workouts if w.status not in ("skipped", "missed")}
     missed_dates = {w.scheduled_date for w in workouts if w.status == "missed"}
     activities_by_date = activities_by_date or {}
-    joint_dates = joint_dates or set()
+    joint = joint or JointChoices()
+    joint_dates = set(joint.by_day)
     ext = athlete.preferences.external_sport
 
     # Smart default selection:
@@ -559,8 +549,7 @@ def render_calendar_window_payload(
                     missed_dates,
                     is_sel,
                     completed_list=acts_on_day,
-                    joint_partner_name=joint_partner_name,
-                    is_joint_day=(d in joint_dates),
+                    joint=joint,
                     routes=(routes_by_date or {}).get(d, []),
                     rungo_enabled=rungo_enabled,
                     garmin_enabled=garmin_enabled,
@@ -604,15 +593,14 @@ def _is_athlete_available_for_joint(
 
 def _render_joint_planner_card(
     athlete: Athlete,
-    partner: Athlete | None,
+    partner: Athlete,
     today: date,
     existing_overrides: dict[date, DayOverride],
     partner_overrides: dict[date, DayOverride] | None,
-    joint_dates: set[date],
+    joint: JointChoices,
+    is_open: bool,
 ) -> str:
     """Render compact 14-day Samenloop-planner comparing only availability (zero biometrics)."""
-    if partner is None:
-        return ""
     aid = esc(athlete.athlete_id)
     p_name = esc(partner.name)
     p_ovs = partner_overrides or {}
@@ -624,7 +612,13 @@ def _render_joint_planner_card(
         d = today + timedelta(days=offset)
         a_ok, a_pref = _is_athlete_available_for_joint(athlete, d, existing_overrides.get(d))
         p_ok, p_pref = _is_athlete_available_for_joint(partner, d, p_ovs.get(d))
-        is_planned = d in joint_dates
+        is_planned = joint.by_day.get(d) == partner.athlete_id
+        # A day is for one partner: say who of the two is taken
+        taken = ""
+        if not is_planned and d in joint.by_day:
+            taken = f"Jij loopt al met {esc(joint.name(d))}"
+        elif partner.athlete_id in joint.busy.get(d, set()):
+            taken = f"{p_name} is al bezet"
         if not (is_planned or (a_ok and p_ok)):
             continue
 
@@ -647,6 +641,8 @@ def _render_joint_planner_card(
         )
         if is_planned:
             action_html = "<span class='pill pill-purple'>Gepland ✓</span>"
+        elif taken:
+            action_html = f"<span class='pill pill-neutral'>{taken}</span>"
         else:
             action_html = (
                 f"<form method='post' action='/actions/day_quick_edit' style='margin:0'>"
@@ -656,6 +652,7 @@ def _render_joint_planner_card(
                 f"<input type='hidden' name='day_op' value='save_day_settings'>"
                 f"<input type='hidden' name='run_setting' value='preferred'>"
                 f"<input type='hidden' name='joint_run' value='1'>"
+                f"<input type='hidden' name='joint_with' value='{esc(partner.athlete_id)}'>"
                 f"<button type='submit' class='btn btn-pill-outline btn-sm'>Plan samenloop</button>"
                 f"</form>"
             )
@@ -682,10 +679,10 @@ def _render_joint_planner_card(
         else f"{len(rows)} opties" + (f" ({ideal_cnt} ideaal)" if ideal_cnt else "")
     )
     return f"""
-    <details class="tao-card joint-planner-card" open>
+    <details class="tao-card joint-planner-card"{' open' if is_open else ''}>
       <summary class="jp-summary">
         <div class="jp-sum-left">
-          <h2 class="card-title">🤝 Samenloop-planner (komende 14 dagen)</h2>
+          <h2 class="card-title">🤝 Samen met {p_name} (komende 14 dagen)</h2>
           <span class="card-sub">Dagen waarop jij en {p_name} beiden beschikbaar zijn — zonder privé-biometrie te delen.</span>
         </div>
         <div class="jp-sum-right">
@@ -705,10 +702,8 @@ def render_planning_view(
     workouts: list[PlannedWorkout],
     activities_by_date: dict[date, list[tuple]] | None = None,
     earliest_date: date | None = None,
-    joint_partner_name: str | None = None,
-    joint_dates: set[date] | None = None,
-    partner: Athlete | None = None,
-    partner_overrides: dict[date, DayOverride] | None = None,
+    joint: JointChoices | None = None,
+    partner_overrides: dict[str, dict[date, DayOverride]] | None = None,
     routes_by_date: dict[date, list[dict]] | None = None,
     rungo_enabled: bool = False,
     garmin_enabled: bool = False,
@@ -717,31 +712,19 @@ def render_planning_view(
     unavail_set = set(athlete.preferences.unavailable_weekdays)
     ext = athlete.preferences.external_sport
     aid = esc(athlete.athlete_id)
-    joint_dates_set = joint_dates or set()
-
-    # Resolve partner athlete & overrides for 14-day Samenloop-planner if not passed explicitly
-    if partner is None and joint_partner_name:
-        try:
-            from config import get_settings
-            from db import Database
-
-            _db = Database(get_settings().db_path)
-            _active = _db.list_athletes(active_only=True)
-            partner = next((a for a in _active if a.athlete_id != athlete.athlete_id), None)
-            if partner is not None and partner_overrides is None:
-                partner_overrides = _db.list_day_overrides(
-                    partner.athlete_id, today, today + timedelta(days=13)
-                )
-        except Exception:
-            partner = None
-
-    joint_planner_html = _render_joint_planner_card(
-        athlete=athlete,
-        partner=partner,
-        today=today,
-        existing_overrides=existing_overrides,
-        partner_overrides=partner_overrides,
-        joint_dates=joint_dates_set,
+    joint = joint or JointChoices()
+    # One planner per possible partner; with more than one they start closed
+    joint_planner_html = "".join(
+        _render_joint_planner_card(
+            athlete=athlete,
+            partner=p,
+            today=today,
+            existing_overrides=existing_overrides,
+            partner_overrides=(partner_overrides or {}).get(p.athlete_id),
+            joint=joint,
+            is_open=len(joint.partners) == 1,
+        )
+        for p in joint.partners
     )
 
     # Initial 2-week TrainAsONE calendar starting on current week with Today highlighted & selected
@@ -754,8 +737,7 @@ def render_planning_view(
         workouts=workouts,
         activities_by_date=activities_by_date,
         selected_date=today,
-        joint_partner_name=joint_partner_name,
-        joint_dates=joint_dates,
+        joint=joint,
         routes_by_date=routes_by_date,
         rungo_enabled=rungo_enabled,
         garmin_enabled=garmin_enabled,
@@ -796,7 +778,7 @@ def render_planning_view(
       <div class="tcal-subtools">
         <button type="button" class="tcal-today-btn" id="tcal-today-btn" style="display:none" title="Spring direct terug naar vandaag">↩ Vandaag</button>
         <span class="pill {'pill-brand' if day_choices else 'pill-neutral'} tnum">{ov_badge_txt}</span>
-        {_render_clear_day_choices(aid, day_choices, joint_dates_set)}
+        {_render_clear_day_choices(aid, day_choices, set(joint.by_day))}
       </div>
 
       <div class="tcal-dow-row">{dow_headers}</div>

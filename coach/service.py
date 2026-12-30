@@ -376,10 +376,13 @@ class CoachService:
         if intent.action == "joint_run":
             td = intent.params["target_date"]
             en = bool(intent.params.get("enabled", True))
-            partner = self.service.default_joint_partner(athlete.athlete_id)
+            partner, question = self.service.pick_joint_partner(athlete.athlete_id, td, clean, en)
             if not partner:
-                return CoachReply(text="Geen samenloop-partner gevonden in RunCoach.", parse_markdown=False)
-            w_a, _ = self.service.set_joint_run_day(athlete.athlete_id, partner.athlete_id, td, enabled=en)
+                return CoachReply(text=question, parse_markdown=False)
+            try:
+                w_a, _ = self.service.set_joint_run_day(athlete.athlete_id, partner.athlete_id, td, enabled=en)
+            except ValueError as exc:
+                return CoachReply(text=str(exc), parse_markdown=False)
             if en:
                 detail = f"\n\n{format_workout_human(w_a)}" if w_a else ""
                 return CoachReply(

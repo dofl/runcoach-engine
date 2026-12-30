@@ -1913,3 +1913,9 @@ document.addEventListener('click', (e) => {
   const watchTargets = [document.getElementById('sheet-body'), document.getElementById('tao-day-stage')].filter(Boolean);
   watchTargets.forEach((el) => obs.observe(el, { childList: true, subtree: true }));
 })();
+
+/* With many runners the switcher scrolls: keep the one on screen in view */
+(function () {
+  const sw = document.querySelector('.ath-switch'), on = sw && sw.querySelector('.ath-sw-link.active');
+  if (on) sw.scrollLeft = on.offsetLeft - sw.offsetLeft - 2;
+})();

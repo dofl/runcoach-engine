@@ -264,12 +264,15 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None
         print(f"OK: {args.target_date} aangepast naar rustige herstelloop")
     elif args.cmd == "joint":
         svc = RunCoachService()
-        partner = svc.default_joint_partner(args.athlete)
-        if not partner:
-            sys.exit("Geen samenloop-partner gevonden.")
         td = date.fromisoformat(args.target_date)
         enabled = not bool(args.off)
-        w_a, w_b = svc.set_joint_run_day(args.athlete, partner.athlete_id, td, enabled=enabled)
+        partner, question = svc.pick_joint_partner(args.athlete, td, args.partner or "", enabled)
+        if not partner:
+            sys.exit(question)
+        try:
+            w_a, w_b = svc.set_joint_run_day(args.athlete, partner.athlete_id, td, enabled=enabled)
+        except ValueError as exc:
+            sys.exit(str(exc))
         state = f"ingeschakeld met {partner.name}" if enabled else "uitgeschakeld"
         print(f"OK: samenlopen op {args.target_date} {state}")
         if w_a:
@@ -429,6 +432,7 @@ def main() -> None:
     p_joint = sub.add_parser("joint", help="Enable or disable a Joint Run ('Samenlopen') on a date")
     p_joint.add_argument("athlete")
     p_joint.add_argument("target_date")
+    p_joint.add_argument("--with", dest="partner", help="Name of the other runner (needed with more than one)")
     p_joint.add_argument("--off", action="store_true", help="Disable joint run on this date")
 
     p_days = sub.add_parser("set-days", help="Set running weekdays (e.g. mon,wed,sat)")

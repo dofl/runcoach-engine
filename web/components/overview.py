@@ -41,6 +41,7 @@ from web.components import (
     wellness_data_note,
 )
 from web.components.day_sheet import render_day_sheet_template
+from web.components.joint import JointChoices
 from web.components.route_card import render_route_box
 from web.icons import icon
 
@@ -87,8 +88,7 @@ def render_overview_view(
     routes_by_date: dict[date, list[dict]] | None = None,
     rungo_enabled: bool = False,
     garmin_enabled: bool = False,
-    joint_partner_name: str | None = None,
-    joint_dates: set[date] | None = None,
+    joint: JointChoices | None = None,
 ) -> tuple[str, str]:
     """Returns (section_html, hidden_sheet_templates_html)."""
     _, risk_pill, risk_label = RISK_META.get(snap.risk_band, ("var(--text-2)", "pill-neutral", snap.risk_band))
@@ -550,7 +550,7 @@ def render_overview_view(
             sheet_head_title = f"{WEEKDAY_NL[wd_code].capitalize()} {d.day} {MONTH_NL[d.month]}"
             day_tpl_id = f"tpl-day-{d_iso}"
 
-            is_joint_d = d in (joint_dates or set())
+            is_joint_d = joint is not None and d in joint.by_day
             if not is_past:
                 sheet_templates.append(
                     render_day_sheet_template(
@@ -562,8 +562,7 @@ def render_overview_view(
                         routes=(routes_by_date or {}).get(d, []),
                         rungo_enabled=rungo_enabled,
                         garmin_enabled=garmin_enabled,
-                        joint_partner_name=joint_partner_name,
-                        is_joint_day=is_joint_d,
+                        joint=joint,
                     )
                 )
 
