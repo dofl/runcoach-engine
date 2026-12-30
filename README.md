@@ -74,5 +74,13 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full layer diagram, mod
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -v
+
+# Full suite on all cores (about 1.5 minutes on 6 cores)
+.venv/bin/pytest -n auto --dist worksteal
+
+# Quick check while developing (about 45 s): skips the plan-optimizer-heavy files
+.venv/bin/pytest -n auto --dist worksteal -m "not slow"
+
+# One test or file, serial
+.venv/bin/pytest tests/test_routing.py -v
 ```
