@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import logging
 from datetime import date, timedelta
 from typing import Any
 
@@ -43,6 +44,8 @@ from routing.local_planner import (
 from routing.models import GeneratedRoute, RouteExporter, StartLocation
 from routing.map_tiles import DEFAULT_TILE_URL, TileStore
 from routing.osm_area import DEFAULT_OVERPASS_URL, OsmAreaStore
+
+log = logging.getLogger("runcoach.routing")
 
 class RouteService:
     """Standalone routing domain service (mirrors `coach.service.CoachService`).
