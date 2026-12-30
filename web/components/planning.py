@@ -899,7 +899,7 @@ def render_training_settings(athlete: Athlete) -> str:
     sens_opts = "".join(
         f"<option value='{s}' {'selected' if athlete.preferences.injury_sensitivity == s else ''}>{lbl}</option>"
         for s, lbl in [
-            ("conservative", "Conservatief (extra veilig)"),
+            ("conservative", "Voorzichtig"),
             ("balanced", "Gebalanceerd"),
             ("ambitious", "Ambitieus"),
         ]

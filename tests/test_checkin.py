@@ -235,13 +235,13 @@ class CheckinTests(WebTestCase):
         self.assertIn("<span>Slaap</span><strong>—</strong>", self.recovery_card())
 
         self.add_day(0, sleep_secs=5 * 3600, hrv_ms=51)  # one short night: a mild warning, not "strong recovery"
-        self.assertIn("Groen · vandaag mild ·", self.recovery_card())
+        self.assertIn("Groen · vandaag mild</span>", self.recovery_card())  # words only, no score
         self.assertIn("slaap 5 u 00 · HRV normaal · rusthartslag 50. Herstel: Groen · vandaag mild.", self.card())
         for html in (self.recovery_card(), self.card()):
             self.assertNotIn("vannacht", html)
 
         self.add_day(0, resting_hr=57, respiration_rpm=17.0)
-        self.assertIn("Herstel eerst ·", self.recovery_card())
+        self.assertIn("Herstel eerst</span>", self.recovery_card())
         self.assertIn("rusthartslag 57, 7 hoger dan normaal · ademhaling hoger dan normaal. Herstel: Herstel eerst.", self.card())
 
     def test_rejected_heart_rate_is_not_shown_as_todays(self) -> None:

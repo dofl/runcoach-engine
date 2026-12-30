@@ -122,6 +122,26 @@ class ScoreBreakdown:
         }
 
 
+def _load_note(sb: ScoreBreakdown, cv_cap: float, mech_cap: float, has_race: bool) -> str:
+    """Plain Dutch: does the heaviest week stay under the app's own limits? Each peak has its own cap."""
+    def nl(x: float) -> str:
+        return f"{x:.2f}".replace(".", ",")
+
+    over = [
+        f"voor {label} {'net boven ' if nl(peak) == nl(cap) else ''}{nl(peak)} keer wat je gewend bent "
+        f"(grens van de app: {nl(cap)})"
+        for label, peak, cap in (("hart en longen", sb.peak_cv_acwr, cv_cap), ("je benen", sb.peak_mech_acwr, mech_cap))
+        if peak > cap
+    ]
+    race = " De wedstrijdweek telt hierbij niet mee." if has_race else ""
+    if over:
+        return (
+            f"Let op: de zwaarste week in dit schema komt boven de grens die de app zelf aanhoudt: {' en '.join(over)}. "
+            f"Doe die week rustig aan en sla bij pijn een training over.{race}"
+        )
+    return f"Geen week gaat sneller omhoog dan de grens die de app zelf aanhoudt.{race}"
+
+
 @dataclass
 class OptimizationReport:
     candidates_evaluated: int
@@ -1705,39 +1725,40 @@ class TrajectoryOptimizer:
         has_sub_t = "SUB_THRESHOLD_CRUISE" in winner_types
         has_strides = "STRIDES_EASY" in winner_types
         reasons = [
-            f"Gekozen uit {self.eval_count:,} doorgerekende 21-daagse schema's (score {best_sb.total:.1f}/100 in {runtime_ms} ms).".replace(",", "."),
-            f"Projectie: Cardio CTL → {best_sb.projected_end_ctl:.1f}, Pezen CTL → {best_sb.projected_end_mech_ctl:.1f}, "
-            f"piek-ACWR veilig op {max(best_sb.peak_cv_acwr, best_sb.peak_mech_acwr):.2f} (limiet {min(self.cv_acwr_cap, self.mech_acwr_cap):.2f}).",
-            f"Intensiteitsbalans: {best_sb.easy_pct:.0f}% aerobe basis"
-            + (" met Norwegian Sub-Threshold" if has_sub_t else "")
-            + (" + strides" if has_strides else "")
-            + ".",
+            "Van de schema's die de app heeft uitgeprobeerd past dit het best bij haar eigen rekenregels.",
+            _load_note(best_sb, self.cv_acwr_cap, self.mech_acwr_cap, bool(self.race_date)),
         ]
+        ctl_change = best_sb.projected_end_ctl - self.snap.ctl
+        trend = "meer training gewend bent dan nu" if ctl_change >= 1 else (
+            "minder training gewend bent dan nu" if ctl_change <= -1 else "ongeveer evenveel training gewend bent als nu"
+        )
+        reasons.append(f"Schatting: aan het eind van deze periode zie je dat je {trend}.")
+        easy = 5 * round(best_sb.easy_pct / 5)
+        mix = "Bijna al je looptijd is rustig." if easy >= 95 else f"Ongeveer {easy:.0f}% van je looptijd is rustig."
+        extras = (["stevige maar beheerste blokken"] if has_sub_t else []) + (["korte versnellingen"] if has_strides else [])
+        if extras:
+            mix += f" Daarnaast zitten er {' en '.join(extras)} in."
+        reasons.append(mix)
         if self.horizon_match_days:
             sport_nm = self.prefs.external_sport.sport_name.lower()
             reasons.append(
-                f"Inclusief {len(self.horizon_match_days)}× {sport_nm}wedstrijd in Dual-Load: "
-                f"dag vóór/na wedstrijd beschermd tegen hamstring- en peesoverbelasting."
+                f"De app telt {len(self.horizon_match_days)}× {sport_nm}wedstrijd mee in je belasting "
+                f"en probeert daaromheen rustig te plannen."
             )
         nice = {
-            "SUB_THRESHOLD_CRUISE": "Sub-Threshold Cruise",
-            "PROGRESSION_RUN": "Progressieloop",
-            "THRESHOLD_INTERVALS": "Drempelintervallen",
-            "VO2MAX_INTERVALS": "VO2max-intervallen",
-            "STRIDES_EASY": "Easy + Strides",
-            "EASY_RUN": "Easy Duurloop",
-            "ECONOMY_RUN": "Economy Run",
-            "LONG_RUN": "Lange Duurloop",
-            "LONG_RUN_STEADY": "Lange Duurloop met Steady Finish",
+            "SUB_THRESHOLD_CRUISE": "stevige maar beheerste blokken",
+            "PROGRESSION_RUN": "een loop die steeds iets sneller gaat",
+            "THRESHOLD_INTERVALS": "stevige intervallen",
+            "VO2MAX_INTERVALS": "korte snelle intervallen",
+            "STRIDES_EASY": "een rustige loop met versnellingen",
+            "EASY_RUN": "een extra rustige duurloop",
+            "ECONOMY_RUN": "een korte ontspannen loop",
+            "LONG_RUN": "een lange rustige duurloop",
+            "LONG_RUN_STEADY": "een lange duurloop met een steviger slot",
         }
-        only_runner = [nice.get(t, t) for t in runner_types if t not in winner_types]
-        alt_label = f"alternatief met {only_runner[0]}" if only_runner else "#2 strategie"
-        diff_note = (
-            f"Won met +{margin:.1f} pt van het {alt_label} ({disp_runner:.1f}/100) "
-            f"(Fitness {best_sb.fitness_gain:.0f} vs {runner_up_sb.fitness_gain:.0f}, "
-            f"Veiligheid {best_sb.injury_safety:.0f} vs {runner_up_sb.injury_safety:.0f}, "
-            f"Spreiding/Wensen {best_sb.preference_fit:.0f} vs {runner_up_sb.preference_fit:.0f})."
-        )
+        only_runner = [nice[t] for t in runner_types if t in nice and t not in winner_types]
+        alt_label = only_runner[0] if only_runner else "een andere indeling"
+        diff_note = f"Ook bekeken: een schema met {alt_label}. Volgens de rekenregels van de app paste dat minder goed."
 
         report = OptimizationReport(
             candidates_evaluated=self.eval_count,

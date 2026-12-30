@@ -639,7 +639,7 @@ class EngineStreamsWellnessTests(RunCoachTestCase):
         )
         adh_gz = compute_workout_adherence(w_easy, act_gz, athlete=max_a)
         self.assertIn("35%", adh_gz.zone_discipline_note)
-        self.assertIn("Grey-zone", adh_gz.zone_discipline_note)
+        self.assertIn("Harder dan rustig", adh_gz.zone_discipline_note)
 
         # 4. Raw 1 Hz distance stream + watch FIT laps must prevent velocity_smooth lag on 20s strides
         w_str = build_workout(max_a, today, "STRIDES_EASY", 20, "base", "test")

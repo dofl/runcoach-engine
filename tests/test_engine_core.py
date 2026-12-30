@@ -303,7 +303,7 @@ class EngineCoreTests(RunCoachTestCase):
         # Norwegian Sub-Threshold Cruise workout carries purpose, RPE & dual load
         w = build_workout(max_a, as_of, "SUB_THRESHOLD_CRUISE", 42, "build", "Test")
         self.assertIn("Sub-Threshold Cruise", w.title)
-        self.assertIn("Norwegian Sub-Threshold", w.physiological_purpose)
+        self.assertIn("net onder je zwaarste duurtempo", w.physiological_purpose)
         self.assertIn("RPE", w.rpe_target)
         self.assertGreater(w.estimated_mech_load, 15.0)
 

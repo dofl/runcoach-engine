@@ -105,6 +105,28 @@ def format_race_pace(sec: int, dist_km: float) -> str:
     return f"{format_pace(sec / dist_km)}"
 
 
+def format_race_estimate(sec: int) -> str:
+    """A predicted race time in whole minutes: it is a guess, not a stopwatch reading."""
+    if not sec or sec <= 0:
+        return "—"
+    h, m = divmod(int(round(sec / 60.0)), 60)
+    return f"±{h}:{m:02d} u" if h else f"±{m} min"
+
+
+def format_race_pace_estimate(sec: int, dist_km: float) -> str:
+    """Pace belonging to a predicted time, rounded to 5 seconds per km."""
+    if not sec or sec <= 0 or dist_km <= 0:
+        return ""
+    return f"±{format_pace(5 * round(sec / dist_km / 5))}"
+
+
+def load_word(ratio: float) -> str:
+    """ACWR (last week against what you are used to) in words."""
+    if ratio < 0.80:
+        return "minder dan gewend"
+    return "ongeveer gewend" if ratio <= 1.25 else "meer dan gewend"
+
+
 def _fmt_mmss(sec: int) -> str:
     m, s = divmod(max(0, int(sec)), 60)
     return f"{m:02d}:{s:02d}"
@@ -234,7 +256,7 @@ def render_steps_list(w: PlannedWorkout) -> str:
     return "".join(parts)
 
 
-def render_tao_arc_gauge(pct_value: float, label: str, sub_text: str) -> str:
+def render_tao_arc_gauge(pct_value: float, value_text: str, label: str, sub_text: str) -> str:
     """Render TrainAsONE-style semi-circular segmented risk/safety gauge (inspired by appstore_6.jpg)."""
     # pct_value is safety 0..100 (higher = greener)
     clamped = max(0.0, min(100.0, pct_value))
@@ -256,7 +278,7 @@ def render_tao_arc_gauge(pct_value: float, label: str, sub_text: str) -> str:
         <line x1="90" y1="88" x2="{nx:.1f}" y2="{ny:.1f}" stroke="var(--text)" stroke-width="3.2" stroke-linecap="round"/>
         <circle cx="90" cy="88" r="5" fill="var(--text)"/>
       </svg>
-      <div class="tao-arc-val tnum">{clamped:.0f}%</div>
+      <div class="tao-arc-val">{esc(value_text)}</div>
       <div class="tao-arc-lbl">{esc(label)}</div>
       <div class="tao-arc-sub">{esc(sub_text)}</div>
     </div>"""

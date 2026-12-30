@@ -124,7 +124,7 @@ class CoachAndBotTests(RunCoachTestCase):
         self.assertRegex(rep_week, r"[23] runs")
 
         rep_status, _, _ = bot.handle_text_message("999111", "/status", use_agy=False)
-        self.assertIn("ACWR", rep_status)
+        self.assertIn("blessurerisico (schatting)", rep_status)
 
         rep_move, _, _ = bot.handle_text_message("999111", "ik heb morgen maar 30 min", use_agy=False)
         self.assertIn("30 min", rep_move)
@@ -142,7 +142,7 @@ class CoachAndBotTests(RunCoachTestCase):
 
         # Slash commands work directly via CoachService
         status_rep = coach.handle_message(athlete, "/status", use_agy=False)
-        self.assertIn("VDOT", status_rep.text)
+        self.assertIn("Status", status_rep.text)
 
         week_rep = coach.handle_message(athlete, "/week", use_agy=False)
         self.assertIn("Weekoverzicht", week_rep.text)

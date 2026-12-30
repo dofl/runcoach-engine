@@ -148,7 +148,7 @@ class TelegramCoachBot:
         commands = [
             {"command": "week", "description": "Weekoverzicht komende 7 dagen"},
             {"command": "vandaag", "description": "Workout van vandaag met snelle knoppen"},
-            {"command": "status", "description": "Conditie (CTL/ATL/ACWR), VDOT & zones"},
+            {"command": "status", "description": "Je belasting, geschat risico en tempo's"},
             {"command": "agenda", "description": "iOS Agenda abonnementslink"},
             {"command": "sync", "description": "Synchroniseer Strava & horloge nu"},
             {"command": "nieuw", "description": "Start nieuw coach-gesprek"},

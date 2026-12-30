@@ -160,13 +160,13 @@ def _fit_critical_speed_and_d_prime(
     # Classify runner archetype from D' relative to CS
     if d_prime >= 210.0:
         archetype = "speedster"
-        label = "Snelheidstype (hoge D' — extra winst met Sub-Threshold)"
+        label = "Snelheidstype (schatting: relatief sterk op korte, snelle stukken)"
     elif d_prime <= 125.0:
         archetype = "aerobic_diesel"
-        label = "Aerobe Diesel (sterke duur — extra winst met strides & tempo)"
+        label = "Duurtype (schatting: relatief sterk op lange stukken)"
     else:
         archetype = "balanced"
-        label = "Gebalanceerde Duurloper"
+        label = "Gebalanceerde duurloper (schatting)"
 
     return (cs_mps, d_prime, archetype, label)
 

@@ -331,65 +331,40 @@ def _compose_workout_reasoning(
     parts: list[str] = []
 
     if wtype == "RACE":
-        parts.append("Wedstrijddag! De optimizer heeft je taper precies afgestemd op maximale frisheid (TSB).")
+        parts.append("Wedstrijddag! Het schema bouwt de dagen ervoor af, zodat je uitgerust kunt starten.")
     elif ov and ov.requested_workout_type and not ov.requested_workout_type.startswith("FILTER:"):
         parts.append(f"Ingepland op jouw verzoek ({ov.reason or wtype}).")
     elif wtype == "SUB_THRESHOLD_CRUISE":
         parts.append(
-            f"Norwegian Sub-Threshold cruise-intervallen op {wd_nl}: hoogste winst in lactaatklaring en Critical Speed "
-            f"met lage peesbelasting (score {report.best_score.total:.1f}/100 uit {report.candidates_evaluated} scenario's)."
+            f"Stevige maar beheerste blokken op {wd_nl}, net onder je zwaarste duurtempo. "
+            "Zo leer je langer flink door te lopen."
         )
     elif wtype == "STRIDES_EASY":
-        parts.append(
-            f"Aerobe basis met korte strides op {wd_nl}: verhoogt je neuromusculaire loopeconomie met minimale impact "
-            f"(Pezen ACWR blijft veilig op {report.best_score.peak_mech_acwr:.2f})."
-        )
+        parts.append(f"Rustige loop met een paar korte versnellingen op {wd_nl}, voor een soepele looppas.")
     elif wtype == "LONG_RUN":
         if phase == "deload":
-            parts.append(
-                f"Ingekorte lange duurloop op {wd_nl} in je deload-week (-15%) zodat hart, spieren en pezen supercompenseren."
-            )
+            parts.append(f"Kortere lange duurloop op {wd_nl} in je rustweek, zodat je lichaam kan bijkomen.")
         else:
-            parts.append(
-                f"Pure aerobe lange duurloop (100% Z2) op {wd_nl} ({phase}-fase, duurzaamheidsindex {int(twin.durability_index*100)}%), "
-                f"veilig binnen je 30-daagse pees-guardrail."
-            )
+            parts.append(f"Rustige lange duurloop op {wd_nl} in praattempo. Hiermee bouw je uithoudingsvermogen op.")
     elif wtype == "LONG_RUN_STEADY":
-        parts.append(
-            f"Lange duurloop met gecontroleerde Z3 Steady Finish op {wd_nl} ({phase}-fase, duurzaamheid {int(twin.durability_index*100)}%): "
-            f"bouwt vermoeidheidsresistentie op zonder de 80/20-balans ({report.best_score.easy_pct:.0f}% easy) te verstoren."
-        )
+        parts.append(f"Lange duurloop op {wd_nl} met aan het eind een steviger stuk: zo leer je doorlopen als je moe wordt.")
     elif wtype == "PROGRESSION_RUN":
-        parts.append(
-            f"Progressieloop op {wd_nl}: traint vermoeidheidsresistentie met gecontroleerde opbouw (80/20-balans {report.best_score.easy_pct:.0f}% easy)."
-        )
+        parts.append(f"Loop op {wd_nl} die je rustig begint en steeds iets sneller maakt.")
     elif wtype == "THRESHOLD_INTERVALS":
-        parts.append(
-            f"Gerichte drempelintervallen op {wd_nl} om je Critical Speed ({twin.cs_pace_sec_per_km // 60}:{twin.cs_pace_sec_per_km % 60:02d}/km) verder op te trekken."
-        )
+        parts.append(f"Stevige intervallen op {wd_nl}, om een vlot tempo langer vol te houden.")
     elif wtype == "VO2MAX_INTERVALS":
-        parts.append(
-            f"Wedstrijdspecifieke VO2max-prikkel in de {phase}-fase — veilig binnen je Cardio- en Pezen-limiet."
-        )
+        parts.append(f"Korte, snelle intervallen op {wd_nl}, om je conditie en snelheid te trainen.")
     elif wtype == "RECOVERY_RUN":
-        parts.append(
-            f"Lichte herstelloop op {wd_nl} om doorbloeding te stimuleren terwijl vermoeidheid en peesspanning zakken."
-        )
+        parts.append(f"Heel rustig loopje op {wd_nl} om te herstellen.")
     elif wtype == "ECONOMY_RUN":
         if phase == "deload":
-            parts.append(f"Geplande herstelweek (deload): korte, ontspannen Economy Run op {wd_nl}.")
+            parts.append(f"Rustweek: korte, ontspannen loop op {wd_nl}.")
         else:
-            parts.append(
-                f"Korte, ontspannen Economy Run op {wd_nl} — houdt loopritme hoog met minimale orthopedische belasting."
-            )
+            parts.append(f"Korte, ontspannen loop op {wd_nl}: je houdt je loopritme zonder veel belasting.")
     elif wtype in ("ASSESSMENT_6MIN", "ASSESSMENT_ECONOMY"):
-        parts.append(
-            "Periodieke kalibratie-assessment omdat je laatste maximale snelheidsprikkel >8 weken geleden is."
-        )
+        parts.append("Testloop om je tempo's opnieuw te schatten; het is daar weer tijd voor.")
     else:
-        parts.append(
-            f"Aerobe basisloop op rustig easy-tempo op {wd_nl} — vormt de veilige 80%-fundering van je schema."
-        )
+        parts.append(f"Rustige loop in praattempo op {wd_nl}. Rustige kilometers zijn de basis van je schema.")
 
     eff_day_cap = (
         ov.max_minutes
@@ -423,29 +398,29 @@ def _compose_workout_reasoning(
             d.isoformat() in ext.date_overrides and ext.date_overrides[d.isoformat()] == 0
         )
         if pre_m >= 60:
-            parts.append(f"Bewust rustig en kort gehouden omdat je morgen {pre_m} min voetbal (amateur) speelt (frisse benen & hamstrings).")
+            parts.append(f"Bewust rustig en kort gehouden omdat je morgen {pre_m} min voetbal (amateur) speelt (zo start je met frisse benen).")
         elif post_24 >= 60:
-            parts.append(f"Lichte herstelprikkel 24 uur na je {post_24} min voetbalwedstrijd.")
+            parts.append(f"Licht loopje de dag na je {post_24} min voetbalwedstrijd.")
         elif post_48 >= 60 and wtype in ("RECOVERY_RUN", "ECONOMY_RUN", "EASY_RUN"):
-            parts.append("Rustige aerobe loop 48 uur na je voetbalwedstrijd — houdt je benen soepel terwijl je hamstrings verder herstellen.")
+            parts.append("Rustige loop twee dagen na je voetbalwedstrijd.")
         elif (post_72 >= 60 or post_96 >= 60) and wtype in ("SUB_THRESHOLD_CRUISE", "PROGRESSION_RUN", "LONG_RUN", "LONG_RUN_STEADY", "STRIDES_EASY"):
-            parts.append("Gepland in het optimale herstelvenster (72–120 uur na je voetbalwedstrijd en ruim vóór de volgende).")
+            parts.append("Gepland een paar dagen na je voetbalwedstrijd.")
         elif was_cancelled:
-            parts.append("Omdat je wedstrijd op deze dag is uitgezet, benut het schema deze dag optimaal voor je loopopbouw.")
+            parts.append("Omdat je wedstrijd op deze dag is uitgezet, kun je deze dag voor hardlopen gebruiken.")
         elif brk:
-            parts.append(f"Tijdens {brk} benut het schema je extra herstelruimte veilig voor loopopbouw.")
+            parts.append(f"Tijdens {brk} is er meer ruimte om te hardlopen.")
     if weather and (weather.temp_max_c >= 26.0 or weather.heat_pace_factor >= 1.04):
         parts.append("Streeftempo is automatisch rustiger gezet voor de warmte.")
     if snap.efficiency_trend_pct < -3.5 and week_idx == 0:
         if athlete.preferences.intensity_mode == "pace":
             parts.append(
-                f"Uit je recente hartslagdata bleek lichte vermoeidheid ({snap.efficiency_trend_pct:+.1f}% efficiëntie); "
+                "Je recente hartslag wijst mogelijk op lichte vermoeidheid; "
                 "blijf daarom aan de rustige kant van je streeftempo."
             )
         else:
             parts.append(
-                f"Let op: je hartslag lag recent iets hoger dan normaal ({snap.efficiency_trend_pct:+.1f}% efficiëntie); "
-                "blijf strikt binnen je hartslagzone."
+                "Let op: je hartslag lag recent iets hoger dan normaal; "
+                "blijf binnen je hartslagzone."
             )
     ws_info = snap.wellness_summary or {}
     if ws_info.get("illness_warning") and ov and wtype != "RACE" and 0 <= (d - snap.snapshot_date).days <= 1:

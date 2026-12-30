@@ -147,7 +147,7 @@ def run_sanity_checks(
                 AuditFinding(
                     "critical",
                     "RISK_UNPROTECTED",
-                    f"Harde training gepland binnen 4 dagen ondanks risicoband {snap.risk_band}.",
+                    "Harde training gepland binnen 4 dagen terwijl de app het blessurerisico verhoogd schat.",
                 )
             )
 
@@ -195,7 +195,7 @@ def run_sanity_checks(
             AuditFinding(
                 "ok",
                 "ALL_CHECKS_PASSED",
-                f"Alle 9 fysiologische en coach-checks geslaagd ({len(workouts)} geplande trainingen, ACWR {snap.acwr:.2f}).",
+                f"Geen aandachtspunten gevonden in de automatische controles ({len(workouts)} geplande trainingen).",
             )
         )
     return findings
@@ -351,7 +351,7 @@ def run_full_audit(
         lines = [f"{status_icon} Wekelijkse RunCoach Algoritme-Audit ({today.isoformat()}):"]
         for ar in athletes_report:
             f_str = "; ".join(f["message"] for f in ar["findings"])
-            lines.append(f"• {ar['name']}: ACWR {ar['acwr']:.2f} ({ar['risk_band']}) — {f_str}")
+            lines.append(f"• {ar['name']}: {f_str}")
         if ai_review:
             lines.append("\n🧠 Coach-review:\n" + ai_review[:1800])
         try:

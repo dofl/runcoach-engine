@@ -1,4 +1,4 @@
-"""Analyse & Conditie view: Dual-Load, Interactive Chart, Zones, Optimizer & Digital Twin."""
+"""Analyse & Conditie view: Dual-Load, Interactive Chart, Zones, plan explanation & runner profile."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from web.components import (
     MONTH_NL,
     RISK_META,
     esc,
-    format_race_pace,
-    format_race_time,
+    format_race_estimate,
+    format_race_pace_estimate,
     recovery_label,
     wellness_data_note,
 )
@@ -151,15 +151,15 @@ def _render_fitness_chart_svg(series: list[dict]) -> str:
         <div class="chart-readout-metrics">
           <div class="cr-metric">
             <span class="cr-lbl"><i class="dot" style="background:var(--brand)"></i><span class="cr-long">Conditie </span>CTL</span>
-            <strong class="cr-val tnum" id="cr-ctl">{today_pt["ctl"]:.1f}</strong>
+            <strong class="cr-val tnum" id="cr-ctl">{round(today_pt["ctl"])}</strong>
           </div>
           <div class="cr-metric">
             <span class="cr-lbl"><i class="dot" style="background:var(--sky)"></i><span class="cr-long">Vermoeidheid </span>ATL</span>
-            <strong class="cr-val tnum" id="cr-atl">{today_pt["atl"]:.1f}</strong>
+            <strong class="cr-val tnum" id="cr-atl">{round(today_pt["atl"])}</strong>
           </div>
           <div class="cr-metric">
             <span class="cr-lbl">Vorm (TSB)</span>
-            <strong class="cr-val tnum {_tsb_class(today_pt["tsb"])}" id="cr-tsb">{today_pt["tsb"]:+.1f}</strong>
+            <strong class="cr-val tnum {_tsb_class(today_pt["tsb"])}" id="cr-tsb">{round(today_pt["tsb"]):+d}</strong>
           </div>
         </div>
       </div>
@@ -412,9 +412,9 @@ def _render_wellness_biometrics_card(
       <div class="card-head">
         <div>
           <h2 class="card-title">Herstel &amp; Biometrie (60 dagen HRV · Rusthartslag · Slaap)</h2>
-          <p class="card-sub">Plews/Kiviniemi HRV-gestuurde herstelbewaking (7-daags gemiddelde t.o.v. je persoonlijke 60d SWC-band) + automatische rusthartslag-kalibratie.</p>
+          <p class="card-sub">Je hartslagvariatie (HRV), rusthartslag en slaap, vergeleken met wat de laatste 60 dagen normaal voor je was.</p>
         </div>
-        <span class="pill {wb_pill} tnum">{wb_lbl} · {int(ws.get('recovery_score', 80))}/100</span>
+        <span class="pill {wb_pill} tnum">{wb_lbl}</span>
       </div>
 
       <div class="bio-kpi-grid tnum">
@@ -442,7 +442,7 @@ def _render_wellness_biometrics_card(
 
       <div class="legend" style="margin-bottom:8px">
         <span class="legend-item"><i class="dot" style="background:var(--teal)"></i>HRV 7d trend ({esc(hrv_type_lbl)})</span>
-        <span class="legend-item"><i class="dot" style="background:var(--green)"></i>Normale SWC-band (60d)</span>
+        <span class="legend-item"><i class="dot" style="background:var(--green)"></i>Jouw normale band (60d)</span>
         <span class="legend-item"><i class="dot" style="background:var(--brand)"></i>Rusthartslag (bpm)</span>
       </div>
 
@@ -516,24 +516,6 @@ def render_analytics_view(
 
     opt = athlete.last_optimization or {}
     twin = athlete.twin_profile or {}
-    bs = opt.get("best_score") or {}
-    score_bars = [
-        ("Fitnesswinst (28%)", bs.get("fitness_gain", 0), "var(--brand)"),
-        ("Veiligheid (26%)", bs.get("injury_safety", 0), "var(--green)"),
-        ("80/20 Balans (16%)", bs.get("intensity_discipline", 0), "var(--violet)"),
-        ("Specificiteit (12%)", bs.get("goal_specificity", 0), "var(--amber)"),
-        ("Variatie (8%)", bs.get("variety_stimulus", 0), "var(--sky)"),
-        ("Wensen & rust (10%)", bs.get("preference_fit", 0), "var(--text-3)"),
-    ]
-    opt_bars_html = "".join(
-        f"<div class='score-row'>"
-        f"<span>{lbl}</span>"
-        f"<div class='score-track'><div class='score-fill' style='width:{min(100, max(0, float(val))):.0f}%;background:{col}'></div></div>"
-        f"<strong class='tnum' style='text-align:right'>{float(val):.0f}</strong>"
-        f"</div>"
-        for lbl, val, col in score_bars
-    )
-
     cs_txt = format_pace(twin.get("cs_pace_sec_per_km")) if twin.get("cs_pace_sec_per_km") else "—"
     dec_val = twin.get("avg_decoupling_pct")
     dec_txt = f"{dec_val:.1f}%" if dec_val is not None else "n.v.t."
@@ -567,9 +549,9 @@ def render_analytics_view(
       <div class="card-head">
         <div>
           <h2 class="card-title">🎯 Race-Pace &amp; Split-Calculator</h2>
-          <p class="card-sub">Bereken live je ideale wedstrijdtijd en tussentijden op basis van VDOT {athlete.vdot:.1f}, duurzaamheid ({int(round(durability_idx * 100))}%) en temperatuur.</p>
+          <p class="card-sub">Schatting van je eindtijd en een tempoplan, op basis van je recente trainingen en de temperatuur.</p>
         </div>
-        <span class="pill pill-brand tnum">VDOT {athlete.vdot:.1f}</span>
+        <span class="pill pill-brand tnum">VDOT ±{athlete.vdot:.0f}</span>
       </div>
 
       <div class="rc-calc-controls">
@@ -600,7 +582,7 @@ def render_analytics_view(
 
       <div class="rc-calc-summary tnum">
         <div class="rc-calc-kpi">
-          <span>Verwachte eindtijd</span>
+          <span>Geschatte eindtijd</span>
           <strong id="rc-calc-finish">—</strong>
         </div>
         <div class="rc-calc-kpi">
@@ -609,7 +591,7 @@ def render_analytics_view(
         </div>
         <div class="rc-calc-kpi">
           <span>Omstandigheden</span>
-          <strong id="rc-calc-note">Optimaal (12°C)</strong>
+          <strong id="rc-calc-note">Koel (12°C)</strong>
         </div>
       </div>
 
@@ -645,8 +627,8 @@ def render_analytics_view(
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Conditie &amp; Vermoeidheid (28d historie + 21d prognose)</h2>
-          <p class="card-sub">Sleep of tik op de grafiek om per dag CTL, ATL en vorm (TSB) te bekijken.</p>
+          <h2 class="card-title">Conditie &amp; Vermoeidheid (schatting)</h2>
+          <p class="card-sub">Tik op de grafiek om een dag te bekijken. CTL: de trainingsbelasting die je gewend bent (ongeveer 6 weken). ATL: de belasting van ongeveer de laatste week. TSB: het verschil; boven 0 ben je uitgeruster. Vooruit is een schatting.</p>
         </div>
         <div class="legend">
           <span class="legend-item"><i class="dot" style="background:var(--brand)"></i>Conditie (CTL 42d)</span>
@@ -661,15 +643,15 @@ def render_analytics_view(
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Dual-Load Belastingmonitor</h2>
-            <p class="card-sub">Aparte bewaking van hart-longconditie (42d) en pees-/botbelasting (56d).</p>
+            <h2 class="card-title">Belasting: hart/longen en benen</h2>
+            <p class="card-sub">Schatting uit je tijd, hartslag, tempo en afstand; pezen worden niet gemeten. ACWR: je laatste week vergeleken met wat je gewend bent (1,00 = evenveel).</p>
           </div>
-          <span class="pill {risk_pill}">{risk_label} · {int(snap.injury_risk * 100)}% risico</span>
+          <span class="pill {risk_pill}">{risk_label} (schatting)</span>
         </div>
 
         <div class="gauge-row">
           <div class="gauge-head">
-            <span class="gauge-lbl">Cardiovasculair ACWR</span>
+            <span class="gauge-lbl">Hart en longen (ACWR)</span>
             <span class="gauge-val tnum">{snap.cv_acwr:.2f}</span>
           </div>
           <div class="gauge-track">
@@ -680,30 +662,30 @@ def render_analytics_view(
 
         <div class="gauge-row">
           <div class="gauge-head">
-            <span class="gauge-lbl">Pezen &amp; Impact ACWR</span>
+            <span class="gauge-lbl">Benen (ACWR, schatting)</span>
             <span class="gauge-val tnum">{snap.mech_acwr:.2f}</span>
           </div>
           <div class="gauge-track">
             <div class="gauge-sweet"></div>
             <div class="gauge-fill" style="width:{mech_pct}%;background:{mech_col}"></div>
           </div>
-          <div class="gauge-scale tnum"><span>0.0</span><span>Sweet spot 0.80 – 1.25</span><span>1.80</span></div>
+          <div class="gauge-scale tnum"><span>0.0</span><span>Rond gewend: 0,80 – 1,25</span><span>1.80</span></div>
         </div>
 
         <div class="spot-stats" style="margin:18px 0 16px">
-          <div class="stat-tile"><div class="stat-tile-lbl">Cardio CTL</div><div class="stat-tile-val tnum">{snap.ctl:.1f}</div></div>
-          <div class="stat-tile"><div class="stat-tile-lbl">Pezen CTL</div><div class="stat-tile-val tnum">{snap.mech_ctl:.1f}</div></div>
-          <div class="stat-tile"><div class="stat-tile-lbl">Vorm (TSB)</div><div class="stat-tile-val tnum">{snap.tsb:+.1f}</div></div>
+          <div class="stat-tile"><div class="stat-tile-lbl">CTL hart/longen</div><div class="stat-tile-val tnum">{snap.ctl:.0f}</div></div>
+          <div class="stat-tile"><div class="stat-tile-lbl">CTL benen</div><div class="stat-tile-val tnum">{snap.mech_ctl:.0f}</div></div>
+          <div class="stat-tile"><div class="stat-tile-lbl">Vorm (TSB)</div><div class="stat-tile-val tnum">{round(snap.tsb):+d}</div></div>
         </div>
 
         <div class="coach-box">
           <div class="coach-box-title">Wat betekent dit voor jouw schema?</div>
           <p>{
-            'Je actuele belasting is laag ten opzichte van je basis — het algoritme bouwt rustig op richting de optimale trainingszone (0.80–1.25) zonder piekbelasting op je pezen.'
+            'Je doet nu minder dan je gewend bent. Het schema bouwt rustig op.'
             if max(snap.cv_acwr, snap.mech_acwr) < 0.80 else (
-              'Je zit precies in de optimale sweet spot (0.80–1.25): maximale conditiewinst met minimaal blessurerisico.'
+              'Je doet nu ongeveer wat je gewend bent.'
               if max(snap.cv_acwr, snap.mech_acwr) <= 1.25 else
-              'Je belasting loopt snel op boven 1.25 — het algoritme remt de intensiteit en omvang automatisch af om pezen en gewrichten te beschermen.'
+              'Je doet nu duidelijk meer dan je gewend bent. Doe rustig aan en sla bij pijn een training over.'
             )
           }</p>
         </div>
@@ -712,27 +694,27 @@ def render_analytics_view(
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Wedstrijdprognose &amp; Tempozones</h2>
-            <p class="card-sub">Gekalibreerd op VDOT {athlete.vdot:.1f} en jouw duurbelasting.</p>
+            <h2 class="card-title">Wedstrijdtijden (schatting) &amp; Tempozones</h2>
+            <p class="card-sub">VDOT: een conditiegetal dat de app schat uit je tempo en hartslag; hoger is sneller.</p>
           </div>
-          <span class="pill pill-brand tnum">VDOT {athlete.vdot:.1f}</span>
+          <span class="pill pill-brand tnum">VDOT ±{athlete.vdot:.0f}</span>
         </div>
 
         <div class="race-grid">
           <div class="race-card">
             <div class="race-dist">5 km</div>
-            <div class="race-time tnum">{format_race_time(snap.pred_5k_sec)}</div>
-            <div class="race-pace tnum">{format_race_pace(snap.pred_5k_sec, 5.0)}</div>
+            <div class="race-time tnum">{format_race_estimate(snap.pred_5k_sec)}</div>
+            <div class="race-pace tnum">{format_race_pace_estimate(snap.pred_5k_sec, 5.0)}</div>
           </div>
           <div class="race-card">
             <div class="race-dist">10 km</div>
-            <div class="race-time tnum">{format_race_time(snap.pred_10k_sec)}</div>
-            <div class="race-pace tnum">{format_race_pace(snap.pred_10k_sec, 10.0)}</div>
+            <div class="race-time tnum">{format_race_estimate(snap.pred_10k_sec)}</div>
+            <div class="race-pace tnum">{format_race_pace_estimate(snap.pred_10k_sec, 10.0)}</div>
           </div>
           <div class="race-card">
             <div class="race-dist">Halve M</div>
-            <div class="race-time tnum">{format_race_time(snap.pred_hm_sec)}</div>
-            <div class="race-pace tnum">{format_race_pace(snap.pred_hm_sec, 21.0975)}</div>
+            <div class="race-time tnum">{format_race_estimate(snap.pred_hm_sec)}</div>
+            <div class="race-pace tnum">{format_race_pace_estimate(snap.pred_hm_sec, 21.0975)}</div>
           </div>
         </div>
 
@@ -746,14 +728,12 @@ def render_analytics_view(
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Multi-Objective Optimizer (Engine v3)</h2>
-            <p class="card-sub">{int(opt.get('candidates_evaluated', 0)):,} doorgerekende 21-daagse schema's in {int(opt.get('runtime_ms', 0))} ms.</p>
+            <h2 class="card-title">Waarom dit schema?</h2>
+            <p class="card-sub">De app probeert veel schema's uit en kiest er een met haar eigen rekenregels. Dat is niet bewezen het beste schema voor jou.</p>
           </div>
-          <span class="pill pill-green tnum">{float(bs.get('total', 0)):.1f} / 100</span>
         </div>
-        {opt_bars_html}
-        <div class="coach-box" style="margin-top:16px">
-          <div class="coach-box-title">Waarom dit schema won</div>
+        <div class="coach-box">
+          <div class="coach-box-title">Uitleg bij dit schema</div>
           <p>{esc(opt.get('winner_explanation', ''))}</p>
           <p style="margin-top:6px;color:var(--text-3);font-size:13px">{esc(opt.get('runner_up_diff_note', ''))}</p>
         </div>
@@ -762,8 +742,8 @@ def render_analytics_view(
       <div class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Fysiologische Digital Twin</h2>
-            <p class="card-sub">Profiel: <strong>{esc(twin.get('archetype_label_nl', 'Gebalanceerde Duurloper'))}</strong></p>
+            <h2 class="card-title">Jouw loopprofiel (schatting)</h2>
+            <p class="card-sub">Profiel: <strong>{esc(twin.get('archetype_label_nl', 'Gebalanceerde duurloper (schatting)'))}</strong></p>
           </div>
           <span class="pill pill-neutral tnum">{int(twin.get('fitted_from_runs', 0))} runs geanalyseerd</span>
         </div>
@@ -772,32 +752,32 @@ def render_analytics_view(
           <div class="twin-card">
             <div class="twin-k">Critical Speed (CS)</div>
             <div class="twin-v tnum">{cs_txt}</div>
-            <div class="twin-h">Hoogst volhoudbaar aerobe tempo</div>
+            <div class="twin-h">Geschat tempo dat je lang stevig volhoudt</div>
           </div>
           <div class="twin-card">
             <div class="twin-k">Anaerobe Reserve (D')</div>
-            <div class="twin-v tnum">{float(twin.get('d_prime_m', 0)):.0f} m</div>
-            <div class="twin-h">Buffer boven drempeltempo</div>
+            <div class="twin-v tnum">±{int(10 * round(float(twin.get('d_prime_m', 0)) / 10))} m</div>
+            <div class="twin-h">Geschatte reserve voor harder lopen dan dat</div>
           </div>
           <div class="twin-card">
             <div class="twin-k">Hersteltijd (τ₂)</div>
-            <div class="twin-v tnum">{float(twin.get('personal_atl_tau', 7.0)):.1f} dagen</div>
-            <div class="twin-h">Persoonlijke vermoeidheidsafbouw</div>
+            <div class="twin-v tnum">±{float(twin.get('personal_atl_tau', 7.0)):.0f} dagen</div>
+            <div class="twin-h">Geschatte tijd waarin vermoeidheid zakt</div>
           </div>
           <div class="twin-card">
-            <div class="twin-k">Aerobe Duurzaamheid</div>
-            <div class="twin-v tnum">{int(round(float(twin.get('durability_index', 0.78)) * 100))}%</div>
+            <div class="twin-k">Uithouding (schatting)</div>
+            <div class="twin-v tnum">±{int(5 * round(float(twin.get('durability_index', 0.78)) * 20))}%</div>
             <div class="twin-h">Tempo-behoud op lange afstanden</div>
           </div>
           <div class="twin-card">
             <div class="twin-k">HR–Tempo Koppeling</div>
             <div class="twin-v tnum">R² {float(twin.get('hr_pace_r2', 0)):.2f}</div>
-            <div class="twin-h">Gebaseerd op {int(twin.get('hr_pace_samples', 0))} metingen</div>
+            <div class="twin-h">Hoe goed hartslag en tempo samengaan (1 = volledig), uit {int(twin.get('hr_pace_samples', 0))} metingen</div>
           </div>
           <div class="twin-card">
             <div class="twin-k">RPE Tolerantie / Drift</div>
-            <div class="twin-v tnum">{float(twin.get('tolerance_factor', 1.0)):.2f}× · {dec_txt}</div>
-            <div class="twin-h">Belastingstolerantie &amp; Pa:Hr drift</div>
+            <div class="twin-v tnum">±{float(twin.get('tolerance_factor', 1.0)):.1f}× · {dec_txt}</div>
+            <div class="twin-h">Schatting: hoeveel je aankunt (1,0 = gemiddeld) en hoeveel je hartslag oploopt bij gelijk tempo</div>
           </div>
         </div>
       </div>

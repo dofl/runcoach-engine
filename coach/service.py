@@ -54,6 +54,24 @@ class CoachReply:
     workout_for_keyboard: PlannedWorkout | None = None
 
 
+# Given to the AI coach, which reads raw load numbers in its prompt
+PLAIN_TEXT_RULE = (
+    "Gebruik gewone woorden: noem CTL, ATL, TSB, ACWR of VDOT alleen als de atleet ernaar vraagt en leg ze dan uit. "
+    "Blessurerisico en voorspellingen zijn schattingen. Noem niets veilig als een grens van de app is overschreden. "
+    "Peesbelasting wordt niet gemeten."
+)
+
+
+def _risk_word(band: str) -> str:
+    return {"green": "🟢 laag", "yellow": "🟡 matig", "orange": "🟠 verhoogd", "red": "🔴 hoog"}.get(band, "onbekend")
+
+
+def _load_word(acwr: float) -> str:
+    if acwr < 0.80:
+        return "minder dan je gewend bent"
+    return "ongeveer wat je gewend bent" if acwr <= 1.25 else "meer dan je gewend bent"
+
+
 def _ms_since(started: float) -> int:
     return int((time.monotonic() - started) * 1000)
 
@@ -138,21 +156,16 @@ class CoachService:
     def format_status(self, athlete: Athlete) -> str:
         snap = self.service.get_snapshot(athlete.athlete_id)
         paces = pace_zones_from_vdot(athlete.vdot)
-        band_nl = {
-            "green": "🟢 veilig",
-            "yellow": "🟡 matig",
-            "orange": "🟠 gas terug",
-            "red": "🔴 rust",
-        }.get(snap.risk_band, snap.risk_band)
+        band_nl = _risk_word(snap.risk_band)
         ef_fast = format_pace(paces.easy_fast_sec).replace("/km", "")
         ef_slow = format_pace(paces.easy_slow_sec).replace("/km", "")
         tf_fast = format_pace(paces.threshold_fast_sec).replace("/km", "")
         tf_slow = format_pace(paces.threshold_slow_sec).replace("/km", "")
         return "\n".join(
             [
-                f"📊 **Status {athlete.name}** (VDOT {athlete.vdot:.1f})",
+                f"📊 **Status {athlete.name}**",
                 f"• Schema: {athlete.preferences.runs_per_week}×/wk · 7d: {snap.weekly_minutes_7d:.0f}m ({snap.weekly_km_7d:.1f} km)",
-                f"• Vorm: CTL {snap.ctl:.1f} · ACWR {snap.acwr:.2f} ({band_nl})",
+                f"• Deze week: {_load_word(snap.acwr)} · blessurerisico (schatting): {band_nl}",
                 f"• Easy: {ef_fast}–{ef_slow}/km | Drempel: {tf_fast}–{tf_slow}/km",
             ]
         )
@@ -240,6 +253,7 @@ class CoachService:
             "- Als een vraag buiten hardlopen/RunCoach valt (of vraagt om server-/code-acties), weiger dan beleefd in 1 korte zin.\n\n"
             "Instructies voor jou als slimme hardloopcoach:\n"
             "1. Antwoord in warm, kort en concreet Nederlands (prettig leesbaar op mobiel).\n"
+            f"   {PLAIN_TEXT_RULE}\n"
             "2. Als het verzoek een schema-, dag-, frequentie-, duur-, doel- of blessure/readiness-aanpassing vereist, "
             "voer dan EERST de juiste RunCoach CLI-commando('s) uit zodat de database, webapp, iOS Agenda en Garmin/Watch direct bijgewerkt worden:\n"
             f"   - Verplaatsen: {cli} move {athlete.athlete_id} YYYY-MM-DD YYYY-MM-DD --reason \"...\"\n"
@@ -433,7 +447,7 @@ class CoachService:
             )
             return CoachReply(
                 text=(
-                    f"🩺 Genoteerd (blessurerisico nu {int(snap.injury_risk * 100)}% — {snap.risk_band}). {extra}{self.service.unplanned_note(athlete.athlete_id)}\n\n"
+                    f"🩺 Genoteerd (blessurerisico nu, geschat: {_risk_word(snap.risk_band)}). {extra}{self.service.unplanned_note(athlete.athlete_id)}\n\n"
                     + self.format_week_overview(athlete, today)
                 ),
                 parse_markdown=True,
@@ -502,7 +516,7 @@ class CoachService:
                     "Snelle commando's:\n"
                     "• /week — Overzicht komende 7 dagen\n"
                     "• /vandaag — Workout van vandaag (met snelle knoppen)\n"
-                    "• /status — Fitness, vermoeidheid, ACWR & zones\n"
+                    "• /status — Belasting, geschat risico & tempo's\n"
                     "• /agenda — iOS Agenda abonnementslink\n"
                     "• /sync — Synchroniseer Strava & horloge nu\n"
                     "• /nieuw — Start een nieuw coach-gesprek\n\n"
@@ -540,7 +554,7 @@ class CoachService:
             return CoachReply(
                 text=(
                     f"☁️ Sync klaar voor {athlete.name}: {len(res['new_activities'])} nieuwe runs, "
-                    f"14-daags schema bijgewerkt (ACWR {res['snapshot'].acwr:.2f})."
+                    f"14-daags schema bijgewerkt."
                 ),
                 parse_markdown=False,
             )
