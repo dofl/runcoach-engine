@@ -7,5 +7,6 @@ venv/
 .ruff_cache/
 .env
 config/env
+config/.env.*
 data/
 backups/

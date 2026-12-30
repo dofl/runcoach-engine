@@ -8,8 +8,10 @@ Loads environment variables from (in order of precedence):
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -143,11 +145,40 @@ def save_env_values(updates: dict[str, str], target_path: Path | None = None) ->
         current[k] = v.strip()
         os.environ[k] = v.strip()
     lines = [f"{k}={v}" for k, v in sorted(current.items()) if v]
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    os.chmod(path, 0o600)
+    _write_private(path, "\n".join(lines) + "\n")
     return path
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Write a mode 600 file so that a crash or a full disk leaves the old content."""
+    target = Path(os.path.realpath(path))  # a symlink stays one
+    tmp = None
+    try:
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)  # mode 600
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                if target.exists():
+                    try:
+                        os.chown(tmp, target.stat().st_uid, target.stat().st_gid)
+                    except PermissionError:
+                        pass
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, target)
+        except OSError as exc:
+            # A file mounted on its own, or in a directory we may not write to, can only be written in place
+            if exc.errno not in (errno.EBUSY, errno.EXDEV, errno.EACCES, errno.EPERM, errno.EROFS):
+                raise
+            # Truncate after writing, so the file is never empty in between
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(text.encode("utf-8"))
+                f.truncate()
+            os.chmod(target, 0o600)
+    finally:
+        if tmp:
+            Path(tmp).unlink(missing_ok=True)
 
 
 def get_settings() -> Settings:
