@@ -139,6 +139,9 @@ def compact(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+REFRESH_RETRY_S = 900  # after a failed refresh, use the cached copy without waiting for the server again
+
+
 class OsmAreaStore:
     """Fetches, caches and returns map areas. Stale data is used when a refresh fails."""
 
@@ -146,6 +149,12 @@ class OsmAreaStore:
         self.cache_dir = Path(cache_dir)
         self.url = url
         self.timeout = timeout
+        self._retry_at: dict[Path, float] = {}
+
+    @staticmethod
+    def _read(path: Path) -> dict[str, Any]:
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            return json.load(fh)
 
     def get(self, lat: float, lon: float, target_m: float) -> dict[str, Any]:
         size = next((s for s in AREA_SIZES if target_m <= s[0]), None)
@@ -156,21 +165,26 @@ class OsmAreaStore:
         with _locks_guard:
             lock = _locks.setdefault(str(path), threading.Lock())
         with lock:
-            fresh = path.is_file() and time.time() - path.stat().st_mtime < MAX_AGE_DAYS * 86400
-            if not fresh:
+            cached = path.is_file()
+            if cached and time.time() - path.stat().st_mtime < MAX_AGE_DAYS * 86400:
+                data = self._read(path)
+                if "signals" in data:
+                    return data
+                del data  # saved before traffic lights were included: download again
+            if not cached or time.time() >= self._retry_at.get(path, 0.0):
                 try:
                     data = self._download(c_lat, c_lon, *size[1:])
                     self._write(path, data)
                     return data
                 except Exception as exc:
-                    if not path.is_file():
+                    if not cached:
                         logger.warning("OSM area download failed: %s", exc)
                         raise AreaUnavailable(
                             "De kaart van dit gebied kon niet worden opgehaald. Probeer het later opnieuw."
                         ) from exc
                     logger.warning("OSM area refresh failed, using the cached copy: %s", exc)
-            with gzip.open(path, "rt", encoding="utf-8") as fh:
-                return json.load(fh)
+                    self._retry_at[path] = time.time() + REFRESH_RETRY_S
+            return self._read(path)
 
     def _download(self, lat: float, lon: float, half_h: float, half_w: float, parts: int) -> dict[str, Any]:
         """Fetch the box, in parts for a large area so memory use and server load stay low."""

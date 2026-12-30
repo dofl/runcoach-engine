@@ -181,6 +181,25 @@ class OsmAreaTests(unittest.TestCase):
             self.assertNotIn("01234", query)
             self.assertEqual(first["ways"], [{"id": 9, "tags": {"highway": "path"}, "nodes": [1, 2], "hike": True}])
 
+    def test_a_map_saved_without_traffic_lights_is_downloaded_again(self) -> None:
+        light = {"type": "node", "id": 2, "lat": 52.001, "lon": 5.0}  # second time = from the traffic light query
+        payload = {"elements": [*self.PAYLOAD["elements"], light]}
+        with tempfile.TemporaryDirectory() as tmp, patch("routing.osm_area.requests.post") as post:
+            store = OsmAreaStore(Path(tmp))
+            old = {"nodes": {"1": [52.0, 5.0]}, "ways": [{"id": 9, "tags": {}, "nodes": [1], "hike": False}], "land": [], "lines": []}
+            store._write(Path(tmp) / "area_52.00_5.00_8.json.gz", old)
+            path = next(Path(tmp).glob("area_*"))
+            post.side_effect = OSError("offline")
+            for _ in range(2):  # the old copy still works, and the server isn't asked again right away
+                self.assertEqual(store.get(52, 5, 5000), old)
+            self.assertEqual(post.call_count, 1)
+            store._retry_at.clear()
+            post.side_effect = None
+            post.return_value = MagicMock(status_code=200, json=lambda: payload)
+            self.assertEqual(store.get(52, 5, 5000)["signals"], [2])
+            self.assertEqual(store.get(52, 5, 5000)["signals"], [2])
+            self.assertEqual((post.call_count, len(list(Path(tmp).glob("area_*")))), (2, 1), path)
+
     def test_busy_server_is_retried_and_long_distances_are_fetched_in_parts(self) -> None:
         ok = MagicMock(status_code=200, json=lambda: self.PAYLOAD)
         with (

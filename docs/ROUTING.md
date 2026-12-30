@@ -46,7 +46,7 @@ web/routes/routes_api.py   cli.py   bot/telegram_coach.py
 
 All calculation happens on this machine; no routing server is used.
 
-- **Map data:** one rounded box is downloaded from the Overpass API (`RUNCOACH_OVERPASS_URL`) and cached in `<data>/osm` for 90 days. The exact start point is not sent. An expired map stays in use when the refresh fails. Distances over 12.5 km use a larger box, up to 43 km.
+- **Map data:** one rounded box is downloaded from the Overpass API (`RUNCOACH_OVERPASS_URL`) and cached in `<data>/osm` for 90 days. The exact start point is not sent. An expired map, or one saved without traffic lights, is downloaded again; the old copy stays in use when that fails. Distances over 12.5 km use a larger box, up to 43 km.
 - **Preference** (`Settings → Voorkeur voor routes`): **Groen**, **Gemengd** (default) or **Verhard en verlicht**.
 - **Street cost:** surroundings (woods, parks, water, country lanes), traffic, surface, lighting after sunset, turns, and streets used in the last 21 days. Tempo workouts get fewer turns and more paved surface.
 - **Nature area at the start:** with **Groen** and a start in or next to a forest, heath or nature reserve of at least 1 km², most loops are searched inside that area. The score puts nature above farmland.
