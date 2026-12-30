@@ -183,7 +183,7 @@ class ClaudeCoach:
         )
 
     def _history(self, athlete_id: str, current: str) -> list[dict[str, Any]]:
-        rows = list(reversed(self.service.db.list_coach_messages(athlete_id, limit=HISTORY_MESSAGES + 1)))
+        rows = self.service.db.list_coach_messages(athlete_id, limit=HISTORY_MESSAGES + 1)  # oldest first
         if rows and rows[-1].get("role") == "user" and rows[-1].get("content") == current:
             rows = rows[:-1]
         turns: list[dict[str, Any]] = []
