@@ -14,6 +14,7 @@ from web.components import (
     esc,
     format_race_pace,
     format_race_time,
+    wellness_data_note,
 )
 
 
@@ -403,6 +404,9 @@ def _render_wellness_biometrics_card(
     steps_s = f"{ws['steps_7d_avg']:,} st/d".replace(",", ".") if ws.get("steps_7d_avg") else "—"
     spo2_s = f" · SpO2 {ws['spo2_latest']:.1f}%" if ws.get("spo2_latest") is not None else ""
 
+    data_note = wellness_data_note(ws)
+    data_note_html = f"<p>{esc(data_note)}</p>" if data_note else ""
+
     return f"""<div class="card">
       <div class="card-head">
         <div>
@@ -471,6 +475,7 @@ def _render_wellness_biometrics_card(
 
       <div class="coach-box">
         <div class="coach-box-title">Invloed op jouw trainingsschema vandaag</div>
+        {data_note_html}
         <p>{esc(ws.get('coach_note', ''))}</p>
       </div>
     </div>"""

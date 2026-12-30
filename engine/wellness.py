@@ -38,6 +38,7 @@ class WellnessSummary:
 
     # HRV (ms)
     hrv_latest: float | None = None
+    hrv_date: date | None = None  # last night included in the HRV trend
     hrv_7d_avg: float | None = None
     hrv_ewma: float | None = None
     hrv_baseline_60d: float | None = None
@@ -54,22 +55,27 @@ class WellnessSummary:
     rhr_sd_60d: float | None = None
     rhr_delta: float | None = None  # latest - baseline
     rhr_2d_delta: float | None = None  # sustained 2-day delta vs baseline
+    rhr_date: date | None = None  # day rhr_latest was measured
     calibrated_hr_rest: int | None = None  # 15th percentile 60d
 
     # Sleep (hours)
-    sleep_latest_h: float | None = None
+    sleep_latest_h: float | None = None  # last night (ending on as_of) only; None until the watch has synced it
     sleep_3d_avg_h: float | None = None
     sleep_7d_avg_h: float | None = None
     sleep_baseline_60d_h: float | None = None
 
     # Respiration (rpm), SpO2 (%), Steps
     resp_latest: float | None = None
+    resp_date: date | None = None
     resp_baseline_60d: float | None = None
     resp_delta: float | None = None
     spo2_latest: float | None = None
     steps_yesterday: int | None = None
     steps_7d_avg: int | None = None
     steps_baseline_60d: int | None = None
+
+    # Last-night values ("sleep", "hrv") the athlete normally has but that are not in yet for as_of
+    night_missing: list[str] = field(default_factory=list)
 
     # Integrated decision outputs for RunCoach Engine
     recovery_score: float = 84.0  # 0..100
@@ -92,6 +98,7 @@ class WellnessSummary:
             "days_available": self.days_available,
             "hrv_type": self.hrv_type,
             "hrv_latest": round(self.hrv_latest, 1) if self.hrv_latest is not None else None,
+            "hrv_date": self.hrv_date.isoformat() if self.hrv_date else None,
             "hrv_7d_avg": round(self.hrv_7d_avg, 1) if self.hrv_7d_avg is not None else None,
             "hrv_ewma": round(self.hrv_ewma, 1) if self.hrv_ewma is not None else None,
             "hrv_baseline_60d": round(self.hrv_baseline_60d, 1) if self.hrv_baseline_60d is not None else None,
@@ -100,6 +107,7 @@ class WellnessSummary:
             "hrv_z_7d": round(self.hrv_z_7d, 2) if self.hrv_z_7d is not None else None,
             "hrv_cv_7d_pct": round(self.hrv_cv_7d_pct, 2) if self.hrv_cv_7d_pct is not None else None,
             "rhr_latest": round(self.rhr_latest, 1) if self.rhr_latest is not None else None,
+            "rhr_date": self.rhr_date.isoformat() if self.rhr_date else None,
             "rhr_7d_avg": round(self.rhr_7d_avg, 1) if self.rhr_7d_avg is not None else None,
             "rhr_baseline_60d": round(self.rhr_baseline_60d, 1) if self.rhr_baseline_60d is not None else None,
             "rhr_delta": round(self.rhr_delta, 1) if self.rhr_delta is not None else None,
@@ -110,6 +118,8 @@ class WellnessSummary:
             "sleep_7d_avg_h": round(self.sleep_7d_avg_h, 2) if self.sleep_7d_avg_h is not None else None,
             "sleep_baseline_60d_h": round(self.sleep_baseline_60d_h, 2) if self.sleep_baseline_60d_h is not None else None,
             "resp_latest": round(self.resp_latest, 1) if self.resp_latest is not None else None,
+            "resp_date": self.resp_date.isoformat() if self.resp_date else None,
+            "night_missing": list(self.night_missing),
             "resp_baseline_60d": round(self.resp_baseline_60d, 1) if self.resp_baseline_60d is not None else None,
             "spo2_latest": round(self.spo2_latest, 1) if self.spo2_latest is not None else None,
             "steps_yesterday": self.steps_yesterday,
@@ -184,6 +194,9 @@ def analyze_wellness(
         hrv_7_vals = [w.hrv_ms for w in win_7 if w.hrv_ms and w.hrv_ms > 5]
         hrv_3_vals = [w.hrv_ms for w in win_3 if w.hrv_ms and w.hrv_ms > 5]
         summary.hrv_latest = hrv_3_vals[-1] if hrv_3_vals else (hrv_7_vals[-1] if hrv_7_vals else None)
+        summary.hrv_date = hrv_60_items[-1][0]
+        if summary.hrv_date != as_of and (as_of - summary.hrv_date).days <= 13:
+            summary.night_missing.append("hrv")
         summary.hrv_7d_avg = statistics.mean(hrv_7_vals) if hrv_7_vals else summary.hrv_latest
 
         if len(hrv_vals_60) >= 10:
@@ -271,6 +284,7 @@ def analyze_wellness(
         rhr_2_vals = [v for _, v in rhr_2_items]
         rhr_3_vals = [v for _, v in rhr_3_items]
         summary.rhr_latest = rhr_2_vals[-1] if rhr_2_vals else (rhr_3_vals[-1] if rhr_3_vals else (rhr_7_vals[-1] if rhr_7_vals else None))
+        summary.rhr_date = next((w.wellness_date for w in reversed(win_7) if _valid_rhr(w)), None)
         summary.rhr_7d_avg = statistics.mean(rhr_7_vals) if rhr_7_vals else summary.rhr_latest
         if len(rhr_60_vals) >= 10:
             base_pool = sleep_rhr_60 if len(sleep_rhr_60) >= 10 else rhr_60_vals
@@ -301,14 +315,16 @@ def analyze_wellness(
     if slp_60_h:
         slp_7_h = [w.sleep_secs / 3600.0 for w in win_7 if w.sleep_secs and w.sleep_secs >= 1800]
         slp_3_h = [w.sleep_secs / 3600.0 for w in win_3 if w.sleep_secs and w.sleep_secs >= 1800]
-        slp_2_h = [w.sleep_secs / 3600.0 for w in win_2 if w.sleep_secs and w.sleep_secs >= 1800]
         sleep_today_h = next(
             (w.sleep_secs / 3600.0 for w in reversed(valid) if w.wellness_date == as_of and w.sleep_secs and w.sleep_secs >= 1800),
             None,
         )
-        summary.sleep_latest_h = sleep_today_h if sleep_today_h is not None else (slp_2_h[-1] if slp_2_h else (slp_7_h[-1] if slp_7_h else None))
-        summary.sleep_3d_avg_h = statistics.mean(slp_3_h) if slp_3_h else summary.sleep_latest_h
-        summary.sleep_7d_avg_h = statistics.mean(slp_7_h) if slp_7_h else summary.sleep_latest_h
+        # An earlier night never stands in for last night; it only counts in the averages
+        summary.sleep_latest_h = sleep_today_h
+        if sleep_today_h is None and any(w.sleep_secs and w.sleep_secs >= 1800 for w in win_14):
+            summary.night_missing.insert(0, "sleep")
+        summary.sleep_3d_avg_h = statistics.mean(slp_3_h) if slp_3_h else (slp_7_h[-1] if slp_7_h else None)
+        summary.sleep_7d_avg_h = statistics.mean(slp_7_h) if slp_7_h else None
         if len(slp_60_h) >= 7:
             summary.sleep_baseline_60d_h = statistics.median(slp_60_h)
 
@@ -320,6 +336,9 @@ def analyze_wellness(
         resp_2 = [w.respiration_rpm for w in win_2 if w.respiration_rpm and 6.0 <= w.respiration_rpm <= 30.0]
         resp_3 = [w.respiration_rpm for w in win_3 if w.respiration_rpm and 6.0 <= w.respiration_rpm <= 30.0]
         summary.resp_latest = resp_2[-1] if resp_2 else None
+        summary.resp_date = next(
+            (w.wellness_date for w in reversed(win_2) if w.respiration_rpm and 6.0 <= w.respiration_rpm <= 30.0), None
+        )
         if len(resp_60) >= 10:
             summary.resp_baseline_60d = statistics.median(resp_60)
             resp_sd = _mad_scaled(resp_60, floor=0.45)
@@ -450,7 +469,7 @@ def analyze_wellness(
             summary.illness_warning = True
             score -= 18.0
             notes.append(
-                f"verhoogde slaap-ademhaling ({summary.resp_latest:.1f}/min) samen met HR-stress wijst op mogelijk beginnend hersteltekort of griepje"
+                f"verhoogde ademhaling ({summary.resp_latest:.1f}/min) samen met HR-stress wijst op mogelijk beginnend hersteltekort of griepje"
             )
 
     # E. Double-whammy interaction (multi-day suppressed HRV + sustained elevated RHR)

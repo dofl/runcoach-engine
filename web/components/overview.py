@@ -37,6 +37,7 @@ from web.components import (
     render_stream_breakdown,
     render_tao_arc_gauge,
     render_workout_actions,
+    wellness_data_note,
 )
 from web.components.day_sheet import render_day_sheet_template
 from web.components.route_card import render_route_box
@@ -383,6 +384,8 @@ def render_overview_view(
             if ws_bio.get("sleep_7d_avg_h") is not None
             else "slaap"
         )
+        data_note = wellness_data_note(ws_bio)
+        data_note_html = f'<p class="card-sub" style="margin:0 0 10px">{esc(data_note)}</p>' if data_note else ""
         bio_card_html = f"""
       <!-- Autonomic Wellness & Biometrics (Apple Watch / Garmin via Intervals.icu) -->
       <div class="tao-card">
@@ -395,6 +398,7 @@ def render_overview_view(
           <div class="tao-pred-mini"><span>Rust-HR</span><strong>{rhr_val_txt}</strong><em>{esc(rhr_sub_txt)}</em></div>
           <div class="tao-pred-mini"><span>Slaap</span><strong>{slp_val_txt}</strong><em>{esc(slp_sub_txt)}</em></div>
         </div>
+        {data_note_html}
         <p class="card-sub" style="margin:0 0 10px">{esc(ws_bio.get('coach_note', ''))}</p>
         <button type="button" class="btn btn-pill-outline btn-sm" style="width:100%" data-view-target="analytics">
           {icon('chart')} Bekijk 60d HRV &amp; RHR grafiek

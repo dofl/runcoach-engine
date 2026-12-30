@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import html
 import math
+from datetime import date
 from pathlib import Path
 
 from models import WEEKDAY_CODES, WEEKDAY_NL, Activity, PlannedWorkout, format_duration, format_pace
@@ -49,6 +50,26 @@ BUCKET_META = {
 
 def esc(val: object) -> str:
     return html.escape(str(val if val is not None else ""))
+
+
+def night_missing_note(ws: dict) -> str:
+    """Name the values of last night that are not in yet ("" when none are missing)."""
+    missing = ws.get("night_missing") or []
+    if not missing:
+        return ""
+    names = " en ".join({"sleep": "slaap", "hrv": "HRV"}[m] for m in missing)
+    return f"De {names} van vannacht {'zijn' if len(missing) > 1 else 'is'} nog niet binnen."
+
+
+def wellness_data_note(ws: dict) -> str:
+    """Say which recovery values are not from today / last night yet ("" when all of them are)."""
+    missing = night_missing_note(ws)
+    parts = [f"{missing} De score kan nog veranderen."] if missing else []
+    for key, subject in (("hrv_date", "De HRV-trend loopt tot"), ("rhr_date", "De rusthartslag is van"), ("resp_date", "De ademhaling is van")):
+        if ws.get(key) and ws[key] != ws.get("as_of"):
+            d = date.fromisoformat(ws[key])
+            parts.append(f"{subject} {d.day} {MONTH_NL[d.month]}.")
+    return " ".join(parts)
 
 
 def format_race_time(sec: int) -> str:
