@@ -287,7 +287,7 @@ def render_tao_adherence_gauge(pct: float, label: str, large: bool = False) -> s
       <svg viewBox="0 0 200 184" class="tao-adh-svg" role="img" aria-label="{esc(label)} {pct:.1f}%">
         {star_svg}
         {paths}
-        <polygon points="{tx:.1f},{ty:.1f} {b1x:.1f},{b1y:.1f} {b2x:.1f},{b2y:.1f}" fill="#4b5563" stroke="var(--surface)" stroke-width="1"/>
+        <polygon points="{tx:.1f},{ty:.1f} {b1x:.1f},{b1y:.1f} {b2x:.1f},{b2y:.1f}" fill="var(--text-3)" stroke="var(--surface)" stroke-width="1"/>
         <text x="100" y="109" text-anchor="middle" fill="var(--text)" font-size="{val_fs}" font-weight="800" class="tnum">{pct:.1f}%</text>
         <text x="100" y="{lbl_y}" text-anchor="middle" fill="var(--text-2)" font-size="{lbl_fs}" font-weight="700">{esc(label)}</text>
       </svg>
