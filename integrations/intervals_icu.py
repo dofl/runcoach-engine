@@ -790,16 +790,14 @@ class IntervalsClient:
             return 0, 0
         have = self.db.list_run_track_ids(athlete.athlete_id)
         cutoff = (date.today() - timedelta(days=days_back)) if days_back is not None else None
-        acts = self.db.list_activities(athlete.athlete_id, days=days_back or 3650)
+        acts = self.db.list_activities(athlete.athlete_id, since=cutoff)
         todo: list[tuple[str, date]] = []
         for a in acts:
             if a.source != "intervals" or a.sport_type != "Run" or not a.external_id:
                 continue
             if a.external_id in have:
                 continue
-            if cutoff and a.activity_date < cutoff:
-                continue
-            todo.append((a.external_id, a.activity_date))
+            todo.append((a.external_id, a.run_date))
         # Newest first
         todo.sort(key=lambda x: x[1], reverse=True)
         added = 0
@@ -841,8 +839,12 @@ class IntervalsClient:
                                 for p in raw
                                 if p and p[0] is not None and p[1] is not None
                             ]
-                elif resp.status_code == 429:
-                    break
+                elif resp.status_code in (401, 403, 429):
+                    logger.warning("Intervals.icu GPS import stopped: HTTP %s", resp.status_code)
+                    break  # every other run would fail too; the next sync continues
+                elif resp.status_code != 404:  # 404 = no streams, so nothing to retry
+                    logger.warning("Intervals.icu GPS track %s: HTTP %s, will be retried", ext_id, resp.status_code)
+                    continue
             except Exception as exc:
                 logger.warning("Intervals.icu GPS track %s niet opgehaald: %s", ext_id, exc)
                 continue
