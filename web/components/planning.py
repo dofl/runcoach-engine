@@ -336,6 +336,77 @@ def _render_inline_day_panel(
     </div>"""
 
 
+_FOCUS_LBL = {
+    "FILTER:EASY_ONLY": "alleen rustig",
+    "FILTER:NO_INTERVALS": "geen intervallen",
+    "FILTER:NO_LONG": "geen lange duurloop",
+    "FILTER:INTERVALS": "wel intervallen",
+    "LONG_RUN": "lange duurloop",
+    "RECOVERY_RUN": "herstelloop",
+}
+
+
+def day_choices_text(count: int) -> str:
+    return f"{count} dagkeuze{'' if count == 1 else 's'}"
+
+
+def erasable_day_choices(
+    athlete: Athlete, overrides: dict[date, DayOverride], today: date
+) -> dict[date, str]:
+    """What /actions/clear_overrides erases, per date: the athlete's own choices up to the end of the third week."""
+    end = today - timedelta(days=today.weekday()) + timedelta(days=20)
+    matches = athlete.preferences.external_sport.date_overrides
+    choices: dict[date, str] = {}
+    for i in range((end - today).days + 1):
+        d = today + timedelta(days=i)
+        ov = overrides.get(d)
+        if ov and ov.source == "calendar_ics":
+            ov = None
+        match_min = matches.get(d.isoformat())
+        if ov is None and match_min is None:
+            continue
+        parts: list[str] = []
+        if ov:
+            if ov.blocked:
+                parts.append("niet lopen")
+            elif ov.preferred:
+                parts.append("wel lopen")
+            if ov.min_minutes is not None:
+                parts.append(f"minimaal {ov.min_minutes} min")
+            if ov.max_minutes is not None:
+                parts.append(f"maximaal {ov.max_minutes} min")
+            if ov.requested_workout_type:
+                parts.append(_FOCUS_LBL.get(ov.requested_workout_type, "eigen type training"))
+        if match_min is not None:
+            parts.append(f"wedstrijd {match_min} min" if match_min > 0 else "geen wedstrijd")
+        choices[d] = ", ".join(parts) or "eigen keuze"
+    return choices
+
+
+def _render_clear_day_choices(aid: str, choices: dict[date, str], joint_dates: set[date]) -> str:
+    """Button plus confirmation. A native popover: no script needed, Escape or a tap outside cancels."""
+    if not choices:
+        return ""
+    rows = "".join(
+        f"<li><strong>{WEEKDAY_SHORT_NL[WEEKDAY_CODES[d.weekday()]]} {d.day} {MONTH_NL[d.month]}:</strong> {esc(what)}</li>"
+        for d, what in choices.items()
+    )
+    days = f"{len(choices)} {'dag' if len(choices) == 1 else 'dagen'}"
+    joint = "<p>Samenloopdagen blijven staan.</p>" if joint_dates & choices.keys() else ""
+    return f"""<button type="button" class="btn btn-danger-soft btn-sm" popovertarget="clear-day-choices">Wis mijn dagkeuzes</button>
+        <div id="clear-day-choices" class="confirm-pop" popover role="dialog" aria-labelledby="clear-day-choices-title">
+          <h3 id="clear-day-choices-title">Je dagkeuzes wissen?</h3>
+          <p>Je wist je keuzes voor {days}:</p>
+          <ul>{rows}</ul>
+          {joint}<p>Daarna geldt je vaste weekrooster weer. Dit kun je niet ongedaan maken.</p>
+          <form method="post" action="/actions/clear_overrides" class="confirm-actions">
+            <input type="hidden" name="athlete_id" value="{aid}">
+            <button type="button" class="btn btn-navy" popovertarget="clear-day-choices" popovertargetaction="hide" autofocus>Annuleren</button>
+            <button type="submit" class="btn btn-danger-soft">Ja, wissen</button>
+          </form>
+        </div>"""
+
+
 def _format_window_title(window_start: date, num_weeks: int) -> str:
     w_end = window_start + timedelta(days=num_weeks * 7 - 1)
     if window_start.month == w_end.month and window_start.year == w_end.year:
@@ -690,17 +761,8 @@ def render_planning_view(
         garmin_enabled=garmin_enabled,
     )
 
-    # Count total active future overrides in the 3-week planning horizon
     plan_end = week_start + timedelta(days=20)
-    active_ov_count = sum(
-        1
-        for i in range(21)
-        if (week_start + timedelta(days=i)) >= today
-        and (
-            (week_start + timedelta(days=i)) in existing_overrides
-            or (week_start + timedelta(days=i)).isoformat() in ext.date_overrides
-        )
-    )
+    day_choices = erasable_day_choices(athlete, existing_overrides, today)
 
     # Navigation bounds: back to earliest activity (or at least 1 year back), forward to end of 3-week horizon
     min_d = min(earliest_date, today - timedelta(days=365)) if earliest_date else (today - timedelta(days=365))
@@ -711,7 +773,7 @@ def render_planning_view(
         f"<div class='tcal-dow'>{WEEKDAY_SHORT_NL[wd].capitalize()}</div>"
         for wd in WEEKDAY_CODES
     )
-    ov_badge_txt = f"{active_ov_count} uitzondering{'' if active_ov_count == 1 else 'en'}"
+    ov_badge_txt = day_choices_text(len(day_choices))
 
     return f"""
     <!-- Authentic TrainAsONE 2-Week Calendar Strip (Unlimited History + Live Inline Day View) -->
@@ -733,8 +795,8 @@ def render_planning_view(
       </div>
       <div class="tcal-subtools">
         <button type="button" class="tcal-today-btn" id="tcal-today-btn" style="display:none" title="Spring direct terug naar vandaag">↩ Vandaag</button>
-        <span class="pill {'pill-brand' if active_ov_count else 'pill-neutral'} tnum">{ov_badge_txt}</span>
-        {f'<form method="post" action="/actions/clear_overrides" style="margin:0"><input type="hidden" name="athlete_id" value="{aid}"><button class="btn btn-danger-soft btn-sm" type="submit" title="Wis alle eenmalige wijzigingen">Wis uitz.</button></form>' if active_ov_count else ''}
+        <span class="pill {'pill-brand' if day_choices else 'pill-neutral'} tnum">{ov_badge_txt}</span>
+        {_render_clear_day_choices(aid, day_choices, joint_dates_set)}
       </div>
 
       <div class="tcal-dow-row">{dow_headers}</div>
