@@ -47,6 +47,15 @@ BUCKET_META = {
 }
 
 
+# What the pause button (athlete.shadow_mode) stops and what goes on
+PAUSE_STOPS = "trainingen en de avondroute naar je horloge, en de meldingen 's ochtends, elke week en na een run"
+PAUSE_GOES_ON = (
+    "Runs en slaap ophalen en je schema berekenen gaan door. Wat al op je horloge staat, blijft staan. "
+    "Een route die je zelf verstuurt of wisselt, kan nog wel worden verstuurd."
+)
+PAUSE_HELP = f"Dit staat stil: {PAUSE_STOPS}. {PAUSE_GOES_ON}"
+
+
 def esc(val: object) -> str:
     return html.escape(str(val if val is not None else ""))
 

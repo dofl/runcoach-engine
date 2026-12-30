@@ -66,7 +66,7 @@
         {% if can_push %}
         <form method="post" action="/actions/toggle_shadow" style="margin:0">
           <input type="hidden" name="athlete_id" value="{{ athlete.athlete_id }}">
-          <button class="btn btn-subtle btn-sm" type="submit">{{ 'Zet Live' if athlete.shadow_mode else 'Zet Shadow' }}</button>
+          <button class="btn btn-subtle btn-sm" type="submit" title="{{ pause_title }}">{{ 'Hervat horloge' if athlete.shadow_mode else 'Pauzeer horloge' }}</button>
         </form>
         {% endif %}
       </div>

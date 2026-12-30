@@ -509,7 +509,7 @@ class GarminClient:
         if not self.push_configured(athlete):
             return 0
         if athlete.shadow_mode:
-            self.db.log_sync("watch_push", "skipped", "Shadow-modus actief: workouts niet naar Garmin gepusht.", athlete.athlete_id)
+            self.db.log_sync("watch_push", "skipped", "Horloge gepauzeerd: workouts niet naar Garmin gestuurd.", athlete.athlete_id)
             return 0
         today = date.today()
         horizon = today + timedelta(days=PUSH_HORIZON_DAYS)

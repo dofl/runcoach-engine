@@ -9,7 +9,7 @@ from config import Settings
 from engine.adherence import match_activities_to_planned
 from service import RunCoachService
 from web.analytics import compute_fitness_timeseries, compute_weekly_duration_bars
-from web.components import esc
+from web.components import PAUSE_GOES_ON, PAUSE_HELP, PAUSE_STOPS, esc
 from web.components.analytics_view import render_analytics_view
 from web.components.notifications_view import render_notifications_view
 from web.components.overview import render_overview_view
@@ -50,7 +50,7 @@ def _watch_sync_pill(service: RunCoachService, athlete) -> str:
             "Horloge niet gekoppeld</a>"
         )
     if athlete.shadow_mode:
-        return "<span class='pill pill-amber' title='Schema wordt berekend maar niet naar je horloge gestuurd'>Shadow-modus</span>"
+        return f"<span class='pill pill-amber' title='{esc(PAUSE_HELP)}'>Horloge gepauzeerd</span>"
     last = service.db.last_sync_log(athlete.athlete_id, "watch_push")
     if not last:
         return (
@@ -317,6 +317,7 @@ def render_dashboard(
         view_title=view_titles[active_tab],
         watch_pill_html=watch_pill_html,
         can_push=can_push,
+        pause_title=PAUSE_HELP if athlete.shadow_mode else f"Pauzeren stopt {PAUSE_STOPS}. {PAUSE_GOES_ON}",
         flash_msg=flash_msg,
         show_push_banner=len(push_subs) == 0,
         vapid_public_key=wp.public_key_b64url,

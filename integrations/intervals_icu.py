@@ -492,7 +492,7 @@ class IntervalsClient:
             self.db.log_sync(
                 "watch_push",
                 "skipped",
-                "Shadow-modus actief: workouts niet naar horloge gepusht.",
+                "Horloge gepauzeerd: workouts niet naar je horloge gestuurd.",
                 athlete.athlete_id,
             )
             return 0

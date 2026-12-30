@@ -46,7 +46,7 @@ Push behaviour:
   - a workout that disappeared from the plan is removed from the Garmin calendar and deleted.
 - After a push RunCoach asks Garmin to send the scheduled workouts to the watch (best effort); otherwise the watch picks them up on its next sync.
 - Workouts are named `RunCoach DD-MM <title>`. Past workouts are left alone in Garmin.
-- In shadow mode nothing is pushed and the push is logged as `skipped`.
+- While the watch is paused (dashboard button *Pauzeer horloge*) no workouts are pushed and the push is logged as `skipped`.
 - Results are written to the sync log as component `watch_push`, the same component the Intervals.icu push uses. The header pill reads that log, so it shows the real state.
 
 Risks of the unofficial part:

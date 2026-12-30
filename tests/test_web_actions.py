@@ -220,7 +220,7 @@ class PlanActionTests(WebTestCase):
         r = self.db.get_latest_readiness("runner_a", TODAY, max_age_days=0)
         self.assertEqual((r.energy, r.sick, r.note), (2, True, "grieperig"))
 
-    def test_sync_and_shadow_mode(self) -> None:
+    def test_sync_and_pause_watch(self) -> None:
         with patch.object(self.service, "sync_athlete", return_value={"new_activities": ["run"]}), \
              patch("bot.telegram_coach.TelegramCoachBot.notify_new_runs", side_effect=RuntimeError("no bot")):
             self.assertIn("(1 nieuwe runs)", self.act("sync"))  # a failing notification doesn't matter
@@ -229,10 +229,18 @@ class PlanActionTests(WebTestCase):
         self.assertTrue(self.athlete().shadow_mode)
         provider = MagicMock(label="Garmin")
         with patch.object(self.service.watch, "push_provider", return_value=provider), patch.object(self.service.watch, "push", return_value=3):
+            page = self.web.get("/").get_data(as_text=True)
+            self.assertIn("Hervat horloge</button>", page)
+            self.assertIn(">Horloge gepauzeerd</span>", page)
             self.assertIn("3 workouts naar Garmin", self.act("toggle_shadow"))
-            self.assertIn("gepauzeerd", self.act("toggle_shadow"))
+            self.assertIn("Pauzeer horloge</button>", self.web.get("/").get_data(as_text=True))
+            msg = self.act("toggle_shadow")
+            for part in ("Horloge gepauzeerd", "avondroute", "na een run", "slaap ophalen", "blijft staan"):
+                self.assertIn(part, msg)
+            self.assertIn("3 workouts naar Garmin", self.act("toggle_shadow"))
+            self.act("toggle_shadow")
             self.db.log_sync("watch_push", "error", "kapot", "runner_a")
-            self.assertIn("push mislukt: kapot", self.act("toggle_shadow"))
+            self.assertIn("versturen mislukte: kapot", self.act("toggle_shadow"))
 
 
 class IntegrationActionTests(WebTestCase):
@@ -298,7 +306,7 @@ class IntegrationActionTests(WebTestCase):
         with patch.object(g, "connect_push", return_value="needs_mfa"):
             self.assertIn("verificatiecode", self.act("garmin_push", **form))
         with patch.object(g, "finish_mfa") as finish:
-            self.assertIn("Shadow-modus", self.act("garmin_push", op="mfa", garmin_mfa="123"))
+            self.assertIn("Hervat horloge", self.act("garmin_push", op="mfa", garmin_mfa="123"))
             self.assertEqual(finish.call_args[0][1], "123")
         with patch.object(g, "disconnect_push") as out:
             self.act("garmin_push", op="logout")
