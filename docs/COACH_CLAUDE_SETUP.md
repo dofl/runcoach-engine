@@ -1,7 +1,36 @@
-# Coach chat with Claude
+# AI coach
 
-RunCoach can use Claude for the coach chat (web app + Telegram bot) and for the weekly AI audit review.
-It's an alternative to the Antigravity (`agy`) CLI. Pick one with `RUNCOACH_COACH_PROVIDER`.
+RunCoach can use an AI model for the coach chat (web app + Telegram bot) and for the weekly AI audit review.
+
+## Link it in the app (OpenRouter)
+
+1. Create a key on <https://openrouter.ai/keys> and add credit. A spending limit on the key is a good idea.
+2. In RunCoach, log in as admin and open Settings > Koppelingen > AI-coach. Paste the key and choose *Koppelen*.
+
+The key is tested with one tiny request and only saved when that works. No restart is needed: the web app, the Telegram
+bot and the scheduler jobs read it from `config/env` (the config volume in Docker) on every use. It is kept after a
+container update. *Ontkoppelen* removes it; also delete the key at OpenRouter if you no longer need it.
+A link made in the app goes before the environment configuration below. Once linked, the weekly audit includes the AI review.
+
+| Choice | Model | Price per million tokens (30 Dec 2026) |
+|---|---|---|
+| Claude Haiku (default) | `anthropic/claude-haiku-5.5` | $0.10 in / $0.50 out |
+| DeepSeek Flash | `deepseek/deepseek-v4.1-flash-1214` | $0.15 in / $0.60 out |
+| Gemini Flash | `google/gemini-3.8-flash` | about $0.80 in / $4 out (OpenRouter lists a discount, so this can change) |
+
+The model ids are pinned in `coach/connection.py`. The alias `~anthropic/claude-haiku-latest` would switch to a new
+version, with other behaviour and another price, without a test. When a model is withdrawn, the chat and the card say so.
+
+Requests use OpenRouter's Chat Completions API, which OpenRouter normalizes for all models. Every request asks for
+`provider: {zdr: true, data_collection: "deny", require_parameters: true}`: only providers without data retention that
+support tools. Depending on your OpenRouter privacy settings, `zdr` can also allow providers with "Safety Retention"
+(storage only to prevent abuse); choose "ZDR only" at <https://openrouter.ai/settings/privacy> to exclude those.
+All Gemini endpoints use Safety Retention, so that model does not work with "ZDR only".
+Reasoning effort is `low`: Gemini can't switch it off, and DeepSeek's default is `high`, which is slower and costs more output tokens.
+
+## Use Claude directly (environment)
+
+Pick the provider with `RUNCOACH_COACH_PROVIDER`.
 
 | Provider | How it works | Can change the plan |
 |---|---|---|
@@ -9,7 +38,7 @@ It's an alternative to the Antigravity (`agy`) CLI. Pick one with `RUNCOACH_COAC
 | `claude` | Anthropic Messages API with tool use (`coach/claude.py`) | yes, via fixed tools that call `RunCoachService` directly |
 | neither / failure | Local deterministic Dutch parser (`coach/nl_parser.py`) | limited set of commands |
 
-## Setup
+### Setup
 
 1. Create an API key in the Claude Console (platform.claude.com → API keys) and add credit.
    A claude.ai Pro/Max subscription does **not** include API access. The API is billed per token.
@@ -31,11 +60,12 @@ It's an alternative to the Antigravity (`agy`) CLI. Pick one with `RUNCOACH_COAC
 | `RUNCOACH_CLAUDE_MAX_TOKENS` | `4096` | Max output tokens per call (includes thinking on Claude 5 models) |
 | `RUNCOACH_CLAUDE_TIMEOUT` | `120` | HTTP timeout in seconds |
 
-If a Claude call fails (bad key, no credit, timeout), a plain Dutch reason is logged to the sync log (`coach_claude`)
-and the chat falls back to the local parser, so the user still gets an answer. An empty or unreadable answer changes
-nothing: the chat says so and does not run the message as a fixed command.
+If a call fails (bad key, no credit, timeout), a plain Dutch reason is logged to the sync log (`coach_ai` for OpenRouter,
+`coach_claude` for the environment configuration) and shown on the settings card. When the service can't be used, the chat falls back to the local parser, so the user still gets an answer.
+An empty or unreadable answer changes nothing: the chat says so and does not run the message as a fixed command.
+A runner linked through OpenRouter never falls back to `agy`, which has no zero-retention setting.
 
-## What Claude can do (tools)
+## What the coach can do (tools)
 
 All tools are bound server-side to the logged-in athlete. `athlete_id` is never a tool parameter, so the
 model can't read or change other athletes and has no shell, file or network access.
@@ -55,8 +85,10 @@ model can't read or change other athletes and has no shell, file or network acce
 Arguments are checked strictly before a tool runs: existing tool, valid JSON, no unknown fields, real dates within a sensible
 range, numbers within limits. A refused call changes nothing. Moving to, or making easier, a day after the planned
 period (through the Sunday of the second full week) is refused, and so is moving to a day that was already run.
-The app adds a line "✅ Aangepast: ..." with what was really done when a change failed, the answer broke off, or a
-day got no run. Such a line written by the model is removed, as is every other ✅ in its text.
+With OpenRouter the app itself adds a line "✅ Aangepast: ..." for every change that was really made; such a line written
+by the model is removed, as is every other ✅ in its text. When a change is saved but the day gets no run, the line says
+so. `/help` and `/nieuw` explain that only these lines are real changes. With Claude directly the lines only
+appear when a change failed, the answer broke off, or a day got no run.
 If something was changed, or may have been, the message is never run a second time.
 Text that a model writes before a tool call is shown too, because it can hold a warning.
 The model is told to change the plan only on a clear request, and only to offer a change after a complaint. That is an instruction, not something the code can enforce.
@@ -71,10 +103,11 @@ Links, email addresses, GPS coordinates (a pair, or one named `lat`/`lon`) and k
 
 ## Cost
 
-One chat turn is roughly 2-3k input tokens (context + history + tool definitions) and a few hundred output tokens.
-That's under $0.02 per message with Sonnet 5.5 ($2 / $10 per million input/output tokens at the time of writing),
-plus one extra round-trip when a tool is used. The weekly audit review is a single call.
+Measured on synthetic data: 6,400-9,800 characters per question, an estimated 2,000-4,000 input tokens. With 300-800 output
+tokens (reasoning included) that is about $0.0004-0.0008 per question with Claude Haiku, and about $0.0009-0.0013 when a
+tool is used. DeepSeek Flash is about 1.4 times that at $0.15/$0.60. Gemini costs about
+$0.004 per message. Output is limited to 3,000 tokens per answer. Providers have different prices.
 
 ## Weekly AI audit
 
-`cli.py audit --ai` uses Claude for the review text when the provider is `claude`.
+`cli.py audit --ai` uses the AI coach for the review text. When the coach is linked in the app, `--ai` is not needed.

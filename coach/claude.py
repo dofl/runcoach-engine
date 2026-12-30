@@ -1,10 +1,10 @@
-"""Claude coach: native Anthropic Messages API with tool use, scoped to one athlete.
+"""AI coach with tool use, scoped to one athlete. Works through OpenRouter or the Anthropic Messages API.
 
 Alternative to the Antigravity (`agy -p`) bridge. Instead of letting a CLI agent run shell commands,
-Claude gets a fixed set of tools that call RunCoachService methods directly for the *bound* athlete
+the model gets a fixed set of tools that call RunCoachService methods directly for the *bound* athlete
 (the athlete_id is never a tool parameter), so it cannot touch other athletes, files or the host.
 
-Enable with:
+Link OpenRouter in the app (Settings > Koppelingen), or use Claude directly through the environment:
     RUNCOACH_COACH_PROVIDER=claude
     ANTHROPIC_API_KEY=sk-ant-...            (Claude Console API key)
     RUNCOACH_CLAUDE_MODEL=claude-sonnet-5-5 (optional)
@@ -14,17 +14,20 @@ from __future__ import annotations
 
 import logging
 import re
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 import requests
 
-from coach.connection import (  # noqa: F401 - API_URL and API_VERSION are re-exported
+from coach.connection import (  # noqa: F401 - some names are re-exported
     API_URL,
     API_VERSION,
     CoachError,
     UnusableAnswer,
+    connection,
+    is_configured,
     send,
     without_private_data,
 )
@@ -153,10 +156,6 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
-def is_configured(settings) -> bool:
-    return getattr(settings, "coach_provider", "") == "claude" and bool(getattr(settings, "anthropic_api_key", ""))
-
-
 def check_arguments(tools: list[dict[str, Any]], name: str, args: Any, today: date) -> None:
     """Refuse a tool call that doesn't match its schema exactly; raises ValueError before anything is changed."""
     schema = next((t["input_schema"] for t in tools if t["name"] == name), None)
@@ -237,10 +236,11 @@ class _ToolLog:
         return "\n\n" + "\n".join(lines) if lines else ""
 
 
-class ClaudeCoach:
+class AICoach:
     def __init__(self, service: "RunCoachService", settings=None):
         self.service = service
         self.settings = settings or service.settings
+        self.conn = connection(self.settings)
         self.problem = ""  # why the last answer is incomplete
 
     def _plan_lines(self, athlete_id: str, start: date, end: date) -> str:
@@ -328,7 +328,8 @@ class ClaudeCoach:
         w = self.service.db.get_workout_for_date(athlete_id, day)
         if w and w.status == "planned":
             return ""
-        return f"Op {day} {_NO_RUN}: het schema heeft daar geen training gezet."
+        reason = self.service.unplanned_reason(athlete_id, day) or "het schema heeft daar geen training gezet"
+        return f"Op {day} {_NO_RUN}: {reason}."
 
     def _run_tool(self, athlete_id: str, name: str, args: dict[str, Any]) -> str:
         svc = self.service
@@ -372,7 +373,7 @@ class ClaudeCoach:
             days = [x for x in (args.get("days") or []) if x in WEEKDAY_CODES]
             svc.set_preferred_weekdays(athlete_id, days, permanent=not bool(args.get("this_week_only")))
             scope = "alleen deze week" if args.get("this_week_only") else "voortaan elke week"
-            return f"OK: loopdagen {', '.join(WEEKDAY_NL[d] for d in days)} ({scope})."
+            return f"OK: loopdagen {', '.join(WEEKDAY_NL[d] for d in days)} ({scope})." + svc.unplanned_note(athlete_id)
         if name == "set_runs_per_week":
             a = svc.db.get_athlete(athlete_id)
             if a is None:
@@ -418,7 +419,9 @@ class ClaudeCoach:
         return f"Onbekende tool: {name}"
 
     def _call(self, system: str, messages: list[dict[str, Any]], tools: list[dict] | None) -> dict[str, Any]:
-        return send(self.settings, without_private_data(system), messages, tools)
+        if self.conn is None:
+            raise CoachError("De AI-coach is niet gekoppeld.")
+        return send(self.conn, self.settings, without_private_data(system), messages, tools)
 
     def _use_tool(self, athlete_id: str, call: dict[str, Any], log_: "_ToolLog") -> dict[str, Any]:
         """Check and run one tool call. The result tells the model what really happened."""
@@ -440,13 +443,13 @@ class ClaudeCoach:
                 if name == "move_workout" and self._has_run(athlete_id, day):
                     raise ValueError(f"op {day} heb je al gelopen.")
         except ValueError as exc:
-            log.warning("claude tool refused: %s", re.sub(r"\W", "", name)[:40])
+            log.warning("AI coach tool refused: %s", re.sub(r"\W", "", name)[:40])
             log_.refused = log_.refused or changes
             return {"content": f"Fout: {exc} Er is niets veranderd.", "is_error": True}
         try:
             out = self._run_tool(athlete_id, name, args)
         except Exception as exc:
-            log.warning("claude tool %s failed: %s", name, exc)
+            log.warning("AI coach tool %s failed: %s", name, exc)
             log_.unsure = log_.unsure or changes
             # Only our own messages go to the AI service; other errors can hold addresses or paths
             own = isinstance(exc, (KeyError, ValueError)) and not isinstance(exc, requests.RequestException)
@@ -457,7 +460,7 @@ class ClaudeCoach:
             log_.refused = True
             return {"content": out, "is_error": True}
         log_.done.append(" ".join(out.removeprefix("OK: ").split()))
-        log_.no_run = log_.no_run or _NO_RUN in out
+        log_.no_run = log_.no_run or _NO_RUN in out or "Niet gepland op" in out
         return {"content": f"{out}\nHet schema is nu:\n{self._plan_lines(athlete_id, today, today + timedelta(days=13))}"}
 
     def ask(self, athlete: Athlete, user_message: str) -> str:
@@ -472,12 +475,12 @@ class ClaudeCoach:
                 raise
             # Keep what was said and done. The fixed-sentence fallback could change the plan a second time.
             self.problem = str(exc) if isinstance(exc, CoachError) else f"Onverwachte fout ({type(exc).__name__})."
-            log.warning("claude coach stopped halfway: %s", self.problem)
+            log.warning("AI coach stopped halfway: %s", self.problem)
             did.texts.append(PLAN_CHANGED if did.done else "De AI-coach kon dit antwoord niet afmaken.")
             did.refused = True
         text = "\n\n".join(did.texts)
-        # The lines only appear when the athlete must check what really happened
-        show = did.unsure or did.no_run or bool(self.problem)
+        # With Claude directly the lines only appear when the athlete must check what really happened
+        show = self.conn.service == "openrouter" or did.unsure or did.no_run or bool(self.problem)
         return text + did.report() if show else text
 
     def _converse(self, athlete_id: str, system: str, messages: list[dict[str, Any]], did: "_ToolLog") -> None:
@@ -509,3 +512,6 @@ class ClaudeCoach:
             None,
         )
         return "".join(b.get("text", "") for b in resp.get("content") or [] if b.get("type") == "text").strip()
+
+
+ClaudeCoach = AICoach  # earlier name, still used by bot/claude_coach.py

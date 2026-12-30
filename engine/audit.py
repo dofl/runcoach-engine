@@ -202,17 +202,17 @@ def run_sanity_checks(
 
 
 def _run_ai_review(service: RunCoachService, report_summary: str) -> str:
-    """Ask Claude (if configured) or Antigravity (agy) to critically review the weekly plans."""
-    from coach.claude import ClaudeCoach, is_configured as claude_configured
+    """Ask the AI coach (if linked) or Antigravity (agy) to critically review the weekly plans."""
+    from coach.claude import AICoach, is_configured
 
     agy_path = Path(service.settings.agy_bin)
-    use_claude = claude_configured(service.settings)
-    if not use_claude and (not service.settings.agy_enabled or not agy_path.exists()):
+    use_coach = is_configured(service.settings)
+    if not use_coach and (not service.settings.agy_enabled or not agy_path.exists()):
         return ""
 
     prompt = (
         "[Wekelijkse RunCoach Algoritme-Audit — alleen voor admin]\n"
-        f"Je bewaakt zelf de kwaliteit van het RunCoach hardloopalgoritme{'' if use_claude else f' op {BASE_DIR}'}.\n"
+        f"Je bewaakt zelf de kwaliteit van het RunCoach hardloopalgoritme{'' if use_coach else f' op {BASE_DIR}'}.\n"
         "Bekijk het onderstaande weekoverzicht van de deterministische checks, recente runs en komende 14 dagen.\n"
         "Geef in max 8 korte bulletpoints in het Nederlands:\n"
         "1. Oordeel: zijn de geplande runs fysiologisch logisch en passend bij het niveau/doel?\n"
@@ -221,9 +221,9 @@ def _run_ai_review(service: RunCoachService, report_summary: str) -> str:
         "Pas nu géén code aan — geef alleen een scherp audit-advies.\n\n"
         f"{report_summary}"
     )
-    if use_claude:
+    if use_coach:
         try:
-            return ClaudeCoach(service).review(prompt)
+            return AICoach(service).review(prompt)
         except Exception as exc:
             return f"(AI-review tijdelijk niet beschikbaar: {exc})"
     cmd = [
