@@ -111,6 +111,10 @@ def compute_fitness_timeseries(
         if w.scheduled_date > as_of and w.status == "planned":
             planned_map[w.scheduled_date] = planned_map.get(w.scheduled_date, 0.0) + w.estimated_load
 
+    # History from before the window means the averages are not starting up (as in engine/metrics.py)
+    if any(a.run_date < start_calc for a in activities):
+        earliest = start_calc
+
     end_calc = as_of + timedelta(days=future_days)
 
     match_mins_by_day: dict[date, int] = {}
@@ -152,7 +156,7 @@ def compute_fitness_timeseries(
 
         disp_ctl = ctl
         disp_atl = atl
-        if earliest and 7 <= days_since_first < 90:
+        if earliest and days_since_first >= 7:
             disp_ctl = ctl / max(0.25, 1.0 - math.exp(-days_since_first / 42.0))
             disp_atl = atl / max(0.50, 1.0 - math.exp(-days_since_first / 7.0))
 
