@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 import time
+import unicodedata
 
 from db.base import hash_password, verify_password
 
@@ -16,6 +17,11 @@ _EXPIRED = f"(password_state = 'temporary' AND updated_at <= datetime('now', '-{
 def temporary_password() -> str:
     """65 random bits, easy to type: lower case, no look-alikes, and no vowels so it never spells a word."""
     return "-".join("".join(secrets.choice("bcdfghjkmnpqrstvwxyz") for _ in range(5)) for _ in range(3))
+
+
+def name_key(name: str) -> str:
+    """How a name is compared: capitals, extra spaces and the way an accent is typed make no difference."""
+    return " ".join(unicodedata.normalize("NFKC", name).split()).casefold()
 
 
 class AuthMixin:

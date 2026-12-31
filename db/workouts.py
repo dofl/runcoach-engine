@@ -9,6 +9,10 @@ from datetime import date
 from models import DayOverride, PlannedWorkout, WorkoutStep
 
 
+class JointTaken(ValueError):
+    """One of the two already has another partner that day."""
+
+
 class WorkoutsMixin:
     def _row_to_workout(self, r: sqlite3.Row) -> PlannedWorkout:
         steps = [WorkoutStep.from_dict(s) for s in json.loads(r["steps_json"])]
@@ -316,51 +320,45 @@ class WorkoutsMixin:
             )
 
     def set_joint_run_day(self, run_date: date, partner_a: str, partner_b: str) -> None:
+        """Plan one pair. Raises JointTaken when one of the two already runs with somebody else that day."""
         a_id, b_id = sorted([partner_a, partner_b])
+        day = run_date.isoformat()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                "SELECT partner_a, partner_b FROM joint_run_days WHERE run_date = ?"
+                " AND (partner_a IN (?,?) OR partner_b IN (?,?))",
+                (day, a_id, b_id, a_id, b_id),
+            ).fetchall()
+            if any((r["partner_a"], r["partner_b"]) != (a_id, b_id) for r in rows):
+                raise JointTaken("Een van de twee loopt die dag al samen met iemand anders.")
+            if not rows:
+                conn.execute(
+                    "INSERT INTO joint_run_days (run_date, partner_a, partner_b) VALUES (?,?,?)", (day, a_id, b_id)
+                )
+
+    def delete_joint_run_day(self, run_date: date, athlete_id: str) -> None:
         with self.connect() as conn:
             conn.execute(
-                """
-                INSERT INTO joint_run_days (run_date, partner_a, partner_b, created_at)
-                VALUES (?,?,?,CURRENT_TIMESTAMP)
-                ON CONFLICT(run_date) DO UPDATE SET
-                    partner_a=excluded.partner_a,
-                    partner_b=excluded.partner_b
-                """,
-                (run_date.isoformat(), a_id, b_id),
+                "DELETE FROM joint_run_days WHERE run_date = ? AND ? IN (partner_a, partner_b)",
+                (run_date.isoformat(), athlete_id),
             )
 
-    def delete_joint_run_day(self, run_date: date) -> None:
-        with self.connect() as conn:
-            conn.execute(
-                "DELETE FROM joint_run_days WHERE run_date = ?",
-                (run_date.isoformat(),),
-            )
-
-    def list_joint_run_days(self, start_date: date, end_date: date) -> dict[date, tuple[str, str]]:
+    def list_joint_run_days(self, start_date: date, end_date: date, athlete_id: str) -> dict[date, str]:
+        """The joint runs of one runner: date -> the partner of that day."""
         with self.connect() as conn:
             rows = conn.execute(
                 """
                 SELECT run_date, partner_a, partner_b FROM joint_run_days
-                WHERE run_date BETWEEN ? AND ?
+                WHERE run_date BETWEEN ? AND ? AND ? IN (partner_a, partner_b)
                 ORDER BY run_date ASC
                 """,
-                (start_date.isoformat(), end_date.isoformat()),
+                (start_date.isoformat(), end_date.isoformat(), athlete_id),
             ).fetchall()
         return {
-            date.fromisoformat(r["run_date"]): (r["partner_a"], r["partner_b"])
+            date.fromisoformat(r["run_date"]): r["partner_b"] if r["partner_a"] == athlete_id else r["partner_a"]
             for r in rows
         }
 
     def get_joint_partner_for_date(self, athlete_id: str, run_date: date) -> str | None:
-        with self.connect() as conn:
-            row = conn.execute(
-                "SELECT partner_a, partner_b FROM joint_run_days WHERE run_date = ?",
-                (run_date.isoformat(),),
-            ).fetchone()
-        if not row:
-            return None
-        if row["partner_a"] == athlete_id:
-            return row["partner_b"]
-        if row["partner_b"] == athlete_id:
-            return row["partner_a"]
-        return None
+        return self.list_joint_run_days(run_date, run_date, athlete_id).get(run_date)

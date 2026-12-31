@@ -143,12 +143,13 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "set_joint_run",
-        "description": "Schakel 'Samenlopen' met de gekoppelde looppartner in of uit op een specifieke datum en synchroniseer beide schema's.",
+        "description": "Schakel 'Samenlopen' met een andere loper in of uit op een specifieke datum en synchroniseer beide schema's.",
         "input_schema": {
             "type": "object",
             "properties": {
                 "date": _DATE,
                 "enabled": {"type": "boolean", "description": "true om samenlopen in te schakelen, false om uit te schakelen"},
+                "partner": {"type": "string", "description": "Naam van de andere loper, als de atleet die noemt"},
             },
             "required": ["date", "enabled"],
         },
@@ -422,12 +423,15 @@ class AICoach:
             svc.set_goal(athlete_id, args["goal_type"], race_date=rd, race_name=str(args.get("race_name") or ""))
             return f"OK: doel {args['goal_type']} ingesteld."
         if name == "set_joint_run":
-            partner = svc.default_joint_partner(athlete_id)
-            if not partner:
-                return "Fout: geen samenloop-partner gevonden."
             td = _d("date")
             en = bool(args.get("enabled", True))
-            w_a, w_b = svc.set_joint_run_day(athlete_id, partner.athlete_id, td, enabled=en)
+            partner, question = svc.pick_joint_partner(athlete_id, td, str(args.get("partner") or ""), en)
+            if not partner:
+                return f"Fout: {question}"
+            try:
+                w_a, w_b = svc.set_joint_run_day(athlete_id, partner.athlete_id, td, enabled=en)
+            except ValueError as exc:
+                return f"Fout: {exc}"
             if en:
                 notes = [self._no_run(athlete_id, td)]
                 if not w_b:

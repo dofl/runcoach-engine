@@ -475,7 +475,7 @@ class ConnectionTests(StatusTestCase):
         self.assert_migrates("DROP TABLE service_status; PRAGMA user_version = 4;", SCHEMA_VERSION)
 
     def test_a_higher_version_number_does_not_skip_missing_columns(self) -> None:
-        self.assert_migrates("ALTER TABLE service_status DROP COLUMN note; PRAGMA user_version = 7;", 7)
+        self.assert_migrates("ALTER TABLE service_status DROP COLUMN note; PRAGMA user_version = 9;", 9)
 
     def assert_migrates(self, downgrade: str, version: int) -> None:
         path = self.db_path.parent / "old.db"

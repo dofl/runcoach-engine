@@ -13,6 +13,7 @@ from web.analytics import compute_fitness_timeseries, compute_weekly_duration_ba
 from web.components import PAUSE_GOES_ON, PAUSE_HELP, PAUSE_STOPS, esc
 from web.components.analytics_view import render_analytics_view
 from web.components.checkin import render_checkin_card
+from web.components.joint import joint_choices
 from web.components.notifications_view import render_notifications_view
 from web.components.overview import render_overview_view
 from web.components.planning import render_calendar_window_payload, render_planning_view
@@ -102,10 +103,7 @@ def build_calendar_window_json(
     adherence_map = match_activities_to_planned(activities, workouts)
     activities_by_date = _group_activities_by_date(activities, adherence_map, win_start, win_end)
     existing_overrides = service.db.list_day_overrides(athlete.athlete_id, win_start, win_end)
-    all_active = service.db.list_athletes(active_only=True)
-    partner = next((a for a in all_active if a.athlete_id != athlete.athlete_id), None)
-    joint_map = service.db.list_joint_run_days(win_start, win_end)
-    joint_dates = {d for d, pair in joint_map.items() if athlete.athlete_id in pair}
+    joint = joint_choices(service, athlete.athlete_id, win_start, win_end)
     routes_by_date = {
         w.scheduled_date: service.db.list_workout_routes(athlete.athlete_id, w.scheduled_date)
         for w in workouts
@@ -121,8 +119,7 @@ def build_calendar_window_json(
         workouts=workouts,
         activities_by_date=activities_by_date,
         selected_date=selected_date,
-        joint_partner_name=partner.name if partner else None,
-        joint_dates=joint_dates,
+        joint=joint,
         routes_by_date=routes_by_date,
         rungo_enabled=service.routing.is_rungo_enabled_for(athlete),
         garmin_enabled=service.routing.is_garmin_enabled_for(athlete),
@@ -152,13 +149,7 @@ def render_login_page(error_msg: str = "", settings: Settings | None = None, db:
     host_label = "RunCoach"
     if settings and settings.public_base_url:
         host_label = urlparse(settings.public_base_url).netloc or settings.public_base_url
-    return render_template_str(
-        "login.html",
-        error_msg=error_msg,
-        quick_users=quick_users,
-        username_placeholder=placeholder,
-        host_label=host_label,
-    )
+    return render_template_str("login.html", error_msg=error_msg, quick_users=quick_users, host_label=host_label)
 
 
 def render_dashboard(
@@ -259,10 +250,11 @@ def render_dashboard(
 
     warnings = service.run_warnings(athlete.athlete_id)
 
-    all_active = service.db.list_athletes(active_only=True)
-    partner = next((a for a in all_active if a.athlete_id != athlete.athlete_id), None)
-    joint_map = service.db.list_joint_run_days(week_start, plan_end)
-    joint_dates = {d for d, pair in joint_map.items() if athlete.athlete_id in pair}
+    # Also the planner's 14 days, which can end after the calendar
+    joint = joint_choices(service, athlete.athlete_id, week_start, max(plan_end, today + timedelta(days=13)))
+    partner_overrides = {
+        p.athlete_id: service.db.list_day_overrides(p.athlete_id, today, today + timedelta(days=13)) for p in joint.partners
+    }
 
     overview_html, sheet_templates_html = render_overview_view(
         athlete, snap, today, week_start, workouts, future_workouts, activities, existing_overrides, goal_title, goal_sub,
@@ -271,8 +263,7 @@ def render_dashboard(
         rungo_enabled=rungo_ok,
         garmin_enabled=garmin_ok,
         warnings=warnings,
-        joint_partner_name=partner.name if partner else None,
-        joint_dates=joint_dates,
+        joint=joint,
     )
     overview_html += render_checkin_card(
         athlete.athlete_id,
@@ -289,8 +280,8 @@ def render_dashboard(
         workouts,
         activities_by_date=activities_by_date,
         earliest_date=earliest_date,
-        joint_partner_name=partner.name if partner else None,
-        joint_dates=joint_dates,
+        joint=joint,
+        partner_overrides=partner_overrides,
         routes_by_date=routes_by_date,
         rungo_enabled=rungo_ok,
         garmin_enabled=garmin_ok,
@@ -346,6 +337,7 @@ def render_dashboard(
         athlete=athlete,
         athletes=athletes,
         session_user=session_user,
+        session_name=(service.db.get_athlete(own_id) or athlete).name,
         active_tab=active_tab,
         view_title=view_titles[active_tab],
         watch_pill_html=watch_pill_html,

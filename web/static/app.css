@@ -246,18 +246,24 @@ p { margin: 0; }
   display: flex;
   align-items: center;
   gap: 7px;
-  flex-shrink: 0;
+  min-width: 0;
 }
+.topbar-right > * { flex-shrink: 0; }
 .mobile-only-btn { display: none !important; }
 
-.ath-switch {
+.topbar-right > .ath-switch {
   display: inline-flex;
+  flex-shrink: 1;  /* with more runners the names scroll, the buttons stay on screen */
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
   background: var(--surface-alt);
   border: 1px solid var(--border);
   padding: 2px;
   border-radius: 999px;
 }
 .ath-sw-link {
+  flex-shrink: 0;
   max-width: 110px;  /* a long name may not push the buttons off the screen */
   overflow: hidden;
   text-overflow: ellipsis;
