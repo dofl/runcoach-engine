@@ -1747,6 +1747,10 @@ p { margin: 0; }
 .seg input:checked + span.s-pref { background: var(--brand-fill); color: #ffffff; }
 .seg input:checked + span.s-open { background: var(--green-fill); color: #ffffff; }
 .seg input:checked + span.s-off  { background: var(--red-fill); color: #ffffff; }
+.seg input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 1px; }
+.theme-choice { border: 0; margin: 0; padding: 0; min-width: 0; }
+.theme-choice legend { padding: 0; }
+.theme-choice .seg span { padding: 10px 8px; }
 
 .min-field { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--text-3); white-space: nowrap; flex-shrink: 0; }
 .min-field input { appearance: textfield; -moz-appearance: textfield; width: 60px; height: 34px; text-align: center; padding: 0 6px; }
