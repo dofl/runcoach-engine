@@ -79,7 +79,8 @@ def compute_activity_loads(act: Activity, athlete: Athlete) -> Activity:
     stream_trimp_val = raw.get("stream_trimp")
     if is_run and not cadence_locked and stream_trimp_val is not None and float(stream_trimp_val) > 0:
         trimp = float(stream_trimp_val)
-    elif effective_hr and effective_hr > athlete.hr_rest + 15 and dur_min > 0:
+    elif effective_hr and dur_min > 0 and (not is_run or effective_hr > athlete.hr_rest + 15):
+        # Cross-training keeps its low TRIMP: the duration fallback below would rate a calmer walk higher
         delta_hr = max(0.05, min(1.0, (effective_hr - athlete.hr_rest) / hrr))
         trimp = dur_min * delta_hr * trimp_a * math.exp(trimp_b * delta_hr)
 
