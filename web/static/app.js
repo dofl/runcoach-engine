@@ -531,9 +531,9 @@
       const mm = Number(p.mm || 0);
 
       crDate.textContent = p.lbl || p.d || '';
-      crCtl.textContent = ctl.toFixed(1);
-      crAtl.textContent = atl.toFixed(1);
-      crTsb.textContent = (tsb >= 0 ? '+' : '') + tsb.toFixed(1);
+      crCtl.textContent = String(Math.round(ctl));
+      crAtl.textContent = String(Math.round(atl));
+      crTsb.textContent = (Math.round(tsb) >= 0 ? '+' : '') + Math.round(tsb).toFixed(0);
       crTsb.className = 'cr-val tnum' + (tsbClass(tsb) ? ' ' + tsbClass(tsb) : '');
 
       if (crTags) {
@@ -801,7 +801,7 @@
     const DIST_KM = { '5k': 5.0, '10k': 10.0, 'half_marathon': 21.0975 };
     const TEMP_FACTOR = { '12': 1.0, '20': 1.018, '26': 1.055 };
     const TEMP_LABEL = {
-      '12': 'Optimaal (12°C)',
+      '12': 'Koel (12°C)',
       '20': '+1,8% warmte (20°C)',
       '26': '+5,5% hitte (26°C)',
     };
@@ -864,13 +864,16 @@
       const distKm = DIST_KM[distKey] || 10.0;
       const baseSec = predMap[distKey] > 0 ? predMap[distKey] : solveVdotSec(distKm * 1000.0, vdot, durability);
       const heatMult = TEMP_FACTOR[tempKey] || 1.0;
-      const totalSec = Math.round(baseSec * heatMult);
+      // An estimate: whole minutes, and the splits follow from that rounded time
+      const totalSec = Math.round((baseSec * heatMult) / 60) * 60;
       const avgPace = totalSec / distKm;
 
-      if (finishOut) finishOut.textContent = fmtRaceTime(totalSec);
-      if (paceOut) paceOut.textContent = fmtPace(avgPace);
+      if (finishOut) finishOut.textContent = '±' + (totalSec >= 3600
+        ? Math.floor(totalSec / 3600) + ':' + String((totalSec % 3600) / 60).padStart(2, '0') + ' u'
+        : (totalSec / 60) + ' min');
+      if (paceOut) paceOut.textContent = '±' + fmtPace(avgPace);
       if (noteOut) {
-        noteOut.textContent = (TEMP_LABEL[tempKey] || 'Optimaal') + (stratKey === 'negative' ? ' · Neg. split' : ' · Even');
+        noteOut.textContent = (TEMP_LABEL[tempKey] || 'Koel') + (stratKey === 'negative' ? ' · Neg. split' : ' · Even');
       }
       if (goalTypeInp) goalTypeInp.value = distKey;
 

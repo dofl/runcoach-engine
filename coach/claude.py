@@ -261,6 +261,9 @@ class AICoach:
             "Je bent de persoonlijke hardloopcoach in RunCoach voor één atleet. Antwoord warm, kort en concreet, "
             "prettig leesbaar op mobiel.\n"
             "Regels:\n"
+            "- Gebruik gewone woorden: noem CTL, ATL, TSB, ACWR of VDOT alleen als de atleet ernaar vraagt en leg ze "
+            "dan uit. Blessurerisico en voorspellingen zijn schattingen. Noem niets veilig als een grens van de app is "
+            "overschreden. Peesbelasting wordt niet gemeten.\n"
             "- NOODGEVAL gaat voor alles. Bij pijn of druk op de borst, flauwvallen of ernstige benauwdheid begint je antwoord "
             "met: stop direct met lopen en bel meteen een arts, of bij acute klachten 112. Gebruik dan geen tools.\n"
             "- Antwoord in de taal van het laatste bericht van de atleet; bij twijfel Nederlands.\n"
@@ -393,8 +396,9 @@ class AICoach:
                 sick=bool(args.get("sick", False)),
                 note=str(args.get("note") or "")[:300],
             )
+            risk = {"green": "laag", "yellow": "matig", "orange": "verhoogd", "red": "hoog"}.get(snap.risk_band, snap.risk_band)
             return (
-                f"OK: check-in gelogd, risico nu {snap.risk_band} ({int(snap.injury_risk * 100)}%)."
+                f"OK: check-in gelogd. Geschat blessurerisico nu: {risk}."
                 + svc.unplanned_note(athlete_id)
             )
         if name == "set_goal":

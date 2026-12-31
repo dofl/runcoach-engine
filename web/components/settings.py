@@ -266,7 +266,7 @@ def render_settings_view(
         if latest_audit:
             f_lines = "".join(
                 f"<div style='padding:10px 12px;background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;margin-bottom:8px;font-size:13.5px'>"
-                f"<strong>{esc(names.get(ar.get('athlete_id'), ar['name']))}</strong> <span class='tnum' style='color:var(--text-3)'>(ACWR {ar['acwr']:.2f}, {esc(ar['risk_band'])})</span> — "
+                f"<strong>{esc(names.get(ar.get('athlete_id'), ar['name']))}</strong> — "
                 f"{esc('; '.join(f['message'] for f in ar.get('findings', [])))}</div>"
                 for ar in latest_audit.get("athletes", [])
             )

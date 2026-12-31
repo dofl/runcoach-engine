@@ -80,55 +80,55 @@ def _estimate_mech_load(distance_m: int, duration_sec: int, easy_mid_sec: int) -
 
 WORKOUT_META: dict[str, tuple[str, str]] = {
     "RECOVERY_RUN": (
-        "Actief herstel, doorbloeding & verlagen van spierspanning",
+        "Herstellen en de benen losmaken",
         "RPE 2–3/10 • Zeer licht, ontspannen",
     ),
     "ECONOMY_RUN": (
-        "Aerobe loopeconomie & loopfrequentie met minimale peesbelasting",
+        "Soepel loopritme zonder veel belasting",
         "RPE 3/10 • Ontspannen praattempo",
     ),
     "EASY_RUN": (
-        "Mitochondriële dichtheid, capillariteit & vetverbranding",
+        "Basisconditie opbouwen",
         "RPE 3–4/10 • Volledig praattempo",
     ),
     "STRIDES_EASY": (
-        "Aerobe basis + neuromusculaire souplesse & loopeconomie (strides)",
+        "Basisconditie en een soepele, vlotte looppas",
         "RPE 3–4/10 (strides: soepel snel, RPE 7/10)",
     ),
     "LONG_RUN": (
-        "Uithoudingsvermogen, glycogeen-efficiëntie & peesadaptatie (100% aeroob Z2)",
+        "Uithoudingsvermogen, helemaal in rustig tempo",
         "RPE 3–4/10 • Gelijkmatig en ontspannen",
     ),
     "LONG_RUN_STEADY": (
-        "Duurbasis + vermoeidheidsresistentie met gecontroleerde Z3 Steady Finish",
+        "Uithoudingsvermogen, met een steviger slot",
         "RPE 4 → 6/10 • Ontspannen starten, laatste 20% stevig",
     ),
     "PROGRESSION_RUN": (
-        "Aerobe duurzaamheid & vermoeidheidsresistentie (negatieve split)",
+        "Leren versnellen als je al even loopt",
         "RPE 4 → 6/10 • Gecontroleerd versnellen",
     ),
     "SUB_THRESHOLD_CRUISE": (
-        "Lactaatklaring & drempelverschuiving (Norwegian Sub-Threshold)",
+        "Langer flink door kunnen lopen, net onder je zwaarste duurtempo",
         "RPE 6–7/10 • Stevig maar beheerst (net onder drempel)",
     ),
     "THRESHOLD_INTERVALS": (
-        "Verhogen lactaatdrempel (LT2) & duursnelheid",
+        "Een vlot tempo langer volhouden",
         "RPE 7–8/10 • Comfortably hard, constant tempo",
     ),
     "VO2MAX_INTERVALS": (
-        "Maximale zuurstofopname (VO2max) & slagvolume",
+        "Conditie en snelheid",
         "RPE 8–9/10 • Snel maar technisch gecontroleerd",
     ),
     "ASSESSMENT_6MIN": (
-        "Fysiologische snelheids- en VDOT-kalibratie",
+        "Je tempo's opnieuw schatten",
         "RPE 9/10 tijdens 6-min blok • Gelijkmatig maximaal",
     ),
     "ASSESSMENT_ECONOMY": (
-        "Kalibratie loopeconomie (hartslag vs. constant tempo)",
+        "Meten welke hartslag bij een vast tempo hoort",
         "RPE 5–6/10 • Strak constant tempo",
     ),
     "RACE": (
-        "Piekprestatie op wedstrijddag",
+        "Je wedstrijd lopen",
         "RPE 8–10/10 • Beheerst starten, sterk finishen",
     ),
 }

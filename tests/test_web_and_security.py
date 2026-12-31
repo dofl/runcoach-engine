@@ -103,7 +103,7 @@ class WebAndSecurityTests(RunCoachTestCase):
         )
         adh = compute_workout_adherence(w_easy, act_short_fast, athlete=evi)
         self.assertLess(adh.adherence_pct, 100.0)
-        self.assertIn("Grey-zone", adh.zone_discipline_note)
+        self.assertIn("Harder dan rustig", adh.zone_discipline_note)
 
         # 5. Heat-corrected VDOT calibration gives higher VDOT at 26C than 12C for identical pace/HR
         act_cool = Activity(

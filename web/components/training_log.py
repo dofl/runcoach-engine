@@ -133,7 +133,7 @@ def render_training_log_view(
       <div class="card-head">
         <div>
           <h2 class="card-title">Recente hardloopsessies</h2>
-          <p class="card-sub">Vul na je run een RPE-score (1–10) in zodat de Digital Twin jouw persoonlijke belastingstolerantie continu aanscherpt.</p>
+          <p class="card-sub">Vul na je run een RPE-score (1–10) in zodat de app beter kan schatten hoe zwaar trainingen voor jou zijn.</p>
         </div>
         <span class="pill pill-neutral tnum">{len(recent_runs)} sessies</span>
       </div>

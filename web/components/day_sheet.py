@@ -113,7 +113,7 @@ def render_day_sheet_template(
             f"<div class='spot-stats' style='margin:4px 0'>"
             f"<div class='stat-tile'><div class='stat-tile-lbl'>Duur</div><div class='stat-tile-val tnum'>{format_duration(workout.total_duration_sec)}</div></div>"
             f"<div class='stat-tile'><div class='stat-tile-lbl'>Afstand</div><div class='stat-tile-val tnum'>~{km:.1f} km</div></div>"
-            f"<div class='stat-tile'><div class='stat-tile-lbl'>Belasting</div><div class='stat-tile-val tnum'>{workout.estimated_load:.0f}<span class='stat-tile-sub'>/{workout.estimated_mech_load:.0f}</span></div></div>"
+            f"<div class='stat-tile'><div class='stat-tile-lbl'>Belasting (schatting)</div><div class='stat-tile-val tnum'>{workout.estimated_load:.0f}</div></div>"
             f"</div>"
             f"{render_profile_bar(workout)}"
             f"{render_steps_list(workout)}"

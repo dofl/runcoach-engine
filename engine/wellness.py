@@ -389,14 +389,14 @@ def analyze_wellness(
             hrv_suppressed = True
             flags.append("HRV-trend onder normaalbereik")
             notes.append(
-                f"je gewogen HRV-trend ({hrv_disp:.1f} ms) ligt duidelijk onder je 60d-baseline ({summary.hrv_baseline_60d:.1f} ms)"
+                "je hartslagvariatie (HRV) is duidelijk lager dan je gewend bent"
             )
         elif summary.hrv_z_7d < mild_thr or (summary.hrv_z_7d < -0.55 and corroborated):
             score -= 12.0
             hrv_suppressed = True
             flags.append("HRV-trend licht verlaagd")
             notes.append(
-                f"je gewogen HRV-trend ({hrv_disp:.1f} ms) zakt onder je SWC-band ({summary.hrv_swc_low:.1f} ms)"
+                "je hartslagvariatie (HRV) is wat lager dan je gewend bent"
             )
         if hrv_cv_elevated and summary.hrv_cv_7d_pct is not None:
             score -= 6.0
@@ -413,7 +413,7 @@ def analyze_wellness(
             rhr_sustained = True
             flags.append(f"Aanhoudend hoge rust-HR (+{summary.rhr_2d_delta:.0f} bpm)")
             notes.append(
-                f"je rusthartslag ligt meerdere dagen duidelijk boven baseline ({summary.rhr_latest:.0f} vs {summary.rhr_baseline_60d:.0f} bpm)"
+                f"je rusthartslag is al een paar dagen duidelijk hoger dan normaal ({summary.rhr_latest:.0f} tegen {summary.rhr_baseline_60d:.0f})"
             )
         elif rhr_two_days_elevated and summary.rhr_2d_delta >= 4.0:
             score -= 14.0
@@ -469,7 +469,7 @@ def analyze_wellness(
             summary.illness_warning = True
             score -= 18.0
             notes.append(
-                f"verhoogde ademhaling ({summary.resp_latest:.1f}/min) samen met HR-stress wijst op mogelijk beginnend hersteltekort of griepje"
+                f"verhoogde ademhaling ({summary.resp_latest:.1f}/min) en je hartslagwaarden kunnen erop wijzen dat je nog niet hersteld bent of iets onder de leden hebt"
             )
 
     # E. Double-whammy interaction (multi-day suppressed HRV + sustained elevated RHR)
@@ -521,26 +521,25 @@ def analyze_wellness(
         summary.injury_risk_delta = 0.0
 
     if summary.status_band == "red":
-        lead = "; ".join(notes[:2]) or "verhoogde autonome belasting"
+        lead = "; ".join(notes[:2]) or "je lichaam is nog niet hersteld"
         summary.coach_note = (
-            f"Biometrie-bescherming actief: {lead}. "
-            "Zware intervallen worden deze week vervangen door lichte aerobe arbeid of rust."
+            f"Je herstel loopt achter: {lead}. "
+            "De app vervangt zware intervallen deze week door rustig lopen of rust."
         )
     elif summary.status_band == "yellow":
-        lead = "; ".join((notes + acute_notes)[:2]) or "licht verlaagd autonoom herstel"
+        lead = "; ".join((notes + acute_notes)[:2]) or "je herstel is iets minder dan normaal"
         summary.coach_note = (
-            f"Biometrie-let-op: {lead}. "
-            "De komende 2 dagen houdt het algoritme de intensiteit iets beheerster; daarna staat je schema weer normaal."
+            f"Let op je herstel: {lead}. "
+            "De komende 2 dagen plant de app wat rustiger; daarna weer normaal."
         )
     elif summary.acute_today_only:
         lead = "; ".join(acute_notes[:2])
         summary.coach_note = (
-            f"Biometrie groen ({int(summary.recovery_score)}/100), let op vandaag: {lead}. "
+            f"Je herstel is goed, maar let op vandaag: {lead}. "
             "Alleen vandaag geen zware VO2max/drempelintervallen; na 1 normale nacht herstel blijft de rest van je week ongewijzigd."
         )
     else:
         summary.coach_note = (
-            f"Autonoom herstel sterk ({int(summary.recovery_score)}/100): "
-            "HRV-trend, rusthartslag en slaap liggen binnen je normale 60-daagse bereik — klaar voor opbouw."
+            "Je herstel lijkt goed: de beschikbare metingen geven geen reden om het rustiger aan te doen."
         )
     return summary

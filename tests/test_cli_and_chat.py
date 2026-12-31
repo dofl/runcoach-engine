@@ -194,7 +194,7 @@ class DutchSentencesTests(ChatTestCase):
         self.assertIn("/week", say("/help"))
         self.assertIn(f"{self.athlete().ics_token}.ics", say("/agenda"))
         self.assertIn("Weekoverzicht", say("/week"))
-        self.assertIn("VDOT", say("/status"))
+        self.assertIn("Status", say("/status"))
         self.assertTrue(say("/vandaag"))
         with patch.object(self.service, "sync_athlete", return_value={"new_activities": [], "snapshot": self.service.get_snapshot("runner_a")}):
             self.assertIn("0 nieuwe runs", say("/sync"))
@@ -246,7 +246,7 @@ class ClaudeTests(ChatTestCase):
     def test_errors_fall_back_to_fixed_sentences(self) -> None:
         coach = CoachService(self.service, self.ai)
         with patch("coach.claude.requests.post", return_value=MagicMock(status_code=500, text="overloaded")):
-            self.assertIn("VDOT", coach.handle_message(self.athlete(), "hoe is mijn vorm", use_agy=False).text)
+            self.assertIn("Status", coach.handle_message(self.athlete(), "hoe is mijn vorm", use_agy=False).text)
         self.assertIn("500", self.db.last_sync_log("runner_a", "coach_claude")["message"])
         with patch("coach.claude.requests.post", return_value=self.answer()), self.assertRaisesRegex(RuntimeError, "Leeg"):
             self.claude.ask(self.athlete(), "hoi")
@@ -287,7 +287,7 @@ class TelegramTests(ChatTestCase):
         self.assertIn("Onbekend", self.bot.handle_text_message("1", "/koppel niemand")[0])
         self.assertIn("Gekoppeld", self.bot.handle_text_message("1", "/koppel runner_a")[0])
         self.assertEqual(self.athlete().telegram_chat_id, "1")
-        self.assertIn("VDOT", self.bot.handle_text_message("1", "/status")[0])
+        self.assertIn("Status", self.bot.handle_text_message("1", "/status")[0])
         own = TelegramCoachBot(self.service, bound_athlete_id="runner_b", token_override="t2")
         self.assertIn("hoort bij", own.handle_text_message("2", "/koppel runner_a")[0])
         own.handle_text_message("2", "/status")
@@ -315,7 +315,7 @@ class TelegramTests(ChatTestCase):
         tap(f"skip|runner_a|{day + timedelta(days=1)}")
         self.assertTrue(self.override(day + timedelta(days=1)).blocked)
         self.assertIn("webcal://", tap(f"agenda|runner_a|{TODAY}")[1])
-        self.assertIn("VDOT", tap(f"status|runner_a|{TODAY}")[1])
+        self.assertIn("Status", tap(f"status|runner_a|{TODAY}")[1])
         self.assertTrue(tap(f"week_ok|runner_a|{TODAY}")[1])
         planned = next(w for w in self.db.list_planned_workouts("runner_a", start_date=TODAY) if w.status == "planned")
         tap(f"done|runner_a|{planned.scheduled_date}")

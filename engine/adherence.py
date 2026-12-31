@@ -158,28 +158,28 @@ def compute_workout_adherence(
                 hr_zone_pct = {}
                 zone_note = (
                     "Let op: je polshartslag lijkt op je pasfrequentie te zijn gelockt (cadans-lock) — "
-                    "we filteren deze hartslag automatisch uit je conditie- en VDOT-berekening."
+                    "we filteren deze hartslag automatisch uit je conditieschatting."
                 )
             elif hr_zone_pct:
                 z3_plus = hr_zone_pct.get("z3", 0.0) + hr_zone_pct.get("z4", 0.0) + hr_zone_pct.get("z5", 0.0)
                 if z3_plus >= 25.0:
                     zone_note = (
-                        f"Grey-zone signaal: {z3_plus:.0f}% van je tijd zat in Z3+ (doel: Z1–Z2) — "
-                        "start volgende keer 10–15s/km rustiger."
+                        f"Harder dan rustig: {z3_plus:.0f}% van je tijd lag je hartslag boven de rustige zones — "
+                        "begin volgende keer 10–15 s/km rustiger."
                     )
             else:
                 zones = compute_hr_zones(athlete)
                 if activity.avg_hr > zones.z2_max + 3:
                     zone_note = (
-                        f"Grey-zone signaal: gem. HR {int(round(activity.avg_hr))} bpm zat boven je Z2-plafond "
-                        f"({zones.z2_max} bpm) — start volgende keer 10–15s/km rustiger."
+                        f"Harder dan rustig: je gemiddelde hartslag ({int(round(activity.avg_hr))}) lag boven je rustige zone "
+                        f"(tot {zones.z2_max}) — begin volgende keer 10–15 s/km rustiger."
                     )
         if not zone_note and not hr_zone_pct and pace_pct >= 106.0:
             zone_note = "Iets te vlot op een rustige dag — houd de eerste 10 min echt ontspannen in Z2."
     dec_pct = raw.get("decoupling_pct")
     if not zone_note and dec_pct is not None and float(dec_pct) > 6.5 and activity.moving_time_sec >= 2400:
         zone_note = (
-            f"Cardiac drift was {float(dec_pct):.1f}% in de tweede helft — rustiger openen helpt je duurbasis."
+            "Je hartslag liep in de tweede helft op bij hetzelfde tempo — rustiger beginnen kan helpen."
         )
 
     if opposite_dur_pace and abs(d_dev) >= 15.0 and abs(p_dev) >= 12.0:
@@ -195,12 +195,12 @@ def compute_workout_adherence(
         feedback = "Uitstekend op schema gelopen — duur, afstand en tempo sluiten nauw aan bij het plan."
     elif band == "lightgreen":
         direction = "iets steviger/langer" if adherence_pct > 100 else "iets korter/rustiger"
-        feedback = f"Goed uitgevoerd ({direction} dan gepland); past prima binnen je belastingsruimte."
+        feedback = f"Goed uitgevoerd ({direction} dan gepland)."
     elif adherence_pct > 115.0:
         if planned.intensity_bucket == "easy":
             feedback = (
                 f"Ruimer/sneller dan gepland ({adherence_pct:.0f}%). "
-                "Let op dat rustige runs echt rustig blijven zodat je pezen en herstel op peil blijven."
+                "Let op dat rustige runs echt rustig blijven zodat je goed blijft herstellen."
             )
         else:
             feedback = f"Langer of sneller uitgevoerd dan gepland ({adherence_pct:.0f}%) — je volgende dagen passen zich automatisch aan."

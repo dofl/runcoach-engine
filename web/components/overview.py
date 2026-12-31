@@ -29,8 +29,9 @@ from web.components import (
     MONTH_NL,
     RISK_META,
     esc,
-    format_race_pace,
-    format_race_time,
+    format_race_estimate,
+    format_race_pace_estimate,
+    load_word,
     render_adherence_card,
     render_profile_bar,
     render_steps_list,
@@ -296,7 +297,7 @@ def render_overview_view(
             sub_bits.append(esc(next_w.weather_note))
         if next_w.rpe_target:
             sub_bits.append(esc(next_w.rpe_target))
-        sub_bits.append(f"Belasting {next_w.estimated_load:.0f} CV / {next_w.estimated_mech_load:.0f} Imp")
+        sub_bits.append(f"Belasting (schatting) {next_w.estimated_load:.0f}")
 
         left_card_html = f"""<div class="tao-card tao-run-card">
           <div class="tao-run-kicker">
@@ -388,7 +389,7 @@ def render_overview_view(
       <div class="tao-card">
         <div class="tao-card-head">
           <h3 class="tao-card-title">Herstel &amp; Biometrie</h3>
-          <span class="pill {wb_pill} tnum">{wb_lbl} · {int(ws_bio.get('recovery_score', 80))}/100</span>
+          <span class="pill {wb_pill} tnum">{wb_lbl}</span>
         </div>
         <div class="tao-pred-strip tnum" style="margin-bottom:10px">
           <div class="tao-pred-mini"><span>HRV-trend</span><strong>{hrv_val_txt}</strong><em>{esc(hrv_sub_txt)}</em></div>
@@ -407,55 +408,56 @@ def render_overview_view(
       <div class="tao-card">
         <div class="tao-card-head">
           <h3 class="tao-card-title">Fit Scores</h3>
-          <span class="pill pill-neutral tnum">VDOT {athlete.vdot:.1f}</span>
+          <span class="pill pill-neutral">Schatting</span>
         </div>
 
         <div class="tao-fit-trio">
           <div class="tao-fit-box is-teal">
-            <div class="tao-fit-num tnum">{fit['speed']:.1f}</div>
+            <div class="tao-fit-num tnum">{fit['speed']:.0f}</div>
             <div class="tao-fit-arrow">{_trend_arrow(fit['speed_trend'])}</div>
             <div class="tao-fit-lbl">SNELHEID</div>
           </div>
           <div class="tao-fit-box is-goal">
-            <div class="tao-fit-num tnum">{fit['goal']:.1f}</div>
+            <div class="tao-fit-num tnum">{fit['goal']:.0f}</div>
             <div class="tao-fit-arrow">{_trend_arrow(fit['goal_trend'])}</div>
             <div class="tao-fit-lbl">DOEL</div>
           </div>
           <div class="tao-fit-box is-teal">
-            <div class="tao-fit-num tnum">{fit['endurance']:.1f}</div>
+            <div class="tao-fit-num tnum">{fit['endurance']:.0f}</div>
             <div class="tao-fit-arrow">{_trend_arrow(fit['endurance_trend'])}</div>
             <div class="tao-fit-lbl">DUUR</div>
           </div>
         </div>
 
+        <p class="card-sub" style="margin:10px 0 6px">Wedstrijdtijden (schatting)</p>
         <div class="tao-pred-strip tnum">
-          <div class="tao-pred-mini"><span>5 km</span><strong>{format_race_time(snap.pred_5k_sec)}</strong><em>{format_race_pace(snap.pred_5k_sec, 5.0)}</em></div>
-          <div class="tao-pred-mini"><span>10 km</span><strong>{format_race_time(snap.pred_10k_sec)}</strong><em>{format_race_pace(snap.pred_10k_sec, 10.0)}</em></div>
-          <div class="tao-pred-mini"><span>Halve M</span><strong>{format_race_time(snap.pred_hm_sec)}</strong><em>{format_race_pace(snap.pred_hm_sec, 21.0975)}</em></div>
+          <div class="tao-pred-mini"><span>5 km</span><strong>{format_race_estimate(snap.pred_5k_sec)}</strong><em>{format_race_pace_estimate(snap.pred_5k_sec, 5.0)}</em></div>
+          <div class="tao-pred-mini"><span>10 km</span><strong>{format_race_estimate(snap.pred_10k_sec)}</strong><em>{format_race_pace_estimate(snap.pred_10k_sec, 10.0)}</em></div>
+          <div class="tao-pred-mini"><span>Halve M</span><strong>{format_race_estimate(snap.pred_hm_sec)}</strong><em>{format_race_pace_estimate(snap.pred_hm_sec, 21.0975)}</em></div>
         </div>
       </div>
 
       <!-- TrainAsONE Arc Gauge + Dual-Load ACWR -->
       <div class="tao-card">
         <div class="tao-card-head">
-          <h3 class="tao-card-title">Blessureveiligheid</h3>
-          <span class="pill {risk_pill} tnum">{risk_label} · {int(snap.injury_risk * 100)}%</span>
+          <h3 class="tao-card-title">Blessurerisico</h3>
+          <span class="pill pill-neutral">Schatting</span>
         </div>
 
-        {render_tao_arc_gauge(safety_pct, "Dual-Load Veiligheidsscore", f"Cardio CTL {snap.ctl:.1f} · Pezen CTL {snap.mech_ctl:.1f} · Vorm {snap.tsb:+.1f}")}
+        {render_tao_arc_gauge(safety_pct, risk_label, "Schatting van de app", "Uit je trainingen en herstel. Geen medische meting.")}
 
         <div class="tao-mini-gauges">
           <div class="gauge-row">
             <div class="gauge-head">
-              <span class="gauge-lbl">Cardio ACWR (42d)</span>
-              <span class="gauge-val tnum">{snap.cv_acwr:.2f}</span>
+              <span class="gauge-lbl">Hart en longen deze week</span>
+              <span class="gauge-val">{load_word(snap.cv_acwr)}</span>
             </div>
             <div class="gauge-track"><div class="gauge-sweet"></div><div class="gauge-fill" style="width:{cv_pct}%;background:{cv_col}"></div></div>
           </div>
           <div class="gauge-row" style="margin-bottom:0">
             <div class="gauge-head">
-              <span class="gauge-lbl">Pezen &amp; Impact ACWR (56d)</span>
-              <span class="gauge-val tnum">{snap.mech_acwr:.2f}</span>
+              <span class="gauge-lbl">Benen deze week (schatting)</span>
+              <span class="gauge-val">{load_word(snap.mech_acwr)}</span>
             </div>
             <div class="gauge-track"><div class="gauge-sweet"></div><div class="gauge-fill" style="width:{mech_pct}%;background:{mech_col}"></div></div>
           </div>
