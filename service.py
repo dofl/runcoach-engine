@@ -5,10 +5,11 @@ from __future__ import annotations
 from contextlib import contextmanager, nullcontext
 from datetime import date, timedelta
 import fcntl
+import logging
 import os
 import re
 import threading
-from typing import Iterator
+from typing import IO, Iterator
 
 from config import Settings, get_settings
 from db.auth import name_key
@@ -22,6 +23,7 @@ from engine.planner import generate_adaptive_plan
 from engine.wellness import analyze_wellness
 from integrations import status
 from integrations.calendar_ics import fetch_and_parse_external_calendar
+from integrations import garmin_archive
 from integrations.garmin import GarminClient
 from integrations.watch_providers import WatchSync, garmin_connect_provider, intervals_provider
 from integrations.intervals_icu import IntervalsClient
@@ -44,6 +46,8 @@ from models import (
     WorkoutStep,
     WEEKDAY_NL,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_NAME_LENGTH = 40
 
@@ -83,6 +87,7 @@ class RunCoachService(DeletionMixin, JointNoticeMixin):
         self._locks_guard = threading.Lock()
         self._thread_local = threading.local()
         self._history_imports: set[str] = set()
+        self._archive_imports: dict[str, tuple[threading.Thread, str]] = {}  # athlete_id -> (thread, status)
 
     # --- GPS history for the local route planner (opt-in) ---
 
@@ -125,6 +130,84 @@ class RunCoachService(DeletionMixin, JointNoticeMixin):
         finally:
             with self._locks_guard:
                 self._history_imports.discard(athlete_id)
+
+    # --- Garmin archive ("Export Your Data"), see integrations/garmin_archive.py ---
+
+    def start_garmin_archive_import(self, athlete_id: str, files: list[IO[bytes]]) -> bool:
+        """Import the uploaded files in the background and close them. False when an import is already running."""
+        with self._locks_guard:
+            if athlete_id in self._archive_imports:
+                return False
+            thread = threading.Thread(target=self._import_garmin_archive, args=(athlete_id, files), daemon=True)
+            self._archive_imports[athlete_id] = (thread, "Activiteiten lezen.")
+        self.db.log_sync("garmin_archive", "busy", "Import gestart.", athlete_id)
+        thread.start()
+        return True
+
+    def garmin_archive_status(self, athlete_id: str, wait: float = 0.0) -> tuple[bool, str]:
+        """(still running, status or last result as text). ``wait``: seconds to give a small import to finish."""
+        job = self._archive_imports.get(athlete_id)
+        if job and wait:
+            job[0].join(wait)
+            job = self._archive_imports.get(athlete_id)
+        if job:
+            return True, job[1]
+        last = self.db.last_sync_log(athlete_id, "garmin_archive") or {}
+        if last.get("status") == "busy":
+            return False, "De vorige import is onderbroken. Kies het bestand opnieuw."
+        return False, str(last.get("message") or "")
+
+    @status.timed()
+    def _import_garmin_archive(self, athlete_id: str, files: list[IO[bytes]]) -> None:
+        def progress(text: str) -> None:
+            with self._locks_guard:
+                self._archive_imports[athlete_id] = (threading.current_thread(), text)
+
+        status, text = "error", "Het bestand kon niet worden gelezen."
+        try:
+            athlete = self.db.get_athlete(athlete_id)
+            if not athlete:
+                raise ValueError(f"Onbekende atleet: {athlete_id}")
+            content = garmin_archive.read_archive(self.garmin, athlete, files)
+            progress("Activiteiten opslaan en je schema bijwerken.")
+            with self._lock_for(athlete_id), self._process_lock(athlete_id):
+                text, runs = garmin_archive.store_activities(self.db, content)
+                status = "ok"
+                try:
+                    today = date.today()
+                    sunday = today + timedelta(days=6 - today.weekday())
+                    # Old runs never change a week in which the athlete chose a day himself
+                    chosen = any(not ov.blocked for ov in self.db.list_day_overrides(athlete_id, today, sunday).values())
+                    if chosen and any(act.run_date == today for _utc, act, _id in runs):
+                        self.db.update_workout_status(athlete_id, today, "completed")
+                    self.recalculate_plan(
+                        athlete_id, fetch_weather=True, sync_external_calendar=False, push_to_watch=False, preserve_current_week=chosen
+                    )
+                except Exception:
+                    logger.exception("Plan not updated after the Garmin archive import")
+                    status, text = "error", f"{text} Je schema bijwerken lukte niet; dat gebeurt bij de volgende sync."
+            if athlete.preferences.route_history:
+                progress(f"{text} Nu de GPS-sporen.")
+                text += garmin_archive.store_tracks(
+                    self.db, athlete, files, content, runs, lambda step, done=text: progress(f"{done} {step}")
+                )
+                fresh = self.db.get_athlete(athlete_id)
+                if not fresh or not fresh.preferences.route_history:  # switched off during the import
+                    self.db.delete_run_tracks(athlete_id)
+        except garmin_archive.ArchiveError as exc:
+            text = str(exc)
+        except Exception:
+            logger.exception("Garmin archive import failed")
+            if status == "ok":
+                text += " De GPS-sporen konden niet worden gelezen."
+        finally:
+            for fh in files:
+                fh.close()
+            try:
+                self.db.log_sync("garmin_archive", status, text, athlete_id)
+            finally:
+                with self._locks_guard:
+                    self._archive_imports.pop(athlete_id, None)
 
     def _lock_for(self, athlete_id: str) -> threading.RLock:
         with self._locks_guard:

@@ -1,4 +1,4 @@
-"""Instellingen: a menu with one page per subject (training, routes, watch, calendar, weather, services, notifications, account, admin)."""
+"""Instellingen: a menu with one page per subject (training, routes, watch, calendar, weather, services, notifications, import, account, admin)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import re
 
 from coach.connection import MODELS, connection
 from engine.audit import load_latest_audit
+from integrations.garmin_archive import MAX_UPLOAD_BYTES, MB
 from models import Athlete
 from service import MAX_NAME_LENGTH, RunCoachService
 from web.components import esc
@@ -568,6 +569,50 @@ def render_settings_view(
         </form>
       </div>
       {strava_card}"""
+    archive_busy, archive_status = service.garmin_archive_status(athlete.athlete_id)
+    if archive_busy:
+        archive_status = f"Bezig. {archive_status} Ververs de pagina voor de stand."
+    archive_status_html = f"<p style='font-size:13px;margin:12px 0 0'><strong>Laatste import:</strong> {esc(archive_status)}</p>" if archive_status else ""
+    max_mb = MAX_UPLOAD_BYTES // MB
+    import_page = f"""
+      <div class="card">
+        <h2 class="card-title">Garmin</h2>
+        <p class="card-sub" style="margin-bottom:10px">Haal je hele geschiedenis in één keer binnen: datum, afstand, duur en hartslag van al je activiteiten. Runs die er al staan, blijven zoals ze zijn.</p>
+        <ol class="muted" style="font-size:13px;margin:0 0 12px;padding-left:18px;line-height:1.6">
+          <li>Vraag je archief aan bij <a href="https://www.garmin.com/account/datamanagement/exportdata/" target="_blank" rel="noopener">Garmin: gegevens exporteren</a>.</li>
+          <li>Garmin mailt een downloadlink. Dat duurt meestal een paar dagen.</li>
+          <li>Kies hieronder het zip-bestand. Uitpakken hoeft niet.</li>
+        </ol>
+        <form method="post" action="/actions/import_garmin_archive" enctype="multipart/form-data">
+          <input type="hidden" name="athlete_id" value="{aid}">
+          <div class="dropzone">
+            <input type="file" name="archive_file" accept=".zip,.json,.fit" aria-label="Garmin-archief" data-max-mb="{max_mb}" multiple required>
+            <button class="btn btn-primary btn-sm" type="submit"{' disabled' if archive_busy else ''}>{icon('upload')} Importeren</button>
+          </div>
+        </form>
+        {archive_status_html}
+        <details class="set-more"><summary>Is het bestand groter dan {max_mb} MB?</summary>
+          <p class="muted">Pak de zip uit en open de map DI_CONNECT, dan DI-Connect-Fitness. Kies alle bestanden die eindigen op <code>summarizedActivities.json</code>. Daar staan al je activiteiten in, zonder GPS-sporen. Losse .fit-bestanden mogen ook.</p>
+        </details>
+        <p class="muted" style="font-size:12.5px;margin:10px 0 0">{'GPS-sporen van je runs gaan mee voor afwisseling in je routes.' if prefs.route_history else 'GPS-sporen worden niet bewaard, omdat je loopgeschiedenis bij Routes uit staat.'} Slaap en HRV worden niet gelezen.</p>
+      </div>
+      <div class="card">
+        <h2 class="card-title">Strava</h2>
+        <p class="card-sub" style="margin-bottom:10px">Leest datum, afstand, duur en hartslag van al je activiteiten.</p>
+        <ol class="muted" style="font-size:13px;margin:0 0 12px;padding-left:18px;line-height:1.6">
+          <li>Ga op strava.com naar Instellingen → Mijn account → Download of verwijder je account.</li>
+          <li>Vraag je archief aan. Strava mailt een downloadlink.</li>
+          <li>Pak de zip uit en kies hieronder <code>activities.csv</code>. Een zip tot 50 MB mag ook.</li>
+        </ol>
+        <form method="post" action="/actions/import_strava_archive" enctype="multipart/form-data">
+          <input type="hidden" name="athlete_id" value="{aid}">
+          <div class="dropzone">
+            <input type="file" name="archive_file" accept=".csv,.zip" aria-label="Strava-archief" data-max-mb="50" required>
+            <button class="btn btn-primary btn-sm" type="submit">{icon('upload')} Importeren</button>
+          </div>
+        </form>
+      </div>
+"""
     own_name_card = "" if is_admin else f"""
       <div class="card">
         <h2 class="card-title">Jouw naam</h2>
@@ -635,6 +680,7 @@ def render_settings_view(
         ("calendar", "calendar", "Agenda", "Trainingen in je agenda-app", calendar_page),
         ("weather", "sun", "Weer", athlete.weather_location or "Standaardlocatie", weather_page),
         ("services", "cloud", "Koppelingen", ", ".join(services_on) or "Intervals.icu, Telegram", services_page),
+        ("import", "upload", "Importeren", "Archief van Garmin of Strava", import_page),
         ("account", "logout", "Account", "Wachtwoord, thema, uitloggen", account_page),
     ]
     if is_admin:

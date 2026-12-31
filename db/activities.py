@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Collection
 from datetime import date, datetime, timedelta
 
@@ -11,7 +12,39 @@ from models import Activity, ReadinessCheckin, WellnessDay
 _MEASURED = ("resting_hr", "hrv_ms", "sleep_secs", "respiration_rpm", "spo2_pct", "steps")
 
 
+def _similar_duration(row: sqlite3.Row, act: Activity) -> bool:
+    """Sources measure pauses differently, so compare both moving and elapsed time: within 10 % (at least a minute)."""
+    return any(
+        abs(a - b) <= max(60, 0.1 * max(a, b))
+        for a in (int(row["moving_time_sec"]), int(row["elapsed_time_sec"]))
+        for b in (act.moving_time_sec, act.elapsed_time_sec)
+    )
+
+
 class ActivitiesMixin:
+    def find_same_activity(self, act: Activity, start_utc: datetime) -> str | None:
+        """External id of the stored activity that is this same recording, from any source, or None."""
+        margin = timedelta(minutes=2)
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM activities WHERE athlete_id = ? AND (
+                    (source = ? AND external_id = ?)
+                    OR (source != 'strava_archive' AND start_time BETWEEN ? AND ?)
+                    OR (source = 'strava_archive' AND start_time BETWEEN ? AND ?)  -- Strava's CSV is in UTC
+                )
+                """,
+                (
+                    act.athlete_id, act.source, act.external_id,
+                    (act.start_time - margin).isoformat(), (act.start_time + margin).isoformat(),
+                    (start_utc - margin).isoformat(), (start_utc + margin).isoformat(),
+                ),
+            ).fetchall()
+        for r in rows:
+            if (r["source"], r["external_id"]) == (act.source, act.external_id) or _similar_duration(r, act):
+                return str(r["external_id"])
+        return None
+
     def upsert_activity(self, act: Activity) -> bool:
         """Insert or update activity. Returns True if newly inserted.
 
@@ -31,7 +64,7 @@ class ActivitiesMixin:
                 day_hi = (act.start_time + timedelta(hours=3)).isoformat()
                 cand_rows = conn.execute(
                     """
-                    SELECT activity_id, source, distance_m, moving_time_sec
+                    SELECT activity_id, source, perceived_effort, start_time, distance_m, moving_time_sec, elapsed_time_sec
                     FROM activities
                     WHERE athlete_id = ? AND source != ?
                       AND start_time BETWEEN ? AND ?
@@ -42,8 +75,19 @@ class ActivitiesMixin:
                     d_diff = abs(float(cr["distance_m"]) - float(act.distance_m))
                     d_tol = max(35.0, max(float(cr["distance_m"]), float(act.distance_m)) * 0.03)
                     t_diff = abs(int(cr["moving_time_sec"]) - int(act.moving_time_sec))
-                    if d_diff <= d_tol and t_diff <= 20:
-                        if act.source in ("intervals", "garmin") and cr["source"] == "strava_archive":
+                    # Same start: then the moving time may differ more
+                    s_diff = abs((datetime.fromisoformat(cr["start_time"]) - act.start_time).total_seconds())
+                    if "strava_archive" in (act.source, cr["source"]):
+                        # Strava's CSV is in UTC, so whole hours off. Another run can be too: ask for the same
+                        # start within seconds and the same total time.
+                        s_diff = min(s_diff % 3600, 3600 - s_diff % 3600)
+                        aligned = s_diff <= 10 and abs(int(cr["elapsed_time_sec"]) - act.elapsed_time_sec) <= 60
+                    else:
+                        aligned = s_diff <= 120 and _similar_duration(cr, act)
+                    if d_diff <= d_tol and (t_diff <= 20 or aligned):
+                        if act.source in ("intervals", "garmin") and cr["source"] in ("strava_archive", "garmin_fit"):
+                            if cr["perceived_effort"] is not None:  # the athlete's own rating moves along
+                                act.perceived_effort = cr["perceived_effort"]
                             conn.execute(
                                 "DELETE FROM activities WHERE activity_id = ?",
                                 (cr["activity_id"],),

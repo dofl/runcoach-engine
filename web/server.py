@@ -14,6 +14,7 @@ from waitress import serve
 from werkzeug.serving import make_server
 
 from config import Settings, configure_logging, get_settings
+from integrations.garmin_archive import MAX_UPLOAD_BYTES, MB
 from service import RunCoachService
 from web.app import create_app
 from web.state import SESSION_COOKIE
@@ -55,7 +56,11 @@ def run_server(settings: Settings | None = None) -> None:
     app = create_app(svc)
     log.info("RunCoach web server listening on http://%s:%s", cfg.web_host, cfg.web_port)
     # Waitress would otherwise drop X-Forwarded-For and -Proto; see web.state.client_ip for when they count
-    serve(app, host=cfg.web_host, port=cfg.web_port, threads=8, clear_untrusted_proxy_headers=False)
+    serve(
+        app, host=cfg.web_host, port=cfg.web_port, threads=8,
+        clear_untrusted_proxy_headers=False,
+        max_request_body_size=MAX_UPLOAD_BYTES + MB,  # the largest upload; bodies are buffered on disk, not in memory
+    )
 
 
 __all__ = [

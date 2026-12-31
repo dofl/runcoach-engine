@@ -1,4 +1,4 @@
-"""Historie view: Strava upload & recent runs RPE table."""
+"""Historie view: latest run, own values & recent runs RPE table."""
 
 from __future__ import annotations
 
@@ -80,35 +80,15 @@ def render_training_log_view(
         f"<th>Datum</th><th>Activiteit</th><th>Afstand</th><th>Duur</th><th>Tempo</th><th>Hartslag</th><th>Adherence</th><th>CV / Impact</th><th>Gevoel (RPE)</th>"
         f"</tr></thead><tbody>{''.join(runs_rows)}</tbody></table></div>"
         if runs_rows
-        else "<p class='card-sub'>Nog geen runs geïmporteerd. Upload een Strava-archief hierboven of koppel Intervals.icu bij Instellingen.</p>"
+        else f"<p class='card-sub'>Nog geen runs. Koppel je horloge bij Instellingen, of <a href='/?athlete={aid}&amp;tab=settings&amp;section=import'>importeer je archief van Strava of Garmin</a>.</p>"
     )
 
     return f"""
     {latest_adh_html}
     <div>
       <div class="card" style="display:flex;flex-direction:column;gap:18px">
-        <div>
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">Gratis Strava-archief importeren</h2>
-              <p class="card-sub">Upload <code>activities.csv</code> (of de hele <code>.zip</code> onder 50 MB) om je volledige loopgeschiedenis direct in te lezen en te kalibreren.</p>
-            </div>
-          </div>
-          <form method="post" action="/actions/import_strava_archive" enctype="multipart/form-data">
-            <input type="hidden" name="athlete_id" value="{aid}">
-            <div class="dropzone">
-              <input type="file" name="archive_file" accept=".csv,.zip" required>
-              <button class="btn btn-primary btn-sm" type="submit">{icon('upload')} Importeren</button>
-            </div>
-          </form>
-        </div>
-
-        <div class="coach-box">
-          <div class="coach-box-title">Hoe exporteer ik mijn Strava-historie?</div>
-          <p>Ga op <strong>strava.com</strong> naar <em>Instellingen → Mijn account → Download of verwijder je account → Aan de slag</em>. Pak het zip-bestand uit en upload hier het bestand <code>activities.csv</code>.</p>
-        </div>
-
-        <div class="twin-grid" style="margin-top:auto">
+        <h2 class="card-title">Jouw waarden</h2>
+        <div class="twin-grid">
           <div class="twin-card">
             <div class="twin-k">HR Rust / Max</div>
             <div class="twin-v tnum">{athlete.hr_rest} / {athlete.hr_max} bpm</div>

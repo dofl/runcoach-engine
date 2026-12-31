@@ -456,6 +456,7 @@ def render_activity_card(activity: Activity, title_override: str = "") -> str:
         "strava": "Strava",
         "strava_archive": "Strava",
         "garmin": "Garmin",
+        "garmin_fit": "Garmin",
         "manual": "Handmatig",
     }
     src_lbl = src_labels.get((activity.source or "").lower(), activity.source or "Sync")

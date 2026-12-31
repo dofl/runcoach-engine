@@ -86,14 +86,14 @@ Decouples coaching logic from `bot/telegram_coach.py` so the Web UI, Telegram bo
 ### `web/` — Flask Blueprints, Waitress WSGI & Jinja2 Templates
 Replaces the former 1,400-line stdlib `BaseHTTPRequestHandler` (`do_POST` was 917 lines) with a clean Flask application factory and production Waitress WSGI server.
 
-- `web/app.py` — `create_app(service)` factory: registers all Blueprints, configures `MAX_CONTENT_LENGTH` (50 MB), enforces global CSRF `Origin`/`Referer` checks on **all** `POST` endpoints (`before_request`), and attaches security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, HSTS on HTTPS).
+- `web/app.py` — `create_app(service)` factory: registers all Blueprints, configures `MAX_CONTENT_LENGTH` (50 MB; the Garmin archive upload raises it to 500 MB for itself), enforces global CSRF `Origin`/`Referer` checks on **all** `POST` endpoints (`before_request`), and attaches security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, HSTS on HTTPS).
 - `web/state.py` — `WebAppState` (thread-safe locks, login/chat rate limits, OAuth state nonces, lazy `WebPushManager`) and request helpers (`current_user`, `can_access_athlete`, `check_csrf_origin`, `resolve_form_athlete`).
 - `web/server.py` — `run_server()` powered by `waitress.serve`, plus a Werkzeug-backed `RunCoachHTTPServer` compatibility wrapper for live-socket integration tests.
 - `web/routes/` — Domain Blueprints:
   - `auth.py` — `/login`, `/logout`, `/new-password`, `/actions/change_password`, and for the admin `/actions/user_password`
   - `views.py` — `/`, `/health`, `/sw.js`, `/static/*`, `/calendar/<athlete_id>/<token>.ics`, `/auth/strava/*`
   - `plan.py` — `/actions/recalc`, `/actions/sync`, `/actions/toggle_shadow`, `/actions/runner_name`, `/actions/user_delete` (the erasing lives in `deletion.py`), `/actions/move`, `/actions/easier`, `/actions/shorter`, `/actions/preferences`, `/actions/calendar_overrides`, `/actions/clear_overrides`, `/actions/external_sport`, `/actions/day_quick_edit`, `/actions/sport_break_*`, `/actions/activity_rpe`, `/actions/readiness`
-  - `integrations.py` — `/actions/import_strava_archive`, `/actions/strava_app`, `/actions/run_audit`, `/actions/weather_location`, `/actions/watch_profile`, `/actions/garmin_key`, `/actions/garmin_push`, `/actions/integrations`
+  - `integrations.py` — `/actions/import_strava_archive`, `/actions/import_garmin_archive`, `/actions/strava_app`, `/actions/run_audit`, `/actions/weather_location`, `/actions/watch_profile`, `/actions/garmin_key`, `/actions/garmin_push`, `/actions/integrations`
   - `api.py` — `/api/push/*`, `/api/notifications/*`, `/api/athletes/*`, `/api/activities/rpe`, `/api/external-sport/checkin`, `/api/coach/*`
   - `routes_api.py` — `/api/athletes/<id>/routes/*`, `/api/routes/generate`, `/api/routes/select`, `/api/routes/favorite`, `/api/routes/push` (GPX/TCX & optional RunGo)
 - `web/templating.py` & `web/templates/` — Jinja2 environment (`autoescape=True`) with `base.html`, `login.html`, `dashboard.html`, and `components/notifications_view.html`.

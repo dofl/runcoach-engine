@@ -58,3 +58,18 @@ Risks of the unofficial part:
 ## Pace targets on the watch
 
 Pace steps are sent as `pace.zone` targets in m/s, HR steps as heart-rate ranges in bpm, and open steps as `no.target`. Any Garmin watch that supports structured workouts shows them with target alerts.
+
+## Import the account archive
+
+Settings -> Importeren reads the ZIP from Garmin's "Export Your Data" page: every activity, without an API key.
+Code: `integrations/garmin_archive.py`.
+
+- Read: `DI-Connect-Fitness/*_summarizedActivities.json` (distance and elevation in cm, time in ms, start in epoch ms).
+  With route history switched on, also the GPS tracks from the FIT files in `DI-Connect-Uploaded-Files/*.zip`
+  (needs `fitdecode`). Those are linked by start time, because their file names don't contain the activity id.
+- Also accepted: loose `summarizedActivities.json` files, a `.fit` file or a ZIP of `.fit` files.
+- Known activities are never changed. Rows with an impossible distance, duration or date are skipped and counted; if
+  that is most of the file, nothing is imported.
+- Limits: 500 MB per upload, 32 MB per file inside, 4 GB unpacked, 50,000 entries per ZIP.
+- Uploads are buffered on disk, in `TMPDIR` or `/tmp`: allow about 1.5 GB for the largest upload, and don't put it on a
+  RAM disk. A reverse proxy may have a lower limit (nginx `client_max_body_size`, Cloudflare's plan limit).
