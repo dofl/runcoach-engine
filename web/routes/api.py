@@ -232,9 +232,9 @@ def api_activity_rpe():
         sore = 2 if tag in ("kuit", "knie", "pijntje") else 1
         svc.log_readiness(
             aid,
-            energy=3 if rpe_val < 9 else 2,
+            energy=svc.assumed_score(aid, 3 if rpe_val < 9 else 2),
             soreness=sore,
-            sleep_quality=3,
+            sleep_quality=svc.assumed_score(aid, 3),
             note=f"Post-run feedback: RPE {rpe_val}/10" + (f" ({tag})" if tag else ""),
             keep_complaints=True,
         )

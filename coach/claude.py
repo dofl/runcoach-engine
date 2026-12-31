@@ -156,6 +156,19 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
+def tools_for(has_watch: bool) -> list[dict[str, Any]]:
+    """With a watch the model may only pass on energy and sleep the athlete mentions, so they are not required."""
+    if not has_watch:
+        return TOOLS
+    tools = deepcopy(TOOLS)
+    schema = next(t for t in tools if t["name"] == "log_readiness")["input_schema"]
+    schema["required"] = ["soreness"]
+    only = "Alleen invullen als de atleet dit zelf zegt; anders weglaten, het horloge meet het."
+    schema["properties"]["energy"]["description"] += f". {only}"
+    schema["properties"]["sleep"]["description"] = f"1 slecht .. 5 goed. {only}"
+    return tools
+
+
 def check_arguments(tools: list[dict[str, Any]], name: str, args: Any, today: date) -> None:
     """Refuse a tool call that doesn't match its schema exactly; raises ValueError before anything is changed."""
     schema = next((t["input_schema"] for t in tools if t["name"] == name), None)
@@ -388,11 +401,14 @@ class AICoach:
             svc.recalculate_plan(athlete_id, fetch_weather=False, sync_external_calendar=False)
             return f"OK: standaard {count} runs per week."
         if name == "log_readiness":
+            def score(key: str) -> int | None:
+                return svc.assumed_score(athlete_id, 4) if args.get(key) is None else int(args[key])
+
             _, snap = svc.log_readiness(
                 athlete_id,
-                energy=int(args.get("energy", 4)),
+                energy=score("energy"),
                 soreness=int(args.get("soreness", 0)),
-                sleep_quality=int(args.get("sleep", 4)),
+                sleep_quality=score("sleep"),
                 sick=bool(args.get("sick", False)),
                 note=str(args.get("note") or "")[:300],
             )
@@ -427,12 +443,12 @@ class AICoach:
             raise CoachError("De AI-coach is niet gekoppeld.")
         return send(self.conn, self.settings, without_private_data(system), messages, tools)
 
-    def _use_tool(self, athlete_id: str, call: dict[str, Any], log_: "_ToolLog") -> dict[str, Any]:
+    def _use_tool(self, athlete_id: str, tools: list[dict[str, Any]], call: dict[str, Any], log_: "_ToolLog") -> dict[str, Any]:
         """Check and run one tool call. The result tells the model what really happened."""
         name, args, today = str(call.get("name") or ""), call.get("input"), date.today()
         changes = name != "get_plan"
         try:
-            check_arguments(TOOLS, name, args, today)
+            check_arguments(tools, name, args, today)
             if name == "move_workout":
                 day = date.fromisoformat(args["from_date"])
                 planned = self.service.db.list_planned_workouts(athlete_id, start_date=day, end_date=day)
@@ -470,10 +486,11 @@ class AICoach:
     def ask(self, athlete: Athlete, user_message: str) -> str:
         system = self._system_prompt(athlete)
         messages = self._history(athlete.athlete_id, user_message)
+        tools = tools_for(self.service.has_watch(athlete))
         did = _ToolLog()
         self.problem = ""
         try:
-            self._converse(athlete.athlete_id, system, messages, did)
+            self._converse(athlete.athlete_id, system, messages, tools, did)
         except Exception as exc:
             if not (did.done or did.unsure or did.texts):
                 raise
@@ -487,9 +504,11 @@ class AICoach:
         show = self.conn.service == "openrouter" or did.unsure or did.no_run or bool(self.problem)
         return text + did.report() if show else text
 
-    def _converse(self, athlete_id: str, system: str, messages: list[dict[str, Any]], did: "_ToolLog") -> None:
+    def _converse(
+        self, athlete_id: str, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]], did: "_ToolLog"
+    ) -> None:
         for _ in range(MAX_TOOL_ROUNDS):
-            resp = self._call(system, messages, TOOLS)
+            resp = self._call(system, messages, tools)
             content = resp.get("content") or []
             tool_uses = [b for b in content if b.get("type") == "tool_use"]
             did.add_text(content)
@@ -502,7 +521,7 @@ class AICoach:
             messages.append({"role": "assistant", "content": content})
             results = []
             for call in tool_uses:
-                result = self._use_tool(athlete_id, call, did)
+                result = self._use_tool(athlete_id, tools, call, did)
                 result["content"] = without_private_data(result["content"])
                 results.append({"type": "tool_result", "tool_use_id": call["id"], **result})
             messages.append({"role": "user", "content": results})

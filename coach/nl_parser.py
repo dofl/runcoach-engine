@@ -125,6 +125,22 @@ def _extract_target_date(low: str, today: date) -> date:
     return today
 
 
+def _stated_scores(low: str) -> dict[str, int]:
+    """Energy and sleep only as far as the athlete says something about them; nothing when it is a denial."""
+    if re.search(r"\b(?:niet|geen)\b", low):
+        return {}
+    said: dict[str, int] = {}
+    if re.search(r"\bmoe\b|uitgeput", low):
+        said["energy"] = 2
+    elif re.search(r"\bfris\b|topfit|uitgerust", low):
+        said["energy"] = 5
+    if re.search(r"slecht geslapen|weinig (?:slaap|geslapen)", low):
+        said["sleep_quality"] = 2
+    elif "goed geslapen" in low:
+        said["sleep_quality"] = 5
+    return said
+
+
 def parse_dutch_message(text: str, today: date | None = None) -> ParsedIntent:
     today = today or date.today()
     low = text.lower().strip()
@@ -132,7 +148,7 @@ def parse_dutch_message(text: str, today: date | None = None) -> ParsedIntent:
     if any(k in low for k in ("ziek", "koorts", "griep")):
         return ParsedIntent(
             "readiness",
-            {"energy": 1, "soreness": 1, "sleep_quality": 2, "sick": True, "note": text[:100]},
+            {"energy": 1, "soreness": 1, "sleep_quality": 2, "sick": True, "note": text[:100], "stated": _stated_scores(low)},
         )
     if (
         re.search(r"\b(?:blessure|pijn)\b", low)
@@ -140,22 +156,22 @@ def parse_dutch_message(text: str, today: date | None = None) -> ParsedIntent:
     ):
         return ParsedIntent(
             "readiness",
-            {"energy": 3, "soreness": 3, "sleep_quality": 4, "sick": False, "note": text[:100]},
+            {"energy": 3, "soreness": 3, "sleep_quality": 4, "sick": False, "note": text[:100], "stated": _stated_scores(low)},
         )
     if any(k in low for k in ("spierpijn", "stijf", "zware benen", "pijntje")):
         return ParsedIntent(
             "readiness",
-            {"energy": 3, "soreness": 2, "sleep_quality": 3, "sick": False, "note": text[:100]},
+            {"energy": 3, "soreness": 2, "sleep_quality": 3, "sick": False, "note": text[:100], "stated": _stated_scores(low)},
         )
     if re.search(r"\bmoe\b", low) or any(k in low for k in ("uitgeput", "slecht geslapen", "weinig slaap")):
         return ParsedIntent(
             "readiness",
-            {"energy": 2, "soreness": 1, "sleep_quality": 2, "sick": False, "note": text[:100]},
+            {"energy": 2, "soreness": 1, "sleep_quality": 2, "sick": False, "note": text[:100], "stated": _stated_scores(low)},
         )
     if re.search(r"\bfris\b", low) or any(k in low for k in ("topfit", "uitgerust", "goed geslapen", "voel me goed")):
         return ParsedIntent(
             "readiness",
-            {"energy": 5, "soreness": 0, "sleep_quality": 5, "sick": False, "note": text[:100]},
+            {"energy": 5, "soreness": 0, "sleep_quality": 5, "sick": False, "note": text[:100], "stated": _stated_scores(low)},
         )
 
     if any(k in low for k in ("vandaag", "wat loop ik", "welke training")) and not any(

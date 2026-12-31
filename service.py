@@ -417,6 +417,11 @@ class RunCoachService:
         """True when sleep and recovery come from a linked watch, so the athlete doesn't fill them in."""
         return bool(self.watch.readers(athlete))
 
+    def assumed_score(self, athlete_id: str, value: int) -> int | None:
+        """An energy or sleep score the athlete did not give himself: empty when a watch measures it."""
+        athlete = self.db.get_athlete(athlete_id)
+        return None if athlete and self.has_watch(athlete) else value
+
     def default_joint_partner(self, athlete_id: str) -> Athlete | None:
         """Return the default active joint-run partner for `athlete_id` (if another active athlete exists)."""
         for a in self.db.list_athletes(active_only=True):
@@ -812,26 +817,26 @@ class RunCoachService:
     def log_readiness(
         self,
         athlete_id: str,
-        energy: int = 4,
+        energy: int | None = 4,
         soreness: int = 0,
-        sleep_quality: int = 4,
+        sleep_quality: int | None = 4,
         sick: bool = False,
         note: str = "",
         checkin_date: date | None = None,
         keep_complaints: bool = False,
     ) -> tuple[list[PlannedWorkout], FitnessSnapshot]:
-        """``keep_complaints``: a remark about something else never cancels an earlier sick or pain report."""
+        """Energy or sleep None = not given. ``keep_complaints``: a remark about something else never cancels an earlier sick or pain report."""
         d = checkin_date or date.today()
         earlier = self.db.get_latest_readiness(athlete_id, d) if keep_complaints else None
-        if earlier and "auto wellness sync" not in earlier.note.lower():  # only what the athlete reported
+        if earlier and not earlier.is_automatic:
             soreness, sick = max(soreness, earlier.soreness), sick or earlier.sick
         self.db.upsert_readiness(
             ReadinessCheckin(
                 checkin_date=d,
                 athlete_id=athlete_id,
-                energy=max(1, min(5, energy)),
+                energy=None if energy is None else max(1, min(5, energy)),
                 soreness=max(0, min(3, soreness)),
-                sleep_quality=max(1, min(5, sleep_quality)),
+                sleep_quality=None if sleep_quality is None else max(1, min(5, sleep_quality)),
                 sick=sick,
                 note=note,
             )
