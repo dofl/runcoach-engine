@@ -32,6 +32,7 @@ from web.components import (
     render_workout_actions,
 )
 from web.components.route_card import render_route_box
+from web.components.warnings import render_warnings
 from web.icons import icon
 
 
@@ -46,6 +47,7 @@ def render_day_sheet_template(
     garmin_enabled: bool = False,
     joint_partner_name: str | None = None,
     is_joint_day: bool = False,
+    warnings: list[str] | None = None,
 ) -> str:
     """Render a <template id=...> containing the unified slide-over panel for date `d`."""
     aid = esc(athlete.athlete_id)
@@ -115,6 +117,7 @@ def render_day_sheet_template(
             f"<div class='stat-tile'><div class='stat-tile-lbl'>Afstand</div><div class='stat-tile-val tnum'>~{km:.1f} km</div></div>"
             f"<div class='stat-tile'><div class='stat-tile-lbl'>Belasting (schatting)</div><div class='stat-tile-val tnum'>{workout.estimated_load:.0f}</div></div>"
             f"</div>"
+            f"{render_warnings(warnings)}"
             f"{render_profile_bar(workout)}"
             f"{render_steps_list(workout)}"
             f"<div class='coach-box'><div class='coach-box-title'>Coach uitleg</div><p>{esc(workout.reasoning)}</p></div>"

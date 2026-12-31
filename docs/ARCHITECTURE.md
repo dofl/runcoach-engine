@@ -106,6 +106,7 @@ Replaces the former 1,400-line stdlib `BaseHTTPRequestHandler` (`do_POST` was 91
 - `digital_twin.py` — Critical Speed & D', archetype fitting, durability index, stateless RPE tolerance.
 - `wellness.py` — Biometric readiness (EWMA HRV for rMSSD & SDNN, 2-day RHR delta, acute vs. chronic sleep debt, illness detection).
 - `optimizer.py` & `planner.py` — 21-day Beam Search + Simulated Annealing trajectory optimizer, Nielsen 30d single-session spike cap, 5-day long-run spacing, Bosquet exponential taper, earned deload gating.
+- `jump.py` — Rule for a run much longer than the longest of the 30 days before it (more than 10%, about double): the warnings the athlete reads and the easy days around it.
 - `workouts.py`, `joint_run.py`, `external_sport.py`, `adherence.py`, `audit.py`.
 
 ### `tests/`, Tooling & CI

@@ -122,6 +122,10 @@ class CoachService:
             lines.append(f"🌤 {workout.weather_note}")
         return "\n".join(lines)
 
+    def warning_lines(self, athlete: Athlete, day: date) -> str:
+        """The warnings about the run on this day, to put above its description ("" when there are none)."""
+        return "".join(f"⚠️ {line}\n\n" for line in self.service.run_warnings(athlete.athlete_id).get(day, []))
+
     def format_week_overview(self, athlete: Athlete, start: date, detailed: bool = False) -> str:
         workouts = self.service.db.list_planned_workouts(
             athlete.athlete_id, start_date=start, end_date=start + timedelta(days=6)
@@ -219,7 +223,7 @@ class CoachService:
                 wd = WEEKDAY_SHORT_NL[WEEKDAY_CODES[nw.scheduled_date.weekday()]].capitalize()
                 nxt = f"\nVolgende: **{wd} {nw.scheduled_date.strftime('%d-%m')}** · {nw.title}"
             return CoachReply(text=f"🛋 Vandaag rustdag voor {athlete.name}.{nxt}", parse_markdown=True)
-        return CoachReply(text=self.format_workout_compact(w), parse_markdown=True, workout_for_keyboard=w)
+        return CoachReply(text=self.warning_lines(athlete, today) + self.format_workout_compact(w), parse_markdown=True, workout_for_keyboard=w)
 
     # --- Antigravity CLI bridge ---
 

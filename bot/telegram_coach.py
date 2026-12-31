@@ -520,7 +520,7 @@ class TelegramCoachBot:
                                 route_line_plain = f"\nRoute ({r_km:.1f} km) staat klaar: open RunCoach om direct te starten."
                     except Exception as r_exc:
                         self.service.db.log_sync("rungo_auto", "error", str(r_exc), athlete.athlete_id)
-                compact = self._format_workout_compact(w)
+                compact = self.coach.warning_lines(athlete, today) + self._format_workout_compact(w)
                 msg = f"🏃 **Goedemorgen {athlete.name} — vandaag op het programma**\n\n{compact}{route_line_md}"
                 plain = re.sub(r"\*\*(.+?)\*\*", r"\1", compact) + route_line_plain
                 if self._deliver_notification(

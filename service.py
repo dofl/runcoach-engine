@@ -14,6 +14,7 @@ from config import Settings, get_settings
 from db import Database
 from engine.external_sport import get_match_minutes_for_date
 from engine.joint_run import align_joint_workout_pair
+from engine.jump import SERIOUS, big_jumps, jump_warning, planned_references
 from engine.metrics import compute_activity_loads, compute_fitness_snapshot
 from engine.planner import generate_adaptive_plan
 from engine.wellness import analyze_wellness
@@ -26,6 +27,7 @@ from integrations.strava import StravaClient
 from integrations.weather import fetch_weather_forecast
 from routing import RouteService
 from models import (
+    RUN_SPORTS,
     WEEKDAY_CODES,
     Activity,
     Athlete,
@@ -291,6 +293,16 @@ class RunCoachService:
                     if old is None or (old.status == "planned" and old.total_duration_sec < ov.min_minutes * 60):
                         self.db.replace_future_plan(athlete_id, w.scheduled_date, w.scheduled_date, [w])
                         existing_cur_week = [x for x in existing_cur_week if x.scheduled_date != w.scheduled_date] + [w]
+                # The day after a big jump in duration follows the new plan too: rest, or what the athlete chose
+                jumps = big_jumps(self._run_minutes(activities), self._run_minutes(existing_cur_week), since=today - timedelta(days=1))
+                for d in (j + timedelta(days=1) for j in jumps):
+                    if d in my_joint_dates:  # aligned with the partner, who keeps it; run_warnings tells the athlete
+                        continue
+                    old = next((x for x in existing_cur_week if x.scheduled_date == d), None)
+                    new = [w for w in workouts if w.scheduled_date == d]
+                    if old and (not new or new[0].workout_type != old.workout_type):
+                        self.db.replace_future_plan(athlete_id, d, d, new)
+                        existing_cur_week = [x for x in existing_cur_week if x.scheduled_date != d] + new
                 future_only = [w for w in workouts if w.scheduled_date >= next_monday]
                 if next_monday <= end_date:
                     self.db.replace_future_plan(athlete_id, next_monday, end_date, future_only)
@@ -375,6 +387,47 @@ class RunCoachService:
         if (self.get_snapshot(athlete_id).wellness_summary or {}).get("illness_warning"):
             return "je lichaam laat tekenen zien van onvoldoende herstel (ademhaling en hartslag)"
         return ""
+
+    @staticmethod
+    def _run_minutes(items: list[Activity] | list[PlannedWorkout]) -> list[tuple[date, float]]:
+        """(date, minutes) of finished runs or planned training runs, for the jump rule in engine/jump.py."""
+        return [
+            (x.run_date, x.moving_time_sec / 60.0) if isinstance(x, Activity) else (x.scheduled_date, float(x.total_duration_sec // 60))
+            for x in items
+            if (x.sport_type.lower() in RUN_SPORTS if isinstance(x, Activity) else x.status == "planned" and x.workout_type != "RACE")
+        ]
+
+    def run_warnings(self, athlete_id: str) -> dict[date, list[str]]:
+        """What the athlete should know about each planned run, most serious first: poor recovery, then a jump in duration."""
+        today = date.today()
+        planned = self._run_minutes(self.db.list_planned_workouts(athlete_id, start_date=today))
+        done = self._run_minutes(self.db.list_activities(athlete_id, since=today - timedelta(days=30)))
+        chosen = self.db.list_day_overrides(athlete_id, today, today + timedelta(days=1))
+        longest = planned_references(done, planned)
+        # A joint run the day after a big jump is not eased automatically (the partner has it too), so say so
+        after_jump = {j + timedelta(days=1) for j in big_jumps(done, planned, since=today - timedelta(days=1))}
+        joint_hard = {
+            w.scheduled_date
+            for w in self.db.list_planned_workouts(athlete_id, start_date=today)
+            if w.scheduled_date in after_jump
+            and w.status == "planned"
+            and w.workout_type not in ("RECOVERY_RUN", "RACE")
+            and self.db.get_joint_partner_for_date(athlete_id, w.scheduled_date)
+        }
+        found: dict[date, list[str]] = {}
+        for d, minutes in planned:
+            cause = self.rest_cause(athlete_id, d) if d in chosen else ""
+            recovery = f"{SERIOUS}{cause}. Inkorten of overslaan is verstandig." if cause else ""
+            jump = jump_warning(int(minutes), longest[d])
+            after = (
+                f"{SERIOUS}dit is de dag na een heel lange run. Rust of loop alleen heel rustig; "
+                "de training om samen te lopen is niet vanzelf lichter gemaakt."
+                if d in joint_hard
+                else ""
+            )
+            if recovery or jump or after:
+                found[d] = [x for x in (recovery, after, jump) if x]
+        return found
 
     def unplanned_reason(self, athlete_id: str, target_date: date) -> str:
         """Why a day saved as 'Wel lopen' has no (or a too short) workout; empty when it is planned as asked."""

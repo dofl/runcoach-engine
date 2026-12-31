@@ -50,6 +50,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full layer diagram, mod
 - `engine/wellness.py` — Biometric readiness & recovery model (EWMA HRV supporting both rMSSD & Apple Watch SDNN, 2-day RHR delta, acute vs. chronic sleep debt, alcohol-rebound vs. illness differentiation).
 - `engine/external_sport.py` — Concurrent sport load modeling (e.g., Sunday amateur football: MD-1 / MD+1 / MD+2 recovery protection, seasonal breaks).
 - `engine/optimizer.py` — 2-phase Beam Search + Simulated Annealing 21-day trajectory optimizer with 6-part multi-objective scoring, Nielsen 30d single-session spike guardrail, 5-day minimum spacing between `LONG_RUN`s, and Bosquet exponential taper.
+- `engine/jump.py` — One rule for a run that is much longer than the recent ones: warning text and easy days around it.
 - `engine/planner.py` — Macro periodization (base/build/peak/taper/deload), weekly target minutes, and coach rationale generation.
 - `engine/workouts.py` — Structured workout builder (Easy, Economy, Long Run, Strides, Progression, Norwegian Sub-Threshold Cruise, Threshold/VO2max Intervals, 6-min Assessment).
 - `engine/joint_run.py` — Joint Run ("Samenloopdag") post-processor aligning two runners step-for-step with load-compensated solo continuation for the faster runner.
