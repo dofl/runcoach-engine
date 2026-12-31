@@ -56,7 +56,16 @@ docker compose cp web:/app/data/backup.db ./runcoach-backup.db
 ## Reverse proxy / HTTPS
 
 - Set `RUNCOACH_PUBLIC_BASE_URL=https://your.host`. It is used for ICS links, the Strava OAuth callback, and the cookie `Secure` flag.
-- The proxy should send `X-Forwarded-Proto` and `X-Forwarded-For`. The login rate limiter keys on `X-Forwarded-For`.
+- The proxy should send `X-Forwarded-Proto` and `X-Forwarded-For`.
+- Wrong passwords are limited per visitor address (10 per 10 minutes). RunCoach takes the **last** `X-Forwarded-For`
+  entry (the one your proxy added), and only when the connection comes from a private or local address.
+  Otherwise it uses the address of the connection itself.
+- Behind **Cloudflare**, set `RUNCOACH_CLIENT_IP_HEADER=CF-Connecting-IP`. Without it, visitors can share one
+  Cloudflare address (when Cloudflare connects to RunCoach itself or to another proxy in front of it; a Cloudflare
+  Tunnel straight to RunCoach is fine), so a stranger's wrong passwords can block your login for up to 10 minutes. Set it only when RunCoach cannot be reached around Cloudflare.
+- Two proxies behind each other, or a proxy with a public address: set `RUNCOACH_CLIENT_IP_HEADER` to a header
+  that your proxy overwrites with the visitor's address (for example `X-Real-IP`).
+- A username with 30 wrong passwords in 10 minutes gets only 3 tries per address. It is never closed completely.
 - Web Push (PWA notifications) only works over HTTPS.
 
 ## Updating

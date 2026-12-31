@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import threading
 from collections import defaultdict
 from pathlib import Path
@@ -12,6 +13,11 @@ from flask import Response, current_app, make_response, redirect, request
 from service import RunCoachService
 
 SESSION_COOKIE = "rc_session"
+LOGIN_WINDOW_SEC = 600
+LOGIN_MAX_PER_IP = 10
+LOGIN_USERNAME_BUSY = 30  # failures for one username, from all addresses together
+LOGIN_MAX_PER_IP_WHEN_BUSY = 3
+LOGIN_MAX_TRACKED = 500
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_FILES: dict[str, str] = {
     "app.css": "text/css; charset=utf-8",
@@ -34,7 +40,8 @@ class WebAppState:
     def __init__(self, service: RunCoachService):
         self.service = service
         self.state_lock = threading.Lock()
-        self.failed_logins: dict[str, list[float]] = defaultdict(list)
+        self.failed_logins: dict[str, list[float]] = {}  # per client address
+        self.failed_usernames: dict[str, list[float]] = {}
         self.chat_rate_limits: dict[str, list[float]] = defaultdict(list)
         self.oauth_states: dict[str, tuple[str, float]] = {}  # nonce -> (athlete_id, expires_ts)
         self._web_push = None
@@ -60,10 +67,36 @@ def get_service() -> RunCoachService:
 
 
 def client_ip() -> str:
-    cf_ip = request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For")
-    if cf_ip:
-        return cf_ip.split(",")[0].strip()
-    return request.remote_addr or "127.0.0.1"
+    """The client's address. Only take from headers what a proxy wrote: the client can send anything itself."""
+    header = get_service().settings.client_ip_header
+    if header:
+        value = request.headers.get(header, "").split(",")[-1].strip()
+        if value:
+            return value
+    peer = request.remote_addr or "127.0.0.1"
+    try:
+        behind_proxy = ipaddress.ip_address(peer).is_private
+    except ValueError:
+        behind_proxy = False
+    # The last entry is the one the nearest proxy added. A client with a public address is not our proxy.
+    forwarded = request.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
+    return forwarded if behind_proxy and forwarded else peer
+
+
+def recent_failures(failures: dict[str, list[float]], key: str, now: float) -> int:
+    return sum(now - t < LOGIN_WINDOW_SEC for t in failures.get(key, ()))
+
+
+def add_failure(failures: dict[str, list[float]], key: str, now: float) -> None:
+    """Count a failed login, in bounded memory."""
+    recent = [t for t in failures.get(key, ()) if now - t < LOGIN_WINDOW_SEC]
+    failures[key] = [*recent, now][-LOGIN_USERNAME_BUSY:]
+    if len(failures) <= LOGIN_MAX_TRACKED:
+        return
+    for old in [k for k, times in failures.items() if now - times[-1] >= LOGIN_WINDOW_SEC]:
+        del failures[old]
+    while len(failures) > LOGIN_MAX_TRACKED:  # drop the fewest failures first, so flooding resets no limit
+        del failures[min((k for k in failures if k != key), key=lambda k: (len(failures[k]), failures[k][-1]))]
 
 
 def is_https() -> bool:

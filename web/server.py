@@ -54,7 +54,8 @@ def run_server(settings: Settings | None = None) -> None:
     svc = RunCoachService(settings=cfg)
     app = create_app(svc)
     log.info("RunCoach web server listening on http://%s:%s", cfg.web_host, cfg.web_port)
-    serve(app, host=cfg.web_host, port=cfg.web_port, threads=8)
+    # Waitress would otherwise drop X-Forwarded-For and -Proto; see web.state.client_ip for when they count
+    serve(app, host=cfg.web_host, port=cfg.web_port, threads=8, clear_untrusted_proxy_headers=False)
 
 
 __all__ = [

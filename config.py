@@ -113,6 +113,8 @@ class Settings:
     vapid_subject: str = "mailto:runcoach@example.com"
     default_athlete: str = "runner_b"
     login_quick_users: tuple[tuple[str, str], ...] = ()
+    # Header in which a trusted proxy puts the client's address ("" = last X-Forwarded-For entry)
+    client_ip_header: str = ""
     tg_notify_bin: str = ""
     overpass_url: str = "https://overpass-api.de/api/interpreter"
     tile_url: str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -258,6 +260,7 @@ def get_settings() -> Settings:
         default_athlete=os.environ.get("RUNCOACH_DEFAULT_ATHLETE", "runner_b").strip().lower()
         or "runner_b",
         login_quick_users=quick_users,
+        client_ip_header=os.environ.get("RUNCOACH_CLIENT_IP_HEADER", "").strip(),
         tg_notify_bin=os.environ.get(
             "RUNCOACH_TG_NOTIFY_BIN", str(Path.home() / ".local" / "bin" / "tg-notify")
         ).strip(),
