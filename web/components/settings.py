@@ -1,4 +1,4 @@
-"""Instellingen: a menu with one page per subject (training, routes, watch, calendar, weather, services, account, admin)."""
+"""Instellingen: a menu with one page per subject (training, routes, watch, calendar, weather, services, notifications, account, admin)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from engine.audit import load_latest_audit
 from models import Athlete
 from service import MAX_NAME_LENGTH, RunCoachService
 from web.components import esc
+from web.components.notifications_view import render_push_card
 from web.components.planning import render_training_settings
 from web.components.system_status import render_system_status
 from web.icons import icon
@@ -139,6 +140,8 @@ def render_settings_view(
     intervals_ok: bool,
     ics_url: str,
     webcal_url: str,
+    push_subs: list[dict],
+    vapid_public_key: str,
     section: str = "",
 ) -> str:
     aid = esc(athlete.athlete_id)
@@ -553,7 +556,7 @@ def render_settings_view(
         <div class="card-head">
           <div>
             <h2 class="card-title">Telegram</h2>
-            <p class="card-sub">Ontvang herinneringen en chat met de coach via Telegram.</p>
+            <p class="card-sub">Ontvang herinneringen en chat met de coach via Telegram. Staat push aan (zie <a data-set-section="notifications" href="/?athlete={aid}&amp;tab=settings&amp;section=notifications">Meldingen</a>), dan komen de herinneringen als pushmelding.</p>
           </div>
         </div>
         <form method="post" action="/actions/integrations">
@@ -615,12 +618,20 @@ def render_settings_view(
 
     goal_names = {"general_fitness": "Conditie", "5k": "5 km", "10k": "10 km", "half_marathon": "Halve marathon", "marathon": "Marathon"}
     services_on = [n for n, on in (("AI-coach", coach_conn), ("Intervals.icu", intervals_ok), ("Telegram", athlete.telegram_chat_id), ("Strava", service.strava.configured)) if on]
+    if athlete.shadow_mode:
+        push_state = "Gepauzeerd"
+    elif push_subs:
+        push_state = f"Aan op {len(push_subs)} {'apparaat' if len(push_subs) == 1 else 'apparaten'}"
+    else:
+        push_state = "Pushmeldingen uit"
     # (key, icon, title, current state, page)
     pages = [
         ("training", "runner", "Training", f"{prefs.runs_per_week}× per week · {goal_names.get(prefs.goal.goal_type, prefs.goal.goal_type)}",
          render_training_settings(athlete)),
         ("routes", "map_pin", "Routes", ROUTE_STYLES.get(prefs.route_style, "").split(":")[0], routes_page),
         ("watch", "watch", "Horloge", f"{athlete.watch_model} · {'gekoppeld' if push_provider else 'niet gekoppeld'}", watch_page),
+        ("notifications", "bell", "Meldingen", push_state,
+         render_push_card(athlete, push_subs, vapid_public_key, can_resume=push_provider is not None)),
         ("calendar", "calendar", "Agenda", "Trainingen in je agenda-app", calendar_page),
         ("weather", "sun", "Weer", athlete.weather_location or "Standaardlocatie", weather_page),
         ("services", "cloud", "Koppelingen", ", ".join(services_on) or "Intervals.icu, Telegram", services_page),

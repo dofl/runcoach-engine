@@ -291,10 +291,6 @@ def render_dashboard(
         athlete, snap, series, weekly_bars=weekly_bars, wellness_days=wellness_days
     )
     training_log_html = render_training_log_view(athlete, snap, recent_runs, adherence_map=adherence_map)
-    settings_html = render_settings_view(
-        service, athlete, session_user, is_admin, intervals_ok, ics_url, webcal_url, section=section
-    )
-
     from integrations.web_push import WebPushManager
 
     wp = WebPushManager(
@@ -311,12 +307,10 @@ def render_dashboard(
     else:
         unread_notifs = service.db.count_unread_notifications(athlete.athlete_id)
 
-    notifications_html = render_notifications_view(
-        athlete=athlete,
-        messages=coach_msgs,
-        notifications=app_notifs,
-        sub_count=len(push_subs),
-        vapid_public_key=wp.public_key_b64url,
+    notifications_html = render_notifications_view(athlete=athlete, messages=coach_msgs, notifications=app_notifs)
+    settings_html = render_settings_view(
+        service, athlete, session_user, is_admin, intervals_ok, ics_url, webcal_url,
+        push_subs=push_subs, vapid_public_key=wp.public_key_b64url, section=section,
     )
 
     valid_tabs = {"plan", "schedule", "analytics", "recovery", "notifications", "settings"}

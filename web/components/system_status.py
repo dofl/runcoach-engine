@@ -59,7 +59,7 @@ _ADVICE = {
     ("calendar", "gone"): "Deze link geeft geen agenda of is niet bereikbaar: controleer hem bij Instellingen, Agenda.",
     "auth": "De dienst weigert de toegang: kijk de instellingen na.",
     "keys": "De sleutels voor meldingen ontbreken of kloppen niet: zet ze terug uit een back-up.",
-    "subscription": "Zet meldingen op dit apparaat uit en weer aan op het tabblad Coach & Meldingen.",
+    "subscription": "Zet meldingen op dit apparaat uit en weer aan bij Instellingen, Meldingen.",
     "library": "De server mist een onderdeel om naar het horloge te sturen: installeer de app opnieuw.",
     "broken": "De database is beschadigd: zet een back-up terug.",
     "full": "De schijf is bijna vol: maak nu ruimte vrij op de server.",

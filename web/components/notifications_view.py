@@ -1,7 +1,8 @@
-"""Meldingen & Coach Chat view (Jinja2 template-backed)."""
+"""Coach Chat & inbox view, and the push card of Instellingen → Meldingen (Jinja2 template-backed)."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 from models import Athlete
@@ -20,8 +21,6 @@ def render_notifications_view(
     athlete: Athlete,
     messages: list[dict],
     notifications: list[dict],
-    sub_count: int,
-    vapid_public_key: str,
 ) -> str:
     formatted_msgs = [
         {
@@ -49,6 +48,15 @@ def render_notifications_view(
         athlete=athlete,
         messages=formatted_msgs,
         notifications=formatted_notifs,
-        sub_count=sub_count,
+    )
+
+
+def render_push_card(athlete: Athlete, subscriptions: list[dict], vapid_public_key: str, can_resume: bool) -> str:
+    """`subscriptions` become hashes, so the page can tell whether this device is one of them."""
+    return render_template_str(
+        "components/push_card.html",
+        athlete=athlete,
+        sub_hashes=[hashlib.sha256(s["endpoint"].encode()).hexdigest() for s in subscriptions],
         vapid_public_key=vapid_public_key,
+        can_resume=can_resume,
     )
