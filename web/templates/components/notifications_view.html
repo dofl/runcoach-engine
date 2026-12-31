@@ -60,6 +60,14 @@
           <div class="notif-content">
             <div class="notif-head"><strong>{{ n.title }}</strong><span class="notif-ts">{{ n.ts }}</span></div>
             <div class="notif-body">{{ n.body_html|safe }}</div>
+            {% if n.cancel_date %}
+            <form method="post" action="/actions/cancel_joint" style="margin:8px 0 0">
+              <input type="hidden" name="athlete_id" value="{{ athlete.athlete_id }}">
+              <input type="hidden" name="target_date" value="{{ n.cancel_date }}">
+              <input type="hidden" name="return_tab" value="notifications">
+              <button type="submit" class="btn btn-danger-soft btn-sm">Afzeggen</button>
+            </form>
+            {% endif %}
           </div>
         </div>
         {% endfor %}

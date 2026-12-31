@@ -50,11 +50,18 @@ BUCKET_META = {
 
 # What the pause button (athlete.shadow_mode) stops and what goes on
 PAUSE_STOPS = "trainingen en de avondroute naar je horloge, en de meldingen 's ochtends, elke week en na een run"
-PAUSE_GOES_ON = (
+_GOES_ON = (
     "Runs en slaap ophalen en je schema berekenen gaan door. Wat al op je horloge staat, blijft staan. "
     "Een route die je zelf verstuurt of wisselt, kan nog wel worden verstuurd."
 )
-PAUSE_HELP = f"Dit staat stil: {PAUSE_STOPS}. {PAUSE_GOES_ON}"
+
+
+def pause_goes_on(has_partner: bool) -> str:
+    return _GOES_ON + (" Een melding over samen hardlopen krijg je ook." if has_partner else "")
+
+
+def pause_help(has_partner: bool) -> str:
+    return f"Dit staat stil: {PAUSE_STOPS}. {pause_goes_on(has_partner)}"
 
 
 def esc(val: object) -> str:

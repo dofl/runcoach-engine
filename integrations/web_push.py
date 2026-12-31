@@ -155,14 +155,16 @@ class WebPushManager:
         kind: str = "info",
         url: str = "/?tab=notifications",
         urgency: str | None = None,
+        store: bool = True,
     ) -> dict[str, int]:
         """Store notification in inbox and push to all registered subscriptions (Android, desktop, iOS).
 
         Time-sensitive kinds use RFC 8030 ``Urgency: high`` so Android (FCM) delivers them while the phone
         is in Doze instead of batching them until the next maintenance window.
         """
-        urgency = urgency or ("high" if kind in ("test", "morning", "run") else "normal")
-        self.db.add_notification(athlete_id, title=title, body=body, kind=kind, url=url)
+        urgency = urgency or ("high" if kind in ("test", "morning", "run", "joint") else "normal")
+        if store:
+            self.db.add_notification(athlete_id, title=title, body=body, kind=kind, url=url)
         subs = self.db.list_push_subscriptions(athlete_id)
         sent = 0
         failed = 0

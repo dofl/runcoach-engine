@@ -31,7 +31,7 @@ def render_notifications_view(
         for m in messages
     ]
 
-    kind_icons = {"morning": "🏃", "weekly": "📅", "run": "⭐", "test": "🔔", "info": "💬"}
+    kind_icons = {"morning": "🏃", "weekly": "📅", "run": "⭐", "test": "🔔", "info": "💬", "joint": "🤝"}
     formatted_notifs = [
         {
             "icon": kind_icons.get(str(n.get("kind") or "info"), "🔔"),
@@ -39,6 +39,7 @@ def render_notifications_view(
             "body_html": _format_chat_html(str(n.get("body") or "")),
             "ts": str(n.get("created_at") or "")[:16].replace("T", " "),
             "unread": not n.get("is_read"),
+            "cancel_date": n.get("cancel_date"),
         }
         for n in notifications
     ]

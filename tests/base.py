@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -57,6 +58,10 @@ class RunCoachTestCase(unittest.TestCase):
         self.service = RunCoachService(db=self.db, settings=self.settings)
 
     def tearDown(self) -> None:
+        # A joint run notice is sent from its own thread: let it finish before its database is removed
+        for thread in threading.enumerate():
+            if getattr(getattr(thread, "_target", None), "__name__", "") == "_deliver_joint_notice":
+                thread.join(timeout=30)
         self._tmp.cleanup()
 
     def _seed_history(self, athlete_id: str, as_of: date, weeks: int = 4) -> None:

@@ -234,6 +234,15 @@ CREATE TABLE IF NOT EXISTS deleted_athletes (
     athlete_id TEXT PRIMARY KEY
 );
 
+-- What a joint run replaced on a runner's day, so cancelling can put it back
+CREATE TABLE IF NOT EXISTS joint_run_priors (
+    run_date TEXT NOT NULL,
+    athlete_id TEXT NOT NULL,
+    prior_json TEXT NOT NULL,
+    PRIMARY KEY (run_date, athlete_id),
+    FOREIGN KEY (athlete_id) REFERENCES athletes(athlete_id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS push_subscriptions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     athlete_id TEXT NOT NULL,

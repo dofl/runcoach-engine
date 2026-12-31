@@ -27,6 +27,7 @@ from integrations.watch_providers import WatchSync, garmin_connect_provider, int
 from integrations.intervals_icu import IntervalsClient
 from integrations.strava import StravaClient
 from integrations.weather import fetch_weather_forecast
+from joint_notice import JointNoticeMixin
 from routing import RouteService
 from models import (
     RUN_SPORTS,
@@ -61,7 +62,7 @@ def _replace_name(item: PlannedWorkout | WorkoutStep, old: str, new: str) -> Non
         _replace_name(step, old, new)
 
 
-class RunCoachService(DeletionMixin):
+class RunCoachService(DeletionMixin, JointNoticeMixin):
     def __init__(self, db: Database | None = None, settings: Settings | None = None):
         self.settings = settings or get_settings()
         self.db = db or Database(self.settings.db_path)
@@ -557,14 +558,6 @@ class RunCoachService(DeletionMixin):
                     self.db.upsert_planned_workout(w)
         return name
 
-    def _end_joint(self, day: date, athlete_id: str, partner_id: str) -> None:
-        """Remove the joint run of these two and the day choices it made."""
-        self.db.delete_joint_run_day(day, athlete_id)
-        for aid in (athlete_id, partner_id):
-            ov = self.db.list_day_overrides(aid, day, day).get(day)
-            if ov and ov.source == "joint":
-                self.db.delete_day_override(aid, day)
-
     def set_joint_run_day(
         self,
         athlete_id: str,
@@ -576,6 +569,19 @@ class RunCoachService(DeletionMixin):
         push_to_watch: bool | None = None,
     ) -> tuple[PlannedWorkout | None, PlannedWorkout | None]:
         """Enable or disable a Joint Run ("Samenloopdag") on target_date and synchronize both athletes."""
+        with self.joint_notice(target_date, athlete_id):
+            return self._set_joint_run_day(athlete_id, partner_id, target_date, enabled, as_of, fetch_weather, push_to_watch)
+
+    def _set_joint_run_day(
+        self,
+        athlete_id: str,
+        partner_id: str,
+        target_date: date,
+        enabled: bool,
+        as_of: date | None,
+        fetch_weather: bool,
+        push_to_watch: bool | None,
+    ) -> tuple[PlannedWorkout | None, PlannedWorkout | None]:
         today = as_of or date.today()
         a_obj = self.db.get_athlete(athlete_id)
         p_obj = self.db.get_athlete(partner_id)
@@ -591,6 +597,8 @@ class RunCoachService(DeletionMixin):
             if current and current != partner_id:
                 previous = current
                 self._end_joint(target_date, athlete_id, previous)
+            if current != partner_id:
+                self.db.delete_joint_priors(target_date, (athlete_id, partner_id))
             self.db.set_joint_run_day(target_date, athlete_id, partner_id)
             for ath, other in ((a_obj, p_obj), (p_obj, a_obj)):
                 # If this date had a recurring football match, clear match override so joint run is scheduled
@@ -744,6 +752,12 @@ class RunCoachService(DeletionMixin):
     def move_workout(
         self, athlete_id: str, from_date: date, to_date: date, reason: str = "Verplaatst"
     ) -> list[PlannedWorkout]:
+        with self.joint_notice(from_date, athlete_id), self.joint_notice(to_date, athlete_id):
+            return self._move_workout(athlete_id, from_date, to_date, reason)
+
+    def _move_workout(
+        self, athlete_id: str, from_date: date, to_date: date, reason: str = "Verplaatst"
+    ) -> list[PlannedWorkout]:
         broken_partner = self._clear_joint_if_broken(athlete_id, from_date)
         # What the athlete set for the target day (minimum, maximum, kind of run) belongs to that day and stays
         target = self.db.list_day_overrides(athlete_id, to_date, to_date).get(to_date)
@@ -785,6 +799,12 @@ class RunCoachService(DeletionMixin):
     def block_day(
         self, athlete_id: str, target_date: date, reason: str = "Geblokkeerd door gebruiker"
     ) -> list[PlannedWorkout]:
+        with self.joint_notice(target_date, athlete_id):
+            return self._block_day(athlete_id, target_date, reason)
+
+    def _block_day(
+        self, athlete_id: str, target_date: date, reason: str = "Geblokkeerd door gebruiker"
+    ) -> list[PlannedWorkout]:
         broken_partner = self._clear_joint_if_broken(athlete_id, target_date)
         self.db.upsert_day_override(
             DayOverride(
@@ -811,6 +831,12 @@ class RunCoachService(DeletionMixin):
     def set_day_max_minutes(
         self, athlete_id: str, target_date: date, max_minutes: int, reason: str = "Tijdslimiet"
     ) -> list[PlannedWorkout]:
+        with self.joint_notice(target_date, athlete_id):
+            return self._set_day_max_minutes(athlete_id, target_date, max_minutes, reason)
+
+    def _set_day_max_minutes(
+        self, athlete_id: str, target_date: date, max_minutes: int, reason: str = "Tijdslimiet"
+    ) -> list[PlannedWorkout]:
         cap = max(15, min(180, max_minutes))
         old = self.db.list_day_overrides(athlete_id, target_date, target_date).get(target_date)
         self.db.upsert_day_override(
@@ -833,6 +859,12 @@ class RunCoachService(DeletionMixin):
         return workouts
 
     def make_day_easier(
+        self, athlete_id: str, target_date: date, reason: str = "Lichter op verzoek"
+    ) -> list[PlannedWorkout]:
+        with self.joint_notice(target_date, athlete_id):
+            return self._make_day_easier(athlete_id, target_date, reason)
+
+    def _make_day_easier(
         self, athlete_id: str, target_date: date, reason: str = "Lichter op verzoek"
     ) -> list[PlannedWorkout]:
         athlete = self.db.get_athlete(athlete_id)

@@ -202,6 +202,17 @@ def render_day_sheet_template(
     )
 
 
+    cancel_joint_btn = (
+        f"<form method='post' action='/actions/cancel_joint' style='margin:0 0 8px'>"
+        f"<input type='hidden' name='athlete_id' value='{aid}'>"
+        f"<input type='hidden' name='target_date' value='{d_iso}'>"
+        f"<input type='hidden' name='return_tab' value='plan' data-sync-tab>"
+        f"<button class='btn btn-danger-soft btn-sm' style='width:100%' type='submit'>Samen hardlopen afzeggen</button>"
+        f"</form>"
+        if is_joint_day and joint_partner_name and d >= date.today()
+        else ""
+    )
+
     settings_form = (
         f"<div class='sheet-divider'>"
         f"<div class='sheet-sec-title'>Specifieke instellingen voor deze dag</div>"
@@ -233,6 +244,7 @@ def render_day_sheet_template(
         f"{football_controls}"
         f"<button class='btn btn-primary btn-block' type='submit' style='margin-top:16px'>Opslaan &amp; schema herberekenen</button>"
         f"</form>"
+        f"{cancel_joint_btn}"
         f"{reset_btn}"
         f"</div>"
     )
