@@ -19,7 +19,7 @@ chmod 600 config/env
 .venv/bin/python cli.py web
 ```
 
-On first start, `db.py` creates `data/runcoach.db` and seeds `runner_a` (admin) and `runner_b`. If passwords weren't set via env vars, randomly generated credentials are written to `data/initial_credentials.txt` (`chmod 600`). You can also set passwords at any time with:
+On first start, `db.py` creates `data/runcoach.db` and seeds `runner_a` (admin) and `runner_b`. If passwords weren't set via env vars, randomly generated credentials are written to `data/initial_credentials.txt` (`chmod 600`). The admin can give another user a one-time password at Settings > Beheer; it works for 7 days and must be replaced at the next login. You can also set passwords at any time with:
 
 ```bash
 .venv/bin/python cli.py set-password runner_a <password>

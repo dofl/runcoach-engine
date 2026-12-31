@@ -1,11 +1,15 @@
-"""Authentication & account routes (/login, /logout, /actions/change_password)."""
+"""Authentication & account routes (/login, /logout, own password, and user management by the admin)."""
 
 from __future__ import annotations
 
+import secrets
 import time
+from urllib.parse import quote_plus
 
 from flask import Blueprint, Response, request
 
+from db import verify_password
+from db.auth import TEMPORARY_PASSWORD_DAYS
 from web.state import (
     LOGIN_MAX_PER_IP,
     LOGIN_MAX_PER_IP_WHEN_BUSY,
@@ -22,9 +26,19 @@ from web.state import (
     resolve_form_athlete,
     see_other,
 )
+from web.templating import render_template_str
 from web.ui import render_login_page
 
 auth_bp = Blueprint("auth", __name__)
+
+MIN_PASSWORD_LENGTH = 8
+_GONE = "Deze gebruiker bestaat niet meer. Ververs de pagina."
+
+
+def _password_page(**context) -> Response:
+    resp = Response(render_template_str("password.html", min_length=MIN_PASSWORD_LENGTH, **context), mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])
@@ -63,7 +77,12 @@ def login():
     if athlete and not athlete.active:
         return see_other("/login?err=Dit+account+staat+uit.+Vraag+de+beheerder+om+het+aan+te+zetten.")
 
-    sess_tok = svc.db.create_session(username, ttl_days=30)
+    if user["expired"]:
+        return see_other("/login?err=Dit+wachtwoord+is+verlopen.+Vraag+de+beheerder+om+een+nieuw+wachtwoord.")
+
+    sess_tok = svc.db.create_session(username, ttl_days=30, password_hash=user["password_hash"])
+    if not sess_tok:  # the admin changed this login at the same moment
+        return see_other("/login?err=Ongeldige+gebruikersnaam+of+wachtwoord.")
     svc.db.delete_session(get_session_token())  # this browser's previous session ends
     resp = see_other(f"/?athlete={user['athlete_id']}")
     resp.set_cookie(
@@ -108,10 +127,85 @@ def change_password():
     svc = get_service()
     cur_pw = request.form.get("current_password") or ""
     new_pw = request.form.get("new_password") or ""
-    if len(new_pw) < 8:
+    if len(new_pw) < MIN_PASSWORD_LENGTH:
         return see_other(f"/?athlete={aid}&tab=settings&msg=Nieuw+wachtwoord+moet+minimaal+8+tekens+zijn.")
-    if not svc.db.authenticate_user(user["username"], cur_pw):
+    account = svc.db.authenticate_user(user["username"], cur_pw)
+    if not account or not svc.db.change_password(account, new_pw, keep_session=get_session_token()):
         return see_other(f"/?athlete={aid}&tab=settings&msg=Huidig+wachtwoord+klopt+niet.")
-    svc.db.upsert_user(user["username"], user["athlete_id"], new_pw, is_admin=user["is_admin"])
-    svc.db.delete_user_sessions(user["username"], except_token=get_session_token())
     return see_other(f"/?athlete={aid}&tab=settings&msg=Wachtwoord+succesvol+gewijzigd!")
+
+
+@auth_bp.route("/new-password", methods=["GET", "POST"])
+def new_password():
+    """Replace a password given by the admin. Nothing else works until this is done (see web/app.py)."""
+    user = current_user()
+    if not user:
+        return see_other("/login")
+    if not user["must_change_password"]:
+        return see_other("/")
+    if request.method != "POST":  # also HEAD
+        return _password_page(username=user["username"])
+
+    svc = get_service()
+    new_pw = request.form.get("new_password") or ""
+    account = svc.db.get_user(user["username"])
+    error = ""
+    if len(new_pw) < MIN_PASSWORD_LENGTH:
+        error = f"Je wachtwoord moet minimaal {MIN_PASSWORD_LENGTH} tekens hebben."
+    elif new_pw != request.form.get("repeat_password"):
+        error = "De twee wachtwoorden zijn niet gelijk."
+    elif account and verify_password(new_pw, account["password_hash"]):
+        error = "Dit is het wachtwoord dat je kreeg. Kies een ander wachtwoord."
+    if error:
+        return _password_page(username=user["username"], error_msg=error)
+    if not account or not svc.db.change_password(account, new_pw, keep_session=get_session_token()):
+        return see_other("/login")  # the admin changed this login at the same moment
+    return see_other(f"/?athlete={user['athlete_id']}&tab=plan&msg=Je+eigen+wachtwoord+is+opgeslagen.")
+
+
+def _admin_action() -> tuple[dict, Response | None]:
+    user = current_user()
+    if not user:
+        return {}, see_other("/login")
+    if not user["is_admin"]:
+        return user, Response("Forbidden", status=403, mimetype="text/plain")
+    return user, None
+
+
+def _back_to_users(user: dict, msg: str) -> Response:
+    return see_other(f"/?athlete={user['athlete_id']}&tab=settings&section=admin&msg={quote_plus(msg)}")
+
+
+@auth_bp.post("/actions/user_password")
+def user_password():
+    """Admin: give another user a new password. It is only in this response: not in a URL, log or cache."""
+    user, err = _admin_action()
+    if err is not None:
+        return err
+    svc = get_service()
+    athlete = svc.db.get_athlete(request.form.get("runner_id") or "")
+    if not athlete:
+        return _back_to_users(user, _GONE)
+    if athlete.athlete_id == user["athlete_id"]:
+        return _back_to_users(user, "Je eigen wachtwoord wijzig je bij Account.")
+    return _first_password(user, athlete)
+
+
+def _first_password(user: dict, athlete) -> Response:
+    svc = get_service()
+    accounts = [u["username"] for u in svc.db.list_users() if u["athlete_id"] == athlete.athlete_id]
+    if not accounts:  # a runner without any account yet
+        # A new random username: an existing one may be somebody else's account
+        accounts = [f"u{secrets.token_hex(5)}"]
+        svc.db.upsert_user(accounts[0], athlete.athlete_id, secrets.token_urlsafe(24))
+    password = svc.db.give_temporary_password(accounts[0])
+    if not password:  # deleted at the same moment
+        return _back_to_users(user, _GONE)
+    return _password_page(
+        password=password,
+        days=TEMPORARY_PASSWORD_DAYS,
+        logins=[u["username"] for u in svc.db.list_users() if u["athlete_id"] == athlete.athlete_id],
+        name=athlete.name,
+        active=athlete.active,
+        back_url=f"/?athlete={user['athlete_id']}&tab=settings&section=admin",
+    )

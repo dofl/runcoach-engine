@@ -60,7 +60,7 @@ Replaces the former 1,576-line `db.py` monolith while preserving `from db import
 - `db/athletes.py` — `AthletesMixin`: athlete CRUD, OAuth tokens, and empty-table-only demo seeding (`runner_a`, `runner_b`).
 - `db/activities.py` — `ActivitiesMixin`: activities with cross-source deduplication (`±3h`, `±3%` distance, `±20s` duration), readiness check-ins, and daily wellness biometrics.
 - `db/workouts.py` — `WorkoutsMixin`: planned workouts, reconciliation, day overrides, and joint run days.
-- `db/auth.py` — `AuthMixin`: users and expiring session tokens.
+- `db/auth.py` — `AuthMixin`: users (own and temporary passwords) and expiring session tokens.
 - `db/notifications.py` — `NotificationsMixin`: sync logs (with periodic pruning), Garmin push bookkeeping, Web Push subscriptions, coach chat history, and in-app notifications.
 - `db/routes.py` — `RoutesMixin`: generated workout route candidates, active selections, favorites, and optional RunGo sync IDs.
 - `db/__init__.py` — Composes all mixins into `Database`.
@@ -90,7 +90,7 @@ Replaces the former 1,400-line stdlib `BaseHTTPRequestHandler` (`do_POST` was 91
 - `web/state.py` — `WebAppState` (thread-safe locks, login/chat rate limits, OAuth state nonces, lazy `WebPushManager`) and request helpers (`current_user`, `can_access_athlete`, `check_csrf_origin`, `resolve_form_athlete`).
 - `web/server.py` — `run_server()` powered by `waitress.serve`, plus a Werkzeug-backed `RunCoachHTTPServer` compatibility wrapper for live-socket integration tests.
 - `web/routes/` — Domain Blueprints:
-  - `auth.py` — `/login`, `/logout`, `/actions/change_password`
+  - `auth.py` — `/login`, `/logout`, `/new-password`, `/actions/change_password`, and for the admin `/actions/user_password`
   - `views.py` — `/`, `/health`, `/sw.js`, `/static/*`, `/calendar/<athlete_id>/<token>.ics`, `/auth/strava/*`
   - `plan.py` — `/actions/recalc`, `/actions/sync`, `/actions/toggle_shadow`, `/actions/runner_name`, `/actions/move`, `/actions/easier`, `/actions/shorter`, `/actions/preferences`, `/actions/calendar_overrides`, `/actions/clear_overrides`, `/actions/external_sport`, `/actions/day_quick_edit`, `/actions/sport_break_*`, `/actions/activity_rpe`, `/actions/readiness`
   - `integrations.py` — `/actions/import_strava_archive`, `/actions/strava_app`, `/actions/run_audit`, `/actions/weather_location`, `/actions/watch_profile`, `/actions/garmin_key`, `/actions/garmin_push`, `/actions/integrations`

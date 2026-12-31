@@ -24,6 +24,58 @@ def _name_form(aid: str, runner: Athlete) -> str:
             </form>"""
 
 
+def _confirm(pop: str, button: str, button_class: str, title: str, body: str, action: str, hidden: str, confirm: str) -> str:
+    """A button that asks first; Cancel is the easy choice."""
+    return f"""<button type="button" class="btn {button_class} btn-sm" popovertarget="{pop}">{button}</button>
+            <div id="{pop}" class="confirm-pop" popover role="dialog" aria-labelledby="{pop}-title">
+              <h3 id="{pop}-title" style="overflow-wrap:anywhere">{title}</h3>
+              {body}
+              <form method="post" action="{action}" class="confirm-actions">
+                {hidden}
+                <button type="button" class="btn btn-subtle" popovertarget="{pop}" popovertargetaction="hide" autofocus>Annuleren</button>
+                <button type="submit" class="btn btn-primary">{confirm}</button>
+              </form>
+            </div>"""
+
+
+def _user_block(aid: str, runner: Athlete, logins: list[dict], own: bool) -> str:
+    """One user on the admin page: name, login names, on or off, and a new password (`aid`: escaped id of the runner on screen)."""
+    rid, name = esc(runner.athlete_id), esc(runner.name)
+    pills = f"<span class='pill {'pill-green' if runner.active else 'pill-neutral'}'>{'Staat aan' if runner.active else 'Staat uit'}</span>"
+    if any(u["is_admin"] for u in logins):
+        pills += "<span class='pill pill-navy'>Beheerder</span>"
+    notes, buttons, switch = [], "", ""
+    if logins:
+        names = " of ".join(f"<strong>{esc(u['username'])}</strong>" for u in logins)
+        notes.append(f"Inloggen met {names}.")
+    if own:
+        pills += "<span class='pill pill-neutral'>Jij</span>"
+    else:
+        switch = f"""<form method="post" action="/actions/runner_active" style="margin:0 0 0 auto">
+              <input type="hidden" name="athlete_id" value="{aid}">
+              <input type="hidden" name="runner_id" value="{rid}">
+              <button class="btn btn-secondary btn-sm" type="submit" name="active" value="{0 if runner.active else 1}">{'Uitzetten' if runner.active else 'Aanzetten'}</button>
+            </form>"""
+        password = _confirm(
+            f"new-password-{rid}", "Nieuw wachtwoord", "btn-secondary", f"Nieuw wachtwoord voor {name}?",
+            f"<p>De app maakt een wachtwoord voor {name} en laat het één keer zien. Het oude wachtwoord werkt dan niet meer en {name} wordt overal uitgelogd.</p>",
+            "/actions/user_password", f'<input type="hidden" name="runner_id" value="{rid}">', "Ja, maak wachtwoord",
+        )
+        buttons = f"<div style='display:flex;flex-wrap:wrap;gap:8px;margin-top:10px'>{password}</div>"
+        states = {u["password_state"] for u in logins}
+        if states <= {""}:
+            notes.append("Nog geen wachtwoord gegeven.")
+        elif "temporary" in states:
+            notes.append("Moet bij het inloggen nog een eigen wachtwoord kiezen.")
+    note = f"<p class='muted' style='font-size:12.5px;margin:6px 0 0'>{' '.join(notes)}</p>" if notes else ""
+    return f"""<div style="padding:14px 0;border-top:1px solid var(--border)">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px"><strong style="overflow-wrap:anywhere">{name}</strong>{pills}{switch}</div>
+          <div class="fld">Naam</div>
+          {_name_form(aid, runner)}
+          {note}{buttons}
+        </div>"""
+
+
 def _coach_card(service: RunCoachService, aid: str, conn) -> str:
     """Link the AI coach by pasting an OpenRouter key (admin only). The key itself is never put in the page."""
     in_app = bool(conn and conn.choice)
@@ -283,29 +335,18 @@ def render_settings_view(
         else:
             audit_body = "<p class='card-sub'>Nog geen audit uitgevoerd. Draait automatisch elke zondag om 20:00.</p>"
 
-        runner_rows = ""
-        for a in runners:
-            own = a.athlete_id == session_user["athlete_id"]
-            action = (
-                "<span class='pill pill-neutral'>Jij</span>"
-                if own
-                else f"""<form method="post" action="/actions/runner_active" style="margin:0">
-                  <input type="hidden" name="athlete_id" value="{aid}">
-                  <input type="hidden" name="runner_id" value="{esc(a.athlete_id)}">
-                  <button class="btn btn-secondary btn-sm" type="submit" name="active" value="{0 if a.active else 1}">{'Uitzetten' if a.active else 'Aanzetten'}</button>
-                </form>"""
-            )
-            state = "" if a.active else "<span class='muted'>Staat uit</span>"
-            runner_rows += (
-                "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 0;"
-                f"border-top:1px solid var(--border)'>{_name_form(aid, a)}{state}{action}</div>"
-            )
+        logins = service.db.list_users()
+        user_blocks = "".join(
+            _user_block(aid, a, [u for u in logins if u["athlete_id"] == a.athlete_id], own=a.athlete_id == session_user["athlete_id"])
+            for a in runners
+        )
         runners_card = f"""
         <div class="card">
-          <h2 class="card-title">Wie gebruiken deze app?</h2>
-          <p class="card-sub" style="margin-bottom:10px">Loop je alleen, zet de andere loper dan uit. Samen hardlopen en het wisselen van loper verdwijnen dan. Gegevens blijven bewaard; je kunt de loper altijd weer aanzetten.</p>
-          <p class="card-sub" style="margin-bottom:10px">Pas hier de namen aan.{login_note}</p>
-          {runner_rows}
+          <h2 class="card-title">Gebruikers</h2>
+          <p class="card-sub" style="margin-bottom:10px">Elke gebruiker heeft een eigen login, een eigen schema en een eigen horloge. Als beheerder kun je de gegevens van alle gebruikers zien en aanpassen.</p>
+          <p class="card-sub" style="margin-bottom:10px">Staat een gebruiker uit, dan kan die niet inloggen en verdwijnt samen hardlopen. De gegevens blijven bewaard.{login_note}</p>
+          {user_blocks}
+          <p class="muted" style="font-size:12.5px;margin:0">Je eigen wachtwoord wijzig je bij <a data-set-section="account" href="/?athlete={aid}&amp;tab=settings&amp;section=account">Account</a>.</p>
         </div>
 """
         admin_card = f"""
@@ -574,7 +615,7 @@ def render_settings_view(
         ("account", "logout", "Account", "Wachtwoord, thema, uitloggen", account_page),
     ]
     if is_admin:
-        pages.append(("admin", "settings", "Beheer", "Status, lopers, controle",
+        pages.append(("admin", "settings", "Beheer", "Status, gebruikers, controle",
                       f"{render_system_status(service, aid)}{runners_card}{admin_card}"))
     if section not in {key for key, *_ in pages}:
         section = ""
