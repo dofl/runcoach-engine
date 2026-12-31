@@ -54,7 +54,7 @@ def _watch_sync_pill(service: RunCoachService, athlete) -> str:
             "Horloge niet gekoppeld</a>"
         )
     if athlete.shadow_mode:
-        return f"<span class='pill pill-amber' title='{esc(pause_help(service.default_joint_partner(athlete.athlete_id) is not None))}'>Horloge gepauzeerd</span>"
+        return f"<span class='pill pill-amber' title='{esc(pause_help(bool(service.joint_partners(athlete.athlete_id))))}'>Horloge gepauzeerd</span>"
     last = service.db.last_sync_log(athlete.athlete_id, "watch_push")
     if not last:
         return (

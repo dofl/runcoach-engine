@@ -51,7 +51,7 @@ def render_day_sheet_template(
 ) -> str:
     """Render a <template id=...> containing the unified slide-over panel for date `d`."""
     joint = joint or JointChoices()
-    is_joint_day = d in joint.by_day
+    is_joint_day, joint_partner_name = d in joint.by_day, joint.name(d)
     aid = esc(athlete.athlete_id)
     d_iso = d.isoformat()
     wd_code = WEEKDAY_CODES[d.weekday()]

@@ -78,11 +78,12 @@ class JointNoticeMixin:
         """Who is making changes on this thread (the web login); empty = the runner the change is for."""
         self._thread_local.actor = athlete_id
 
-    def _joint_day(self, day: date, subject_id: str) -> _Day:
+    def _joint_day(self, day: date) -> _Day:
         athletes = self.db.list_athletes()
         iso = day.isoformat()
-        partner = self.db.get_joint_partner_for_date(subject_id, day)
-        pair = tuple(sorted((subject_id, partner))) if partner else None
+        subject = getattr(self._thread_local, "joint_subject", "")
+        partner = self.db.get_joint_partner_for_date(subject, day) if subject else None
+        pair = tuple(sorted((subject, partner))) if (subject and partner) else None
         return _Day(
             pair=pair,
             overrides={a.athlete_id: self.db.list_day_overrides(a.athlete_id, day, day).get(day) for a in athletes},
@@ -101,10 +102,11 @@ class JointNoticeMixin:
             yield
             return
         with self._lock_for("_joint"), self._process_lock("_joint"):
-            subject = by
+            prev_subject = getattr(self._thread_local, "joint_subject", "")
+            self._thread_local.joint_subject = by
             by = getattr(self._thread_local, "actor", "") or by
             try:
-                before = self._joint_day(day, subject)
+                before = self._joint_day(day)
             except Exception:
                 log.exception("Joint run notice skipped")
                 before = None
@@ -118,13 +120,14 @@ class JointNoticeMixin:
                 typed = self._form_choices()
                 if before is not None:
                     try:
-                        after = self._joint_day(day, subject)
+                        after = self._joint_day(day)
                         self._remember_own_choices(day, before, after)
                         # A failed recalculation is only news when the joint run itself was added or removed
                         if done or before.pair != after.pair:
                             self._tell_partner(day, by, before, after, done)
                     except Exception:
                         log.exception("Joint run notice failed")
+                self._thread_local.joint_subject = prev_subject
                 typed.difference_update({c for c in typed if c[0] == day})
 
     def _form_choices(self) -> set[tuple[date, str, str]]:

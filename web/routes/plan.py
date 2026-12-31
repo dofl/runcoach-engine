@@ -175,7 +175,7 @@ def toggle_shadow():
             svc.db.upsert_athlete(athlete)
             provider = svc.watch.push_provider(athlete)
             if athlete.shadow_mode:
-                msg_txt = f"Horloge gepauzeerd. {pause_help(svc.default_joint_partner(aid) is not None)}"
+                msg_txt = f"Horloge gepauzeerd. {pause_help(bool(svc.joint_partners(aid)))}"
             elif provider is None:
                 msg_txt = "Horloge hervat. Je krijgt ook weer meldingen."
             else:

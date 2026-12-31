@@ -309,9 +309,11 @@ class AthletesMixin:
             )
             for table, columns in (("app_notifications", ("title", "body")), ("coach_messages", ("content",))):
                 for row in conn.execute(f"SELECT * FROM {table} WHERE athlete_id != ?", (athlete_id,)).fetchall():
-                    text = " ".join(row[c] for c in columns).casefold()
+                    raw = " ".join(row[c] for c in columns)
                     # Only rows that are about running together, a name can be an ordinary word too
-                    if f"met {name}".casefold() in text:
+                    if f"met {name}".casefold() in raw.casefold() or (
+                        table == "app_notifications" and row["kind"] == "joint" and mention.search(raw)
+                    ):
                         conn.execute(
                             f"UPDATE {table} SET {', '.join(f'{c} = ?' for c in columns)} WHERE id = ?",
                             (*(renamed(row[c]) for c in columns), row["id"]),
