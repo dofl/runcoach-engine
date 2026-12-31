@@ -46,7 +46,7 @@ docker compose exec web cat data/initial_credentials.txt
 docker compose exec web python cli.py set-password runner_a '<new password>'
 ```
 
-Backup (consistent while running):
+Backup (consistent while running). Make one before upgrading and before deleting a user at Settings > Beheer: deleting cannot be undone. A backup still holds deleted users, and the Garmin tokens in `data/garmin/` are not part of it:
 
 ```bash
 docker compose exec web python -c "import sqlite3; s=sqlite3.connect('data/runcoach.db'); d=sqlite3.connect('data/backup.db'); s.backup(d)"

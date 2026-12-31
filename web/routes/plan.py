@@ -11,7 +11,7 @@ from flask import Blueprint, Response, request
 from models import WEEKDAY_CODES, DayOverride, Goal, SportBreak
 from web.components import PAUSE_HELP
 from web.components.planning import day_choices_text, erasable_day_choices
-from web.state import current_user, get_service, resolve_form_athlete, see_other
+from web.state import current_user, get_service, get_state, resolve_form_athlete, see_other
 from web.state import can_access_athlete
 
 log = logging.getLogger("runcoach.web.plan")
@@ -109,6 +109,36 @@ def runner_active():
     if runner.active and not any(u["password_state"] for u in svc.db.list_users() if u["athlete_id"] == runner.athlete_id):
         msg += " Er is nog geen wachtwoord gegeven. Klik bij deze gebruiker op Nieuw wachtwoord."
     return see_other(f"/?athlete={user['athlete_id']}&tab=settings&msg={quote_plus(msg)}")
+
+
+@plan_bp.post("/actions/user_delete")
+def user_delete():
+    """Admin: erase a user and all their data. Never yourself; the last admin stays."""
+    user = current_user()
+    if not user:
+        return see_other("/login")
+    if not user["is_admin"]:
+        return Response("Forbidden", status=403, mimetype="text/plain")
+    runner_id = request.form.get("runner_id") or ""
+
+    def back(msg: str) -> Response:
+        return see_other(f"/?athlete={user['athlete_id']}&tab=settings&section=admin&msg={quote_plus(msg)}")
+
+    if runner_id == user["athlete_id"]:
+        return back("Jezelf kun je niet verwijderen.")
+    try:
+        name = get_service().delete_runner(runner_id)
+    except ValueError as exc:
+        return back(str(exc))
+    except Exception:
+        log.exception("Deleting a user failed")
+        return back("Verwijderen is niet helemaal gelukt. Probeer het opnieuw.")
+    state = get_state()
+    with state.state_lock:
+        state.chat_rate_limits.pop(runner_id, None)
+        for nonce in [k for k, (aid, _exp) in state.oauth_states.items() if aid == runner_id]:
+            del state.oauth_states[nonce]
+    return back(f"{name} is verwijderd, met alle gegevens.")
 
 
 @plan_bp.post("/actions/runner_name")

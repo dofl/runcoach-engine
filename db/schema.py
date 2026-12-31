@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA_SQL = """
 PRAGMA journal_mode=WAL;
@@ -225,6 +225,11 @@ CREATE TABLE IF NOT EXISTS joint_run_days (
     partner_a TEXT NOT NULL,
     partner_b TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Ids of deleted users: never used again, and a late save of a running job can't bring them back
+CREATE TABLE IF NOT EXISTS deleted_athletes (
+    athlete_id TEXT PRIMARY KEY
 );
 
 CREATE TABLE IF NOT EXISTS push_subscriptions (

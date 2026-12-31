@@ -12,6 +12,7 @@ from typing import Iterator
 
 from config import Settings, get_settings
 from db import Database
+from deletion import DeletionMixin
 from engine.external_sport import get_match_minutes_for_date
 from engine.joint_run import align_joint_workout_pair
 from engine.jump import SERIOUS, big_jumps, jump_warning, planned_references
@@ -54,7 +55,7 @@ def _replace_name(item: PlannedWorkout | WorkoutStep, old: str, new: str) -> Non
         _replace_name(step, old, new)
 
 
-class RunCoachService:
+class RunCoachService(DeletionMixin):
     def __init__(self, db: Database | None = None, settings: Settings | None = None):
         self.settings = settings or get_settings()
         self.db = db or Database(self.settings.db_path)

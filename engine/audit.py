@@ -8,6 +8,7 @@ generated runs make real-world coaching sense and identify algorithm improvement
 from __future__ import annotations
 
 import json
+import logging
 import re
 import subprocess
 from dataclasses import asdict, dataclass
@@ -18,6 +19,8 @@ from typing import Any
 from config import BASE_DIR, DATA_DIR
 from models import Athlete, FitnessSnapshot, PlannedWorkout, format_duration
 from service import RunCoachService
+
+log = logging.getLogger(__name__)
 
 
 AUDITS_DIR = DATA_DIR / "audits"
@@ -369,6 +372,21 @@ def run_full_audit(
             pass
 
     return report
+
+
+def forget_athlete_in_audits(athlete_id: str) -> None:
+    """Take a deleted runner out of the saved audit reports."""
+    for path in AUDITS_DIR.glob("*.json"):
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError as exc:  # damaged: it may still name the runner, so it goes
+            log.warning("Removing unreadable audit report %s: %s", path.name, exc)
+            path.unlink()
+            continue
+        kept = [a for a in report.get("athletes", []) if a.get("athlete_id") != athlete_id]
+        if len(kept) != len(report.get("athletes", [])):
+            report["athletes"], report["ai_review"] = kept, ""  # the review is free text about everybody
+            path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def load_latest_audit() -> dict[str, Any] | None:

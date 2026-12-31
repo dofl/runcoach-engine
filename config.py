@@ -183,6 +183,23 @@ def _write_private(path: Path, text: str) -> None:
             Path(tmp).unlink(missing_ok=True)
 
 
+def forget_athlete_env(athlete_id: str) -> None:
+    """Remove a deleted runner's own Telegram bot token and RunGo login from the env files.
+
+    Only those lines go: comments and empty settings (such as a job switched off) stay.
+    """
+    names = {f"RUNCOACH_{kind}_{athlete_id}".upper() for kind in ("TELEGRAM_BOT_TOKEN", "RUNGO_EMAIL", "RUNGO_PASSWORD")}
+    for path in dict.fromkeys([BASE_DIR / "config" / "env", *ENV_CANDIDATES]):
+        if not path.is_file():
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        kept = [x for x in lines if x.strip().startswith("#") or x.partition("=")[0].strip().upper() not in names]
+        if len(kept) != len(lines):
+            _write_private(path, "".join(kept))
+    for key in [k for k in os.environ if k.upper() in names]:
+        del os.environ[key]
+
+
 def coach_link() -> tuple[str, str]:
     """AI coach linked in the app: (OpenRouter key, model choice), empty when not linked.
 

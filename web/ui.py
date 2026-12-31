@@ -142,6 +142,8 @@ def _login_label(db: Database, username: str, label: str) -> str:
 def render_login_page(error_msg: str = "", settings: Settings | None = None, db: Database | None = None) -> str:
     quick_users = settings.login_quick_users if settings else ()
     if db:
+        gone = db.deleted_athlete_ids()  # no login button for a deleted user
+        quick_users = tuple((u, label) for u, label in quick_users if u not in gone)
         quick_users = tuple((u, _login_label(db, u, label)) for u, label in quick_users)
     if quick_users:
         placeholder = " of ".join(u for u, _ in quick_users[:2])

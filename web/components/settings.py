@@ -39,7 +39,7 @@ def _confirm(pop: str, button: str, button_class: str, title: str, body: str, ac
 
 
 def _user_block(aid: str, runner: Athlete, logins: list[dict], own: bool) -> str:
-    """One user on the admin page: name, login names, on or off, and a new password (`aid`: escaped id of the runner on screen)."""
+    """One user on the admin page: name, login names, on or off, new password and delete (`aid`: escaped id of the runner on screen)."""
     rid, name = esc(runner.athlete_id), esc(runner.name)
     pills = f"<span class='pill {'pill-green' if runner.active else 'pill-neutral'}'>{'Staat aan' if runner.active else 'Staat uit'}</span>"
     if any(u["is_admin"] for u in logins):
@@ -61,7 +61,14 @@ def _user_block(aid: str, runner: Athlete, logins: list[dict], own: bool) -> str
             f"<p>De app maakt een wachtwoord voor {name} en laat het één keer zien. Het oude wachtwoord werkt dan niet meer en {name} wordt overal uitgelogd.</p>",
             "/actions/user_password", f'<input type="hidden" name="runner_id" value="{rid}">', "Ja, maak wachtwoord",
         )
-        buttons = f"<div style='display:flex;flex-wrap:wrap;gap:8px;margin-top:10px'>{password}</div>"
+        delete = _confirm(
+            f"delete-{rid}", "Verwijderen", "btn-danger-soft", f"{name} verwijderen?",
+            f"<p>Alles van {name} wordt gewist: runs, herstelgegevens, schema's, routes, koppelingen en meldingen. Geplande runs samen met {name} worden afgezegd.</p>"
+            f"<p><strong>Dit kun je niet ongedaan maken.</strong> Wil je alleen dat inloggen niet meer kan? Kies dan Uitzetten.</p>"
+            f'<p class="muted">Trainingen en routes die al op het horloge of bij Garmin, Strava of Intervals.icu staan, blijven daar.</p>',
+            "/actions/user_delete", f'<input type="hidden" name="runner_id" value="{rid}">', f"Ja, verwijder {name}",
+        )
+        buttons = f"<div style='display:flex;flex-wrap:wrap;gap:8px;margin-top:10px'>{password}{delete}</div>"
         states = {u["password_state"] for u in logins}
         if states <= {""}:
             notes.append("Nog geen wachtwoord gegeven.")
@@ -74,8 +81,6 @@ def _user_block(aid: str, runner: Athlete, logins: list[dict], own: bool) -> str
           {_name_form(aid, runner)}
           {note}{buttons}
         </div>"""
-
-
 def _coach_card(service: RunCoachService, aid: str, conn) -> str:
     """Link the AI coach by pasting an OpenRouter key (admin only). The key itself is never put in the page."""
     in_app = bool(conn and conn.choice)

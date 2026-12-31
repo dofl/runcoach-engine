@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 import secrets
 import sqlite3
 
 from models import Athlete, Goal, Preferences
+
+logger = logging.getLogger(__name__)
 
 
 class AthletesMixin:
@@ -165,7 +169,8 @@ class AthletesMixin:
                     external_calendar_ics_url, intervals_athlete_id, intervals_api_key, garmin_api_key,
                     weather_lat, weather_lon, weather_location, preferences_json, twin_profile_json,
                     last_optimization_json, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+                ) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP
+                WHERE NOT EXISTS (SELECT 1 FROM deleted_athletes WHERE athlete_id = ?)
                 ON CONFLICT(athlete_id) DO UPDATE SET
                     name=excluded.name,
                     sex=excluded.sex,
@@ -225,6 +230,7 @@ class AthletesMixin:
                     json.dumps(athlete.preferences.to_dict()),
                     json.dumps(athlete.twin_profile),
                     json.dumps(athlete.last_optimization),
+                    athlete.athlete_id,
                 ),
             )
 
@@ -250,6 +256,80 @@ class AthletesMixin:
         with self.connect() as conn:
             rows = conn.execute(query).fetchall()
         return [self._row_to_athlete(r) for r in rows]
+
+    def deleted_athlete_ids(self) -> set[str]:
+        with self.connect() as conn:
+            return {r[0] for r in conn.execute("SELECT athlete_id FROM deleted_athletes")}
+
+    def delete_athlete(self, athlete_id: str) -> None:
+        """Erase a runner from every table. Raises ValueError when no admin would be left."""
+        with self.connect() as conn:
+            conn.execute("PRAGMA secure_delete = ON")  # overwrite, don't just mark the space as free
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM users WHERE is_admin = 1 AND athlete_id != ?", (athlete_id,)).fetchone():
+                raise ValueError("De laatste beheerder kun je niet verwijderen.")
+            usernames = [r[0] for r in conn.execute("SELECT username FROM users WHERE athlete_id = ?", (athlete_id,))]
+            conn.execute("DELETE FROM joint_run_days WHERE ? IN (partner_a, partner_b)", (athlete_id,))
+            # Job rows without an owner that name this runner; the id as a whole word, a short one is part of other words
+            mention = re.compile(rf"(?<![\w-]){re.escape(athlete_id)}(?![\w-])")
+            rows = conn.execute("SELECT id, message FROM sync_logs WHERE athlete_id IS NULL").fetchall()
+            conn.executemany("DELETE FROM sync_logs WHERE id = ?", [(r["id"],) for r in rows if mention.search(r["message"] or "")])
+            # Every table with an athlete_id, so a table added later is not forgotten
+            tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+            for table in sorted(tables, key=lambda t: t == "athletes"):
+                if any(c["name"] == "athlete_id" for c in conn.execute(f"PRAGMA table_info({table})")):
+                    conn.execute(f"DELETE FROM {table} WHERE athlete_id = ?", (athlete_id,))
+            conn.execute("INSERT OR IGNORE INTO deleted_athletes VALUES (?)", (athlete_id,))
+        try:  # rewrite the file, so nothing stays readable in unused space
+            with self.connect() as conn:
+                conn.execute("VACUUM")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.OperationalError as exc:  # busy: the rows are gone all the same
+            logger.warning("Database not compacted after deleting a user: %s", exc)
+        cred_path = self.db_path.parent / "initial_credentials.txt"
+        if cred_path.is_file():
+            lines = cred_path.read_text(encoding="utf-8").splitlines(keepends=True)
+            cred_path.write_text("".join(x for x in lines if x.split(":")[0] not in usernames), encoding="utf-8")
+
+    def scrub_partner(self, athlete_id: str, name: str, instead: str) -> None:
+        """Take a runner who is being deleted out of what others keep about joint runs with them."""
+        mention = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
+        def renamed(value: object) -> object:
+            if isinstance(value, str):
+                new = mention.sub(lambda _: instead, value)
+                return new[:1].upper() + new[1:] if new != value and value.startswith(name) else new
+            if isinstance(value, list):
+                return [renamed(v) for v in value]
+            return {k: renamed(v) for k, v in value.items()} if isinstance(value, dict) else value
+
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE day_overrides SET reason = 'Samen hardlopen' WHERE athlete_id != ? AND reason = ?",
+                (athlete_id, f"Samenlopen met {name}"),
+            )
+            for table, columns in (("app_notifications", ("title", "body")), ("coach_messages", ("content",))):
+                for row in conn.execute(f"SELECT * FROM {table} WHERE athlete_id != ?", (athlete_id,)).fetchall():
+                    text = " ".join(row[c] for c in columns).casefold()
+                    # Only rows that are about running together, a name can be an ordinary word too
+                    if f"met {name}".casefold() in text:
+                        conn.execute(
+                            f"UPDATE {table} SET {', '.join(f'{c} = ?' for c in columns)} WHERE id = ?",
+                            (*(renamed(row[c]) for c in columns), row["id"]),
+                        )
+            # Past joint runs too: completed workouts are kept, only the name goes
+            for row in conn.execute("SELECT * FROM planned_workouts WHERE athlete_id != ?", (athlete_id,)).fetchall():
+                columns = ("title", "reasoning", "physiological_purpose")
+                if f"met {name}".casefold() in " ".join(row[c] for c in columns).casefold():
+                    conn.execute(
+                        "UPDATE planned_workouts SET title = ?, reasoning = ?, physiological_purpose = ?, steps_json = ?"
+                        " WHERE workout_id = ?",
+                        (*(renamed(row[c]) for c in columns), json.dumps(renamed(json.loads(row["steps_json"]))), row["workout_id"]),
+                    )
+            for row in conn.execute("SELECT route_id, metrics_json FROM workout_routes WHERE athlete_id != ?", (athlete_id,)).fetchall():
+                metrics = json.loads(row["metrics_json"] or "{}")
+                if (metrics.get("joint") or {}).get("partner_id") == athlete_id:
+                    del metrics["joint"]
+                    conn.execute("UPDATE workout_routes SET metrics_json = ? WHERE route_id = ?", (json.dumps(metrics), row["route_id"]))
 
     def save_oauth_token(
         self,

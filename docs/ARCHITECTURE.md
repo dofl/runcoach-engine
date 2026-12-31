@@ -92,7 +92,7 @@ Replaces the former 1,400-line stdlib `BaseHTTPRequestHandler` (`do_POST` was 91
 - `web/routes/` — Domain Blueprints:
   - `auth.py` — `/login`, `/logout`, `/new-password`, `/actions/change_password`, and for the admin `/actions/user_password`
   - `views.py` — `/`, `/health`, `/sw.js`, `/static/*`, `/calendar/<athlete_id>/<token>.ics`, `/auth/strava/*`
-  - `plan.py` — `/actions/recalc`, `/actions/sync`, `/actions/toggle_shadow`, `/actions/runner_name`, `/actions/move`, `/actions/easier`, `/actions/shorter`, `/actions/preferences`, `/actions/calendar_overrides`, `/actions/clear_overrides`, `/actions/external_sport`, `/actions/day_quick_edit`, `/actions/sport_break_*`, `/actions/activity_rpe`, `/actions/readiness`
+  - `plan.py` — `/actions/recalc`, `/actions/sync`, `/actions/toggle_shadow`, `/actions/runner_name`, `/actions/user_delete` (the erasing lives in `deletion.py`), `/actions/move`, `/actions/easier`, `/actions/shorter`, `/actions/preferences`, `/actions/calendar_overrides`, `/actions/clear_overrides`, `/actions/external_sport`, `/actions/day_quick_edit`, `/actions/sport_break_*`, `/actions/activity_rpe`, `/actions/readiness`
   - `integrations.py` — `/actions/import_strava_archive`, `/actions/strava_app`, `/actions/run_audit`, `/actions/weather_location`, `/actions/watch_profile`, `/actions/garmin_key`, `/actions/garmin_push`, `/actions/integrations`
   - `api.py` — `/api/push/*`, `/api/notifications/*`, `/api/athletes/*`, `/api/activities/rpe`, `/api/external-sport/checkin`, `/api/coach/*`
   - `routes_api.py` — `/api/athletes/<id>/routes/*`, `/api/routes/generate`, `/api/routes/select`, `/api/routes/favorite`, `/api/routes/push` (GPX/TCX & optional RunGo)
