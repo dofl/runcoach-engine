@@ -92,6 +92,7 @@ def render_overview_view(
     garmin_enabled: bool = False,
     joint: JointChoices | None = None,
     warnings: dict[date, list[str]] | None = None,
+    checkin_html: str = "",
 ) -> tuple[str, str]:
     """Returns (section_html, hidden_sheet_templates_html)."""
     _, risk_pill, risk_label = RISK_META.get(snap.risk_band, ("var(--text-2)", "pill-neutral", snap.risk_band))
@@ -485,6 +486,7 @@ def render_overview_view(
           {icon('calendar')} Open weekplanning &amp; agenda
         </button>
       </div>
+      {checkin_html}
     </div>"""
 
     # Optional recent completed workout adherence card (shown on Dashboard like TAO Home when recent <= 3d)

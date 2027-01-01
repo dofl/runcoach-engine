@@ -1,4 +1,4 @@
-"""Last block of the dashboard: watch data counts by itself, soreness and illness take one tap, no watch means a form."""
+"""The dashboard check-in card: watch data counts by itself, soreness and illness take one tap, no watch means a form."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ class CheckinTests(WebTestCase):
         return (html or self.page()).split(f'<section id="view-{name}"')[1].split("</section>")[0]
 
     def card(self) -> str:
-        return self.view("plan").split('id="checkin-card"')[1]
+        return self.view("plan").split('id="checkin-card"')[1].split('<div class="section-head">')[0]
 
     def on(self) -> list[str]:
         """The buttons that are switched on."""
@@ -61,13 +61,12 @@ class CheckinTests(WebTestCase):
     def snap(self):
         return self.service.get_snapshot("runner_a")
 
-    def test_last_block_of_the_dashboard_and_gone_from_history(self) -> None:
+    def test_one_form_on_the_dashboard_and_gone_from_history(self) -> None:
         for linked in (False, True):
             if linked:
                 self.link()
             html = self.page()
             dash = self.view("plan", html)
-            self.assertGreater(dash.index("checkin-card"), dash.rindex("week-block"))
             self.assertEqual(html.count("/actions/readiness"), 1)
             self.assertNotIn("heck-in", self.view("recovery", html))
             self.assertIn("Recente hardloopsessies", self.view("recovery", html))

@@ -267,6 +267,13 @@ def render_dashboard(
         p.athlete_id: service.db.list_day_overrides(p.athlete_id, today, today + timedelta(days=13)) for p in joint.partners
     }
 
+    checkin_html = render_checkin_card(
+        athlete.athlete_id,
+        today,
+        service.db.get_latest_readiness(athlete.athlete_id, today),
+        snap.wellness_summary or {},
+        has_watch=service.has_watch(athlete),
+    )
     overview_html, sheet_templates_html = render_overview_view(
         athlete, snap, today, week_start, workouts, future_workouts, activities, existing_overrides, goal_title, goal_sub,
         latest_adherence=latest_adherence,
@@ -275,13 +282,7 @@ def render_dashboard(
         garmin_enabled=garmin_ok,
         warnings=warnings,
         joint=joint,
-    )
-    overview_html += render_checkin_card(
-        athlete.athlete_id,
-        today,
-        service.db.get_latest_readiness(athlete.athlete_id, today),
-        snap.wellness_summary or {},
-        has_watch=service.has_watch(athlete),
+        checkin_html=checkin_html,
     )
     planning_html = render_planning_view(
         athlete,
