@@ -9,9 +9,11 @@ from urllib.parse import quote_plus
 
 from flask import Blueprint, Response, request
 
-from models import WEEKDAY_CODES, DayOverride, Goal, SportBreak
+from engine.season import GOAL_TYPES, MAIN, SIDE, day_nl, parse_clock
+from models import WEEKDAY_CODES, DayOverride, Goal, Preferences, SportBreak
 from web.components import pause_help
 from web.components.planning import day_choices_text, erasable_day_choices
+from web.components.races import races_state
 from web.state import current_user, get_service, get_state, resolve_form_athlete, see_other
 from web.state import can_access_athlete
 
@@ -240,6 +242,35 @@ def make_shorter():
         return see_other(f"/?athlete={aid}&tab={tab}&msg=Er+ging+iets+mis+bij+het+opslaan.+Probeer+het+opnieuw.")
 
 
+class RaceInputError(ValueError):
+    """Something the athlete can correct in the list of races; the message is shown."""
+
+
+def _races_from_form(form, prefs: Preferences) -> list[Goal]:
+    """All races from the rows of the settings page. A new race can't be in the past; a finished one may stay."""
+    known = {r.race_date for r in prefs.all_races()}
+    races: dict[date, Goal] = {}
+    rows = zip(
+        *(form.getlist(f"races_{k}") for k in ("date", "type", "name", "target", "priority")), strict=True
+    )
+    for raw_date, kind, name, target, prio in rows:
+        if not raw_date.strip():
+            raise RaceInputError("Vul bij elke wedstrijd een datum in, of haal de lege weg.")
+        day = date.fromisoformat(raw_date.strip())
+        if kind not in GOAL_TYPES or prio not in ("", MAIN, SIDE):
+            raise ValueError("unknown race choice")
+        if day in races:
+            raise RaceInputError(f"Er staan twee wedstrijden op {day_nl(day)}. Eén per dag kan.")
+        if day not in known and not date.today() <= day <= date.today() + timedelta(days=1095):
+            raise RaceInputError(f"De datum {day.strftime('%d-%m-%Y')} is al geweest of te ver weg.")
+        try:
+            seconds = parse_clock(target, kind)
+        except ValueError as exc:
+            raise RaceInputError(str(exc)) from exc
+        races[day] = Goal(goal_type=kind, race_date=day, target_time_sec=seconds, race_name=name.strip()[:80], priority=prio)
+    return list(races.values())
+
+
 @plan_bp.post("/actions/preferences")
 def save_preferences():
     _user, aid, tab, err = _auth_action()
@@ -308,16 +339,37 @@ def save_preferences():
             if we_hr.isdigit():
                 athlete.preferences.weekend_workout_hour = max(6, min(22, int(we_hr)))
 
-            rd_str = (form.get("race_date") or "").strip()
-            race_name = (form.get("race_name") or "").strip()
-            athlete.preferences.goal = Goal(
-                goal_type=form.get("goal_type", "general_fitness"),
-                race_date=date.fromisoformat(rd_str) if rd_str else None,
-                race_name=race_name,
-            )
+            prefs = athlete.preferences
+            if "has_races" in form:
+                if form.get("races_shown") != races_state(prefs):
+                    raise RaceInputError("Je wedstrijden zijn intussen veranderd. Kijk ze na en sla opnieuw op.")
+                races = _races_from_form(form, prefs)
+                if races or prefs.all_races():  # without any race the undated goal keeps its name and target time
+                    prefs.set_races(races, date.today())
+                if not prefs.goal.race_date and form.get("goal_type"):
+                    prefs.goal.goal_type = form["goal_type"]
+            elif "goal_type" in form or form.get("race_date"):  # the race calculator, or an older form with one goal
+                rd_str = (form.get("race_date") or "").strip()
+                rd = date.fromisoformat(rd_str) if rd_str else None
+                old = next((r for r in prefs.all_races() if r.race_date == rd), prefs.goal)
+                kind = form.get("goal_type", old.goal_type)
+                same = old.goal_type == kind and old.race_date == rd
+                goal = Goal(
+                    goal_type=kind,
+                    race_date=rd,
+                    target_time_sec=old.target_time_sec if same else None,
+                    race_name=(form.get("race_name") or "").strip(),
+                    priority=old.priority,
+                )
+                if not prefs.races:
+                    prefs.goal = goal
+                elif rd:  # keep the other races
+                    prefs.set_races([r for r in prefs.races if r.race_date != rd] + [goal], date.today())
             svc.db.upsert_athlete(athlete)
             svc.recalculate_plan(aid, fetch_weather=False, sync_external_calendar=False)
         return see_other(f"/?athlete={aid}&tab=plan&msg=Weekrooster+en+wensen+opgeslagen;+schema+direct+bijgewerkt!")
+    except RaceInputError as exc:
+        return see_other(f"/?athlete={aid}&tab={tab}&msg={quote_plus(f'Niet opgeslagen. {exc}')}")
     except Exception as exc:
         log.warning("Action /actions/preferences failed for %s: %s", aid, exc)
         return see_other(f"/?athlete={aid}&tab={tab}&msg=Er+ging+iets+mis+bij+het+opslaan.+Probeer+het+opnieuw.")

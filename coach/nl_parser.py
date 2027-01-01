@@ -200,7 +200,10 @@ def parse_dutch_message(text: str, today: date | None = None) -> ParsedIntent:
                 race_d = date.fromisoformat(m_date.group(1))
             except ValueError:
                 race_d = None
-        return ParsedIntent("goal", {"goal_type": goal_type, "race_date": race_d})
+        params = {"goal_type": goal_type, "race_date": race_d}
+        if race_d and re.search(r"\b(ook|extra|tweede|nog een)\b", low):
+            params["extra"] = True  # next to the race that is already there
+        return ParsedIntent("goal", params)
 
     m_move = re.search(
         rf"(?:verplaats|schuif|zet)\s+(?:({_DAY_TOKEN_RE})\b\s+)?(?:op\s+)?naar\s+({_DAY_TOKEN_RE}|\d{{4}}-\d{{2}}-\d{{2}})\b",

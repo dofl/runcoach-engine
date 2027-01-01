@@ -31,6 +31,7 @@ from coach.connection import (  # noqa: F401 - some names are re-exported
     send,
     without_private_data,
 )
+from engine.season import races_text
 from models import RUN_SPORTS, WEEKDAY_CODES, WEEKDAY_NL, WEEKDAY_SHORT_NL, Athlete
 
 if TYPE_CHECKING:
@@ -130,13 +131,18 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "set_goal",
-        "description": "Stel het trainingsdoel in, optioneel met wedstrijddatum en -naam.",
+        "description": (
+            "Stel het trainingsdoel in, optioneel met wedstrijddatum en -naam. Noemt de atleet een wedstrijd NAAST de bestaande, "
+            "zet dan extra op true; anders vervangt dit het enige doel. Bij meerdere wedstrijden verandert alleen die op deze datum. "
+            "Een wedstrijd verwijderen kan alleen bij Instellingen > Training."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "goal_type": {"type": "string", "enum": ["general_fitness", "5k", "10k", "half_marathon", "marathon"]},
                 "race_date": _DATE,
                 "race_name": {"type": "string"},
+                "extra": {"type": "boolean"},
             },
             "required": ["goal_type"],
         },
@@ -303,6 +309,7 @@ class AICoach:
             f"Voorkeuren: {p.runs_per_week}x/week, dagen {','.join(p.preferred_days)}, "
             f"lange duurloop {p.long_run_day or 'geen voorkeur'}, doel {p.goal.goal_type}"
             f"{' op ' + p.goal.race_date.isoformat() if p.goal.race_date else ''}.\n"
+            f"{'Alle wedstrijden: ' + races_text(p) + '.' + chr(10) if p.races else ''}"
             f"Status: CTL={snap.ctl:.1f}, ATL={snap.atl:.1f}, TSB={snap.tsb:+.1f}, ACWR={snap.acwr:.2f} "
             f"({snap.risk_band}), VDOT={athlete.vdot:.1f}.\n"
             f"Gelopen: {snap.weekly_minutes_7d:.0f} min in de laatste 7 dagen, gemiddeld {snap.chronic_weekly_min_28d:.0f} min "
@@ -420,8 +427,9 @@ class AICoach:
             )
         if name == "set_goal":
             rd = date.fromisoformat(args["race_date"]) if args.get("race_date") else None
-            svc.set_goal(athlete_id, args["goal_type"], race_date=rd, race_name=str(args.get("race_name") or ""))
-            return f"OK: doel {args['goal_type']} ingesteld."
+            svc.set_goal(athlete_id, args["goal_type"], race_date=rd, race_name=str(args.get("race_name") or ""), extra=bool(args.get("extra")))
+            races = races_text(svc.db.get_athlete(athlete_id).preferences)
+            return f"OK: doel {args['goal_type']} ingesteld.{' Alle wedstrijden: ' + races + '.' if races else ''}"
         if name == "set_joint_run":
             td = _d("date")
             en = bool(args.get("enabled", True))

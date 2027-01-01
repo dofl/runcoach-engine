@@ -826,7 +826,7 @@ def _hour_options(current: int, first: int) -> str:
     )
 
 
-def render_training_settings(athlete: Athlete) -> str:
+def render_training_settings(athlete: Athlete, races_html: str = "") -> str:
     """Settings page "Training": fixed week, goal, style, usual running time and football."""
     pref_set = set(athlete.preferences.preferred_days)
     unavail_set = set(athlete.preferences.unavailable_weekdays)
@@ -874,7 +874,6 @@ def render_training_settings(athlete: Athlete) -> str:
             f"</div>"
         )
 
-    goal = athlete.preferences.goal
     runs_pills = "".join(
         f"<label><input type='radio' name='runs_per_week' value='{n}' "
         f"{'checked' if athlete.preferences.runs_per_week == n else ''}><span>{n}×</span></label>"
@@ -886,16 +885,6 @@ def render_training_settings(athlete: Athlete) -> str:
             f"<option value='{wd}' {'selected' if athlete.preferences.long_run_day == wd else ''}>{WEEKDAY_NL[wd].capitalize()}</option>"
             for wd in WEEKDAY_CODES
         )
-    )
-    goal_opts = "".join(
-        f"<option value='{g}' {'selected' if goal.goal_type == g else ''}>{lbl}</option>"
-        for g, lbl in [
-            ("general_fitness", "Algemene conditie (continu)"),
-            ("5k", "5 km"),
-            ("10k", "10 km"),
-            ("half_marathon", "Halve marathon (21,1 km)"),
-            ("marathon", "Marathon (42,2 km)"),
-        ]
     )
     sens_opts = "".join(
         f"<option value='{s}' {'selected' if athlete.preferences.injury_sensitivity == s else ''}>{lbl}</option>"
@@ -1038,14 +1027,7 @@ def render_training_settings(athlete: Athlete) -> str:
           <div>
             <h2 class="card-title" style="margin-bottom:14px">Doel &amp; tijden</h2>
 
-            <label class="fld">Doel</label>
-            <select name="goal_type">{goal_opts}</select>
-
-            <label class="fld">Naam van wedstrijd (optioneel)</label>
-            <input type="text" name="race_name" value="{esc(goal.race_name)}" placeholder="Bijv. Eindhoven Halve Marathon">
-
-            <label class="fld">Wedstrijddatum (optioneel; je schema bouwt er vanzelf naartoe af)</label>
-            <input type="date" name="race_date" value="{goal.race_date.isoformat() if goal.race_date else ''}">
+            {races_html}
 
             <label class="fld">Hoe laat loop je meestal?</label>
             <div class="grid-2" style="gap:10px">
