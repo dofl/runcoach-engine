@@ -28,9 +28,15 @@ class DeletionMixin:
                 "SELECT run_date, partner_a, partner_b FROM joint_run_days WHERE run_date >= ? AND ? IN (partner_a, partner_b)",
                 (date.today().isoformat(), athlete_id),
             ).fetchall()
-        for row in joint:
-            partner_id = row["partner_b"] if row["partner_a"] == athlete_id else row["partner_a"]
-            self.set_joint_run_day(partner_id, athlete_id, date.fromisoformat(row["run_date"]), enabled=False, push_to_watch=True)
+        actor = getattr(self._thread_local, "actor", "")
+        self.set_actor(athlete_id)  # the partner hears it as this runner cancelling, also when the partner is the admin
+        try:
+            for row in joint:
+                partner_id = row["partner_b"] if row["partner_a"] == athlete_id else row["partner_a"]
+                day = date.fromisoformat(row["run_date"])
+                self.set_joint_run_day(partner_id, athlete_id, day, enabled=False, push_to_watch=True)
+        finally:
+            self.set_actor(actor)
 
         # Waits for a sync or recalculation of this runner that is still running
         with self._lock_for(athlete_id), self._process_lock(athlete_id):
