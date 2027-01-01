@@ -29,6 +29,10 @@ WEEKDAY_SHORT_NL = {
 }
 
 
+# Choices in the settings for how far ahead routes go to Garmin (0 = only tomorrow)
+ROUTE_PUSH_DAY_CHOICES = (0, 7, 14, 21)
+
+
 @dataclass
 class HeartRateZones:
     """5-zone physiological heart-rate model (bpm boundaries)."""
@@ -239,11 +243,13 @@ class Preferences:
     # Opt-in (default False): when True, changing a workout's duration/intensity immediately
     # regenerates an existing route for that day (keeping the chosen start place).
     route_auto_regen: bool = False
-    # Strictly opt-in (default False!): when True, pushing a new Garmin Course also removes
-    # older non-favorite RunCoach-created courses from past dates (tracked in workout_routes)
-    # so the watch's Courses list stays tidy. Never touches manually created Garmin courses
-    # or favorited routes.
+    # Opt-in: also delete the app's own ("RC ") Garmin courses that are no longer needed. A replaced course
+    # of the same day goes either way (not while paused). Never touches other courses or favorites.
     garmin_cleanup_old_courses: bool = False
+    # Same as above for the app's own routes in RunGo (iPhone / Apple Watch)
+    rungo_cleanup_old_routes: bool = False
+    # How many days ahead the evening job puts routes on Garmin Connect and RunGo; 0 = only tomorrow
+    route_push_days: int = 14
     # "green", "mixed" or "paved" (routing/local_planner.py)
     route_style: str = "mixed"
     route_variety: str = "normal"  # normal / high: how hard to avoid recently used streets
@@ -280,6 +286,8 @@ class Preferences:
             "rungo_auto_push": self.rungo_auto_push,
             "route_auto_regen": self.route_auto_regen,
             "garmin_cleanup_old_courses": self.garmin_cleanup_old_courses,
+            "route_push_days": self.route_push_days,
+            "rungo_cleanup_old_routes": self.rungo_cleanup_old_routes,
             "route_style": self.route_style,
             "route_variety": self.route_variety,
             "route_lighting": self.route_lighting,
@@ -337,6 +345,8 @@ class Preferences:
             rungo_auto_push=bool(data.get("rungo_auto_push", False)),
             route_auto_regen=bool(data.get("route_auto_regen", False)),
             garmin_cleanup_old_courses=bool(data.get("garmin_cleanup_old_courses", False)),
+            rungo_cleanup_old_routes=bool(data.get("rungo_cleanup_old_routes", False)),
+            route_push_days=int(data["route_push_days"]) if data.get("route_push_days") in ROUTE_PUSH_DAY_CHOICES else 14,
             route_style=str(data.get("route_style") or "mixed").replace("classic", "mixed"),
             route_variety=str(data.get("route_variety") or "normal"),
             route_lighting=str(data.get("route_lighting") or "auto"),

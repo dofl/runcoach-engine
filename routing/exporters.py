@@ -9,7 +9,7 @@ import re
 import threading
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -391,13 +391,16 @@ class RunGoExporter:
             )
         return resp
 
-    def list_routes(self, limit: int = 20, athlete_id: str = "") -> list[dict[str, Any]]:
+    def list_routes(self, limit: int = 20, athlete_id: str = "", skip: int = 0) -> list[dict[str, Any]]:
         uid, _ = self.login(athlete_id=athlete_id)
+        params: dict[str, Any] = {"where": json.dumps({"creator": uid}), "order": "-createdAt", "limit": limit}
+        if skip:
+            params["skip"] = skip
         resp = self._request_with_reauth(
             "GET",
             "/classes/Route",
             athlete_id=athlete_id,
-            params={"where": json.dumps({"creator": uid}), "order": "-createdAt", "limit": limit},
+            params=params,
         )
         if resp.status_code != 200:
             raise RouteExportError(f"RunGo routes ophalen mislukt ({resp.status_code}): {resp.text[:200]}")
@@ -490,6 +493,8 @@ class RunGoExporter:
         if not external_id:
             return False
         resp = self._request_with_reauth("DELETE", f"/classes/Route/{external_id}", athlete_id=athlete_id)
+        if resp.status_code == 429:
+            raise RouteExportError(f"RunGo route verwijderen mislukt (429): {resp.text[:200]}")
         return resp.status_code in (200, 204, 404)
 
 
@@ -550,7 +555,19 @@ class GarminCourseExporter:
             return False
         return bool(self._garmin.delete_course(athlete, external_id))
 
-    def delete_stale(self, athlete: Athlete, name_prefix: str, keep_ids: set[str], before_id: str) -> list[str]:
+    def delete_unneeded(
+        self,
+        athlete: Athlete,
+        judge: Callable[[set[str]], Callable[[str, str], bool]],
+        on_deleted: Callable[[str, str], None],
+    ) -> int:
+        if not self._garmin:
+            return 0
+        return self._garmin.delete_unneeded_courses(athlete, judge, on_deleted)
+
+    def delete_stale(
+        self, athlete: Athlete, name_prefix: str, keep_ids: set[str], before_id: str, hands_off: set[str]
+    ) -> list[str]:
         if not self._garmin:
             return []
-        return self._garmin.delete_stale_courses(athlete, name_prefix, keep_ids, before_id)
+        return self._garmin.delete_stale_courses(athlete, name_prefix, keep_ids, before_id, hands_off)

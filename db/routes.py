@@ -207,32 +207,55 @@ class RoutesMixin:
             )
             return int(cur.rowcount or 0)
 
-    def list_past_garmin_courses(self, athlete_id: str, before_date: date) -> list[dict[str, Any]]:
-        """List non-favorite RunCoach-created Garmin courses strictly older than `before_date`.
+    def list_garmin_course_ids(self, athlete_id: str | None = None) -> set[str]:
+        """Every Garmin course a stored route (of one runner, or of any) still points to."""
+        sql = "SELECT garmin_course_id FROM workout_routes WHERE garmin_course_id != ''"
+        with self.connect() as conn:
+            if athlete_id is None:
+                rows = conn.execute(sql).fetchall()
+            else:
+                rows = conn.execute(f"{sql} AND athlete_id = ?", (athlete_id,)).fetchall()
+        return {str(r["garmin_course_id"]) for r in rows}
 
-        Used exclusively by the opt-in ``garmin_cleanup_old_courses`` preference so only
-        RunCoach-managed courses tracked in SQLite are ever candidates for removal —
-        user-created Garmin Connect courses and favorites are never returned here.
-        """
+    def list_favorite_garmin_course_ids(self) -> set[str]:
         with self.connect() as conn:
             rows = conn.execute(
-                """
-                SELECT * FROM workout_routes
-                WHERE athlete_id = ?
-                  AND scheduled_date < ?
-                  AND garmin_course_id != ''
-                  AND is_favorite = 0
-                ORDER BY scheduled_date ASC
-                """,
-                (athlete_id, before_date.isoformat()),
+                "SELECT garmin_course_id FROM workout_routes WHERE is_favorite = 1 AND garmin_course_id != ''"
             ).fetchall()
-        return [self._row_to_route_dict(r) for r in rows]
-
-    def list_garmin_course_ids(self) -> set[str]:
-        """Every Garmin course a stored route (of any runner) still points to."""
-        with self.connect() as conn:
-            rows = conn.execute("SELECT garmin_course_id FROM workout_routes WHERE garmin_course_id != ''").fetchall()
         return {str(r["garmin_course_id"]) for r in rows}
+
+    def forget_garmin_course(self, garmin_course_id: str) -> None:
+        """A course that no longer exists on Garmin Connect: no stored route may point to it."""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE workout_routes SET garmin_course_id = '', garmin_course_url = '' WHERE garmin_course_id = ?",
+                (garmin_course_id,),
+            )
+
+    def list_rungo_route_ids(self, athlete_id: str | None = None) -> set[str]:
+        """Every RunGo route a stored route (of one runner, or of any) still points to."""
+        sql = "SELECT rungo_route_id FROM workout_routes WHERE rungo_route_id != ''"
+        with self.connect() as conn:
+            if athlete_id is None:
+                rows = conn.execute(sql).fetchall()
+            else:
+                rows = conn.execute(f"{sql} AND athlete_id = ?", (athlete_id,)).fetchall()
+        return {str(r["rungo_route_id"]) for r in rows}
+
+    def list_favorite_rungo_route_ids(self) -> set[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT rungo_route_id FROM workout_routes WHERE is_favorite = 1 AND rungo_route_id != ''"
+            ).fetchall()
+        return {str(r["rungo_route_id"]) for r in rows}
+
+    def forget_rungo_route(self, rungo_route_id: str) -> None:
+        """A route that no longer exists in RunGo: no stored route may point to it (selection stays)."""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE workout_routes SET rungo_route_id = '', rungo_url = '' WHERE rungo_route_id = ?",
+                (rungo_route_id,),
+            )
 
     def toggle_workout_route_favorite(self, route_id: str) -> bool:
         with self.connect() as conn:

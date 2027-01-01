@@ -168,10 +168,10 @@ class OsmAreaStore:
         return c_lat, c_lon, self.cache_dir / f"area_{c_lat:.2f}_{c_lon:.2f}_{int(size[1] * 100)}.json.gz"
 
     def get_if_cached(self, lat: float, lon: float, target_m: float) -> dict[str, Any] | None:
-        """Like ``get``, but only for an area that was downloaded before (of either size)."""
+        """The stored map of an area downloaded before (of either size), however old. Never downloads."""
         wanted = sorted(AREA_SIZES, key=lambda s: target_m > s[0])
         size = next((s for s in wanted if self._path(lat, lon, s)[2].is_file()), None)
-        return self.get(lat, lon, size[0]) if size else None
+        return self._read(self._path(lat, lon, size)[2]) if size else None
 
     def get(self, lat: float, lon: float, target_m: float) -> dict[str, Any]:
         size = next((s for s in AREA_SIZES if target_m <= s[0]), None)

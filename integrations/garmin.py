@@ -25,13 +25,14 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import time
 from datetime import date, datetime, timedelta
 from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -47,6 +48,12 @@ PERSONAL_API_BASE = os.environ.get("GARMIN_PERSONAL_API_BASE_URL", "https://pers
 TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
 PUSH_HORIZON_DAYS = 7  # Garmin calendar window we keep in sync (matches Garmin's own "upcoming workouts")
 WORKOUT_NAME_PREFIX = "RunCoach"
+# The two name formats the app has given its courses (date, or weekday before that, then the distance)
+_APP_COURSE_NAME = re.compile(r"RC ([0-9]{2}-[0-9]{2}|Ma|Di|Wo|Do|Vr|Za|Zo) [0-9]+,[0-9] km( |$)")
+
+
+def is_app_course_name(name: str) -> bool:
+    return bool(_APP_COURSE_NAME.match(name))
 
 _RUN_TYPES = {"running", "trail_running", "treadmill_running", "track_running", "street_running",
               "indoor_running", "virtual_run", "ultra_run", "obstacle_run"}
@@ -907,21 +914,27 @@ class GarminClient:
             return False
 
     @_token_locked
-    def delete_stale_courses(self, athlete: Athlete, name_prefix: str, keep_ids: set[str], before_id: str) -> list[str]:
+    def delete_stale_courses(
+        self, athlete: Athlete, name_prefix: str, keep_ids: set[str], before_id: str, hands_off: set[str] = frozenset()
+    ) -> list[str]:
         """Delete courses whose name starts with ``name_prefix`` (the app's own, for one date) that no
         route uses any more. Returns the deleted names.
 
         Only courses older than ``before_id`` (the one just uploaded), never a Garmin favourite.
+        Nothing when the account holds a course of ``hands_off``: it is shared with a runner who keeps theirs.
         """
         if not name_prefix.startswith("RC ") or not self._token_file(athlete.athlete_id).is_file():
             return []
         api = self._push_api(athlete)
         data = api.get_courses()
         rows = data.get("coursesForUser") if isinstance(data, dict) else data
+        rows = rows if isinstance(rows, list) else []
+        if any(str(c.get("courseId")) in hands_off for c in rows):
+            return []
         removed: list[str] = []
-        for c in rows if isinstance(rows, list) else []:
+        for c in rows:
             cid, name = str(c.get("courseId") or ""), str(c.get("courseName") or "")
-            if not name.startswith(name_prefix) or cid in keep_ids or c.get("favorite"):
+            if not name.startswith(name_prefix) or not is_app_course_name(name) or cid in keep_ids or c.get("favorite"):
                 continue
             if not (cid.isdigit() and before_id.isdigit() and int(cid) < int(before_id)):
                 continue
@@ -930,6 +943,52 @@ class GarminClient:
                 removed.append(name)
             except Exception as exc:
                 logger.warning("Garmin delete_course %s failed: %s", cid, status.clean(exc))
+        self._save_tokens(athlete.athlete_id, api)
+        return removed
+
+    @_token_locked
+    def delete_unneeded_courses(
+        self,
+        athlete: Athlete,
+        judge: Callable[[set[str]], Callable[[str, str], bool]],
+        on_deleted: Callable[[str, str], None],
+    ) -> int:
+        """Delete the courses that ``judge(listed ids)(course_id, name)`` says may go. Returns how many.
+
+        ``judge`` is asked after the list was read, so a route stored in the meantime is not lost.
+        Never a Garmin favourite. ``on_deleted`` runs right after each delete. Stops at a rate limit
+        or after two failed deletes in a row.
+        """
+        if not self._token_file(athlete.athlete_id).is_file():
+            return 0
+        api = self._push_api(athlete)
+        with status.track("garmin_push", athlete.athlete_id, db=self.db):
+            data = api.get_courses()
+        rows = data.get("coursesForUser") if isinstance(data, dict) else data
+        rows = rows if isinstance(rows, list) else []
+        deletable = judge({str(c.get("courseId")) for c in rows})
+        removed = failed = 0
+        for c in rows:
+            cid, name = str(c.get("courseId") or ""), str(c.get("courseName") or "")
+            if not cid or c.get("favorite") or not deletable(cid, name):
+                continue
+            try:
+                api.delete_course(cid)
+            except Exception as exc:
+                logger.warning("Garmin delete_course %s failed: %s", cid, status.clean(exc))
+                failed += 1
+                if status.is_rate_limit(exc):
+                    status.fail("garmin_push", athlete.athlete_id, exc, db=self.db)
+                    break
+                if failed >= 2:
+                    break
+                continue
+            failed = 0
+            removed += 1
+            try:
+                on_deleted(cid, name)
+            except Exception as exc:
+                logger.warning("Garmin course %s deleted but not recorded: %s", cid, status.clean(exc))
         self._save_tokens(athlete.athlete_id, api)
         return removed
 

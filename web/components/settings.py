@@ -7,7 +7,7 @@ import re
 from coach.connection import MODELS, connection
 from engine.audit import load_latest_audit
 from integrations.garmin_archive import MAX_UPLOAD_BYTES, MB
-from models import Athlete
+from models import ROUTE_PUSH_DAY_CHOICES, Athlete
 from service import MAX_NAME_LENGTH, RunCoachService
 from web.components import esc
 from web.components.notifications_view import render_push_card
@@ -24,6 +24,68 @@ def _name_form(aid: str, runner: Athlete) -> str:
               <input type="text" name="name" value="{esc(runner.name)}" maxlength="{MAX_NAME_LENGTH}" required autocomplete="off" aria-label="Naam" style="flex:1;min-width:0">
               <button class="btn btn-primary btn-sm" type="submit">Opslaan</button>
             </form>"""
+
+
+def route_push_on_watch_page(service: RunCoachService, athlete: Athlete) -> bool:
+    """Route push settings live in the watch card: Garmin push connection, or a RunGo account."""
+    return service.routing.is_garmin_enabled_for(athlete) or service.routing.rungo_configured_for(athlete)
+
+
+def _check(name: str, checked: bool, text: str) -> str:
+    return f"""<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
+              <input type="checkbox" name="{name}" value="1" {'checked' if checked else ''}>
+              <span>{text}</span>
+            </label>"""
+
+
+def _route_push_form(service: RunCoachService, aid: str, athlete: Athlete) -> str:
+    """Which routes the app puts on Garmin / RunGo by itself; empty when not on the watch page."""
+    if not route_push_on_watch_page(service, athlete):
+        return ""
+    prefs = athlete.preferences
+    garmin = service.routing.is_garmin_enabled_for(athlete)
+    rungo = service.routing.rungo_configured_for(athlete)
+    rungo_on = service.routing.is_rungo_enabled_for(athlete)
+    if garmin:
+        title, after = "3. Routes naar je horloge", "Na de sync staat hij op je horloge."
+        target = "Garmin Connect &amp; RunGo" if rungo_on else "Garmin Connect"
+        ahead = "Garmin en RunGo" if rungo_on else "Garmin"
+    else:
+        title, after = "Routes naar je horloge", "Na de sync staat hij in RunGo op je iPhone en Apple Watch."
+        target = ahead = "RunGo"
+    days = "".join(
+        f'<option value="{d}"{" selected" if prefs.route_push_days == d else ""}>{f"{d} dagen" if d else "Alleen morgen"}</option>'
+        for d in ROUTE_PUSH_DAY_CHOICES
+    )
+    enable = _check(
+        "rungo_enabled", prefs.rungo_enabled,
+        "<strong>RunGo inschakelen (optioneel)</strong> · direct pushen voor spraaknavigatie op Apple Watch / iPhone",
+    ) if rungo else ""
+    auto = _check("rungo_auto_push", prefs.rungo_auto_push, f"Automatisch je route klaarzetten, elke avond (20:00), in {target}")
+    cleanup = ""
+    if garmin:
+        cleanup += _check(
+            "garmin_cleanup_old_courses", prefs.garmin_cleanup_old_courses,
+            "<strong>Oude koersen van de app op Garmin opruimen</strong> · favorieten en je eigen koersen blijven staan",
+        )
+    if rungo:
+        cleanup += _check(
+            "rungo_cleanup_old_routes", prefs.rungo_cleanup_old_routes,
+            "<strong>Oude routes van de app in RunGo opruimen</strong> · favorieten en je eigen routes blijven staan",
+        )
+    return f"""<h3 style="font-size:13.5px;margin:18px 0 6px">{title}</h3>
+          <p class="muted" style="font-size:12.5px;margin:0">Uiterlijk de avond ervoor om 20:00 zet de app de route klaar. {after}</p>
+          <form method="post" action="/actions/route_push_settings">
+            <input type="hidden" name="athlete_id" value="{aid}">
+            {enable}
+            {auto}
+            <div style="margin-top:8px;font-size:13px">
+              <label class="fld" for="route-push-days">Routes vooruit op {ahead}</label>
+              <select id="route-push-days" name="route_push_days">{days}</select>
+            </div>
+            {cleanup}
+            <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Opslaan</button>
+          </form>"""
 
 
 def _confirm(pop: str, button: str, button_class: str, title: str, body: str, action: str, hidden: str, confirm: str) -> str:
@@ -220,7 +282,7 @@ def render_settings_view(
           <p class="muted" style="font-size:12.5px;margin:10px 0 0">Data ophalen via: <strong>{esc(readers)}</strong> · Trainingen naar horloge via: <strong>{esc(push_provider.label) if push_provider else 'nog niets'}</strong></p>
         </div>"""
     if athlete.watch_platform == "apple_watch":
-        platform_card_html = """
+        platform_card_html = f"""
         <div class="card" style="margin-bottom:0">
           <div class="card-head">
             <div>
@@ -233,6 +295,7 @@ def render_settings_view(
             <li>Installeer op je iPhone <strong>Intervals Companion</strong> (of HealthFit) en koppel Intervals.icu: je runs, HRV en slaap gaan dan naar RunCoach.</li>
             <li>Geplande workouts van RunCoach verschijnen in Intervals.icu; de app zet ze via Apple WorkoutKit op je Apple Watch (app Workout → Aangepast).</li>
           </ol>
+          {_route_push_form(service, aid, athlete)}
         </div>"""
     elif athlete.watch_platform == "garmin":
         platform_card_html = f"""        <div class="card" style="margin-bottom:0">
@@ -259,6 +322,7 @@ def render_settings_view(
           <h3 style="font-size:13.5px;margin:18px 0 6px">2. Trainingen naar je horloge</h3>
           <p class="muted" style="font-size:12.5px;margin:0 0 8px">Gestructureerde workouts (warming-up, intervallen, tempo-doelen) komen in je Garmin-agenda en op je horloge na de volgende sync. Garmin heeft hier geen officiële API voor; RunCoach logt eenmalig in met je Garmin-account en bewaart alleen de inlogsleutel, <strong>nooit je wachtwoord</strong>. Werkt het later niet meer, log dan opnieuw in.</p>
           {garmin_push_html}
+          {_route_push_form(service, aid, athlete)}
         </div>
 """
     else:
@@ -397,6 +461,17 @@ def render_settings_view(
           </div>
 """
 
+    # Where the watch card has the route push settings (_route_push_form) they are not repeated here
+    if route_push_on_watch_page(service, athlete):
+        auto_push_html = ""
+    elif service.routing.rungo_configured_for(athlete):
+        auto_push_html = f"""<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
+              <input type="checkbox" name="rungo_auto_push" value="1" {'checked' if prefs.rungo_auto_push else ''}>
+              <span>Automatisch je route klaarzetten, elke avond (20:00), in RunGo</span>
+            </label>"""
+    else:
+        auto_push_html = "<p class='muted' style='font-size:12px;margin:10px 0 0'>GPX &amp; TCX downloads werken altijd. Koppel Garmin Connect bij Horloge om routes naar je horloge te sturen.</p>"
+
     routes_page = f"""
       <div class="card">
         <div class="card-head">
@@ -444,19 +519,12 @@ def render_settings_view(
             {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;cursor:pointer">
               <input type="checkbox" name="rungo_enabled" value="1" {'checked' if athlete.preferences.rungo_enabled else ''}>
               <span><strong>RunGo inschakelen (optioneel)</strong> · direct pushen voor spraaknavigatie op Apple Watch / iPhone</span>
-            </label>''' if service.routing.rungo_configured_for(athlete) else ''}
-            {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
-              <input type="checkbox" name="rungo_auto_push" value="1" {'checked' if athlete.preferences.rungo_auto_push else ''}>
-              <span>Automatisch je route klaarzetten, de avond voor een loopdag (20:00), in {'Garmin Connect &amp; RunGo' if (service.routing.is_garmin_enabled_for(athlete) and service.routing.rungo_configured_for(athlete)) else ('Garmin Connect' if service.routing.is_garmin_enabled_for(athlete) else 'RunGo')}</span>
-            </label>''' if (service.routing.rungo_configured_for(athlete) or service.routing.is_garmin_enabled_for(athlete)) else "<p class='muted' style='font-size:12px;margin:10px 0 0'>GPX &amp; TCX downloads werken altijd. Koppel Garmin Connect bij Horloge om routes naar je horloge te sturen.</p>"}
+            </label>''' if service.routing.rungo_configured_for(athlete) and not route_push_on_watch_page(service, athlete) else ''}
+            {auto_push_html}
             <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
               <input type="checkbox" name="route_auto_regen" value="1" {'checked' if athlete.preferences.route_auto_regen else ''}>
               <span><strong>Routes direct opnieuw maken als een training verandert</strong> · behoudt je gekozen startplek wanneer je een training korter of rustiger maakt</span>
             </label>
-            {f'''<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer">
-              <input type="checkbox" name="garmin_cleanup_old_courses" value="1" {'checked' if athlete.preferences.garmin_cleanup_old_courses else ''}>
-              <span><strong>Oude RunCoach-koersen opruimen uit Garmin Connect</strong> · verwijdert alleen verlopen RunCoach-routes (nooit favorieten of zelfgemaakte Garmin-koersen)</span>
-            </label>''' if service.routing.is_garmin_enabled_for(athlete) else ''}
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
               <button class="btn btn-primary btn-sm" type="submit" name="op" value="save">Startlocatie opslaan</button>
               <button class="btn btn-subtle btn-sm" type="submit" name="op" value="add_preset">+ Bewaar als extra locatie</button>

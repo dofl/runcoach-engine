@@ -102,7 +102,7 @@ class MapNamesTests(unittest.TestCase):
         self.assertEqual(area["signals"], [])
         self.assertIn('node["place"', build_query(1, 2, 3, 4))
 
-    def test_a_map_without_names_is_downloaded_again(self) -> None:
+    def test_a_stored_map_without_names_is_only_downloaded_for_new_routes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch("routing.osm_area.requests.post") as post:
             post.return_value = MagicMock(status_code=200, json=lambda: self.PAYLOAD)
             store = OsmAreaStore(Path(tmp))
@@ -110,8 +110,9 @@ class MapNamesTests(unittest.TestCase):
             old = {"nodes": {}, "ways": [], "land": [], "lines": [], "signals": []}
             store._write(Path(tmp) / "area_1.00_1.00_8.json.gz", old)
             for target in (9000, 21000):  # a map of the other size is used too
-                self.assertEqual(store.get_if_cached(1.0, 1.0, target)["places"][0]["name"], "Centrum")
-            self.assertEqual(post.call_count, 1)
+                self.assertEqual(store.get_if_cached(1.0, 1.0, target), old)  # naming never waits on a download
+            post.assert_not_called()
+            self.assertEqual(store.get(1.0, 1.0, 9000)["places"][0]["name"], "Centrum")
 
 
 class GarminFakeCase(RunCoachTestCase):
@@ -229,6 +230,9 @@ class PushRouteTests(GarminFakeCase):
         self.assertEqual((row["status"], row["message"]), ("warning", WATCH_NOT_SENT))
 
     def test_only_unused_courses_of_this_date_are_removed(self) -> None:
+        athlete = self.db.get_athlete("runner_a")
+        athlete.preferences.garmin_cleanup_old_courses, athlete.shadow_mode = True, False
+        self.db.upsert_athlete(athlete)
         other = self.make_route(date(2027, 1, 2))
         self.db.set_workout_route_garmin(other["route_id"], "40", "https://x/40")
         same_day = "RC 31-12 8,0 km Voorbeelddorp"

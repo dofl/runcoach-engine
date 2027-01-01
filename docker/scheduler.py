@@ -6,7 +6,7 @@ Runs `python cli.py <job>` on a schedule, in local time (TZ):
   sync            every RUNCOACH_SYNC_MINUTES (default 30)
   daily-briefing  daily at RUNCOACH_DAILY_BRIEFING_AT (default 07:00)
   briefing        Mondays at RUNCOACH_WEEKLY_BRIEFING_AT (default 07:30)
-  route-push      daily at RUNCOACH_ROUTE_PUSH_AT (default 20:00)       -- tomorrow's route, opt-in per athlete
+  route-push      daily at RUNCOACH_ROUTE_PUSH_AT (default 20:00)       -- coming routes, opt-in per athlete
   audit           Sundays at RUNCOACH_AUDIT_AT (default 20:00)
   weekly-plan     Sundays at RUNCOACH_WEEKLY_PLAN_AT (default 21:00)
 
