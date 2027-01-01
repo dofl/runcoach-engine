@@ -29,6 +29,7 @@ from typing import Any
 from engine.calibration import pace_zones_from_vdot
 from engine.digital_twin import DigitalTwinProfile
 from engine.season import Season, next_step
+from engine.spacing import beside, chosen, spaced_sets
 from engine.workouts import estimate_planned_cv_load
 from engine.external_sport import (
     build_match_schedule_map,
@@ -50,6 +51,13 @@ from models import (
 
 
 LONG_RUN_TYPES = ("LONG_RUN", "LONG_RUN_STEADY")
+
+# Sessions that can stand in for each other, lightest first (TrajectoryOptimizer.vary)
+VARIETY_GROUPS: dict[str, tuple[str, ...]] = {
+    kind: group
+    for group in (("RECOVERY_RUN", "ECONOMY_RUN", "EASY_RUN", "STRIDES_EASY"), ("PROGRESSION_RUN", "SUB_THRESHOLD_CRUISE"))
+    for kind in group
+}
 
 # Actual physiological easy-time fraction per workout type (Seiler time-in-zone: WU + easy + recovery jogs + CD)
 EASY_TIME_FRACTION: dict[str, float] = {
@@ -219,6 +227,7 @@ class TrajectoryOptimizer:
         jump_days: set[date] | None = None,
         season: Season | None = None,
         rest_days: set[date] | None = None,
+        no_run_days: set[date] | None = None,
     ):
         self.athlete = athlete
         self.prefs = athlete.preferences
@@ -229,7 +238,7 @@ class TrajectoryOptimizer:
         self.weeks = weeks
         self.week_phases = week_phases
         self.week_target_mins = week_target_mins
-        self.week_target_runs = week_target_runs
+        self.week_target_runs = list(week_target_runs)
         self.completed_dates = completed_dates
         self.overrides = overrides
         self.weather_by_date = weather_by_date
@@ -318,6 +327,11 @@ class TrajectoryOptimizer:
         self.is_hot_day: dict[date, bool] = {}
 
         unavail = set(self.prefs.unavailable_weekdays)
+        # Never two days in a row: days that hold a run whatever the plan says
+        self.spaced = self.prefs.no_consecutive_days
+        self.fixed_runs = (
+            set(completed_dates) | self.race_dates | self.joint_run_dates | {d for d, ov in overrides.items() if chosen(ov)}
+        )
         for wi, wdays in enumerate(weeks):
             open_d: list[date] = []
             for d in wdays:
@@ -326,12 +340,12 @@ class TrajectoryOptimizer:
                 ov = overrides.get(d)
                 # Rest because of measurements gives way to a day the athlete chose: easy running plus a warning.
                 # A joint day can be the partner's choice; what the athlete reported himself always means rest.
-                chosen = bool(ov and not ov.blocked and (ov.min_minutes or (ov.preferred and ov.source != "joint")))
+                asked = bool(ov and not ov.blocked and (ov.min_minutes or (ov.preferred and ov.source != "joint")))
                 if (
                     self.acute_rest_until
                     and d <= self.acute_rest_until
                     and d not in self.race_dates
-                    and (reported_ill or not chosen)
+                    and (reported_ill or not asked)
                 ):
                     continue
                 if ov and ov.blocked and d not in self.race_dates:
@@ -362,8 +376,15 @@ class TrajectoryOptimizer:
                 self.is_hot_day[d] = bool(
                     w_day and (w_day.temp_max_c >= 26.0 or w_day.heat_pace_factor >= 1.04)
                 )
+                if self.spaced and not self._stays(d) and (beside(d, self.fixed_runs) or d in (no_run_days or ())):
+                    continue
                 open_d.append(d)
             self.open_days_by_week.append(open_d)
+            if self.spaced:  # in a week with little room: fewer runs, never two in a row
+                kept = [d for d in open_d if self._stays(d)]
+                room = len(kept) + len(spaced_sets([d for d in open_d if d not in kept], 7)[0])
+                done = sum(1 for d in wdays if d in completed_dates)
+                self.week_target_runs[wi] = min(self.week_target_runs[wi], done + room)
 
         # Constants for forward dual-load EWMA simulation
         self.k_cv_ctl = 1.0 - math.exp(-1.0 / 42.0)
@@ -513,6 +534,10 @@ class TrajectoryOptimizer:
         elif wi == 0 and len(prior_sim_runs) == 1 and self.snap.days_since_last_run >= 21:
             safe_cap = min(safe_cap, 34)
         return max(28, safe_cap)
+
+    def _stays(self, d: date) -> bool:
+        """A race, a joint run or a day the athlete chose: planned even next to another run."""
+        return d in self.race_dates or d in self.joint_run_dates or chosen(self.overrides.get(d))
 
     def _after_jump(self, d: date) -> bool:
         return d in self.rest_days
@@ -1490,56 +1515,65 @@ class TrajectoryOptimizer:
             if d in self.race_dates or (d in self.overrides and self.overrides[d].preferred)
         ]
         forced.sort(key=lambda d: d not in agreed)
-        if len(open_d) <= needed:
+        if len(open_d) <= needed and not self.spaced:
             return sorted(open_d)
 
-        chosen = list(forced[:needed])
-        occ = set(chosen) | self.completed_dates | set(self.match_map.keys()) | (prior_chosen or set())
+        picked = list(forced[:needed])
+        occ = set(picked) | self.completed_dates | set(self.match_map.keys()) | (prior_chosen or set())
         pref_set = set(self.prefs.preferred_days)
 
-        while len(chosen) < needed:
-            scored: list[tuple[float, date]] = []
-            for d in open_d:
-                if d in chosen:
-                    continue
-                wd = _wd(d)
-                sc = 0.0
-                if wd in pref_set:
-                    sc += 35.0
-                if self.prefs.long_run_day and wd == self.prefs.long_run_day:
-                    sc += 18.0
-                if (d - timedelta(days=1)) in occ or (d + timedelta(days=1)) in occ:
-                    sc -= 24.0
-                # Extra avoidance for MD+1 (24h post-match) and MD-1 (24h pre-match)
-                if self.match_map.get(d - timedelta(days=1), 0) >= 60:
-                    sc -= 48.0
-                elif self.match_map.get(d - timedelta(days=1), 0) >= 40:
-                    sc -= 18.0
-                if self.match_map.get(d + timedelta(days=1), 0) >= 60:
-                    sc -= 38.0
-                elif self.match_map.get(d + timedelta(days=1), 0) >= 40:
-                    sc -= 12.0
-                cap_d = self.day_cap_min.get(d)
-                sc += min(8.0, (cap_d if cap_d is not None else 90) / 12.0)
-                if cap_d is not None and cap_d <= 22 and wd not in pref_set and not (d in self.overrides and self.overrides[d].preferred):
-                    free_roomy = sum(
-                        1
-                        for x in open_d
-                        if x not in chosen
-                        and (self.day_cap_min.get(x) is None or self.day_cap_min.get(x) >= 30)
-                        and self.match_map.get(x - timedelta(days=1), 0) < 60
-                    )
-                    if free_roomy >= (needed - len(chosen)):
-                        sc -= 38.0  # Strongly avoid 15-20m micro-slots when full open days exist
-                    else:
-                        sc -= 14.0
-                if jitter:
-                    sc += rng.uniform(-14.0, 14.0)
-                scored.append((sc, d))
+        def score(d: date) -> float:
+            wd = _wd(d)
+            sc = 0.0
+            if wd in pref_set:
+                sc += 35.0
+            if self.prefs.long_run_day and wd == self.prefs.long_run_day:
+                sc += 18.0
+            if (d - timedelta(days=1)) in occ or (d + timedelta(days=1)) in occ:
+                sc -= 24.0
+            # Extra avoidance for MD+1 (24h post-match) and MD-1 (24h pre-match)
+            if self.match_map.get(d - timedelta(days=1), 0) >= 60:
+                sc -= 48.0
+            elif self.match_map.get(d - timedelta(days=1), 0) >= 40:
+                sc -= 18.0
+            if self.match_map.get(d + timedelta(days=1), 0) >= 60:
+                sc -= 38.0
+            elif self.match_map.get(d + timedelta(days=1), 0) >= 40:
+                sc -= 12.0
+            cap_d = self.day_cap_min.get(d)
+            sc += min(8.0, (cap_d if cap_d is not None else 90) / 12.0)
+            if cap_d is not None and cap_d <= 22 and wd not in pref_set and not (d in self.overrides and self.overrides[d].preferred):
+                free_roomy = sum(
+                    1
+                    for x in open_d
+                    if x not in picked
+                    and (self.day_cap_min.get(x) is None or self.day_cap_min.get(x) >= 30)
+                    and self.match_map.get(x - timedelta(days=1), 0) < 60
+                )
+                if free_roomy >= (needed - len(picked)):
+                    sc -= 38.0  # Strongly avoid 15-20m micro-slots when full open days exist
+                else:
+                    sc -= 14.0
+            if jitter:
+                sc += rng.uniform(-14.0, 14.0)
+            return sc
+
+        if self.spaced:
+            # When not all fit: the race first, then a day with a minimum duration
+            stays = sorted((d for d in open_d if self._stays(d)), key=lambda d: (d not in self.race_dates, d not in agreed))
+            forced = stays[: max(needed, len(agreed | (self.race_dates & set(open_d))))]
+            taken = set(forced) | (prior_chosen or set())
+            free = [d for d in open_d if not self._stays(d) and not beside(d, taken)]
+            points = {d: score(d) for d in free}
+            best = max(spaced_sets(free, needed - len(forced)), key=lambda c: sum(points[d] for d in c))
+            return sorted([*forced, *best])
+
+        while len(picked) < needed:
+            scored = [(score(d), d) for d in open_d if d not in picked]
             scored.sort(key=lambda x: x[0], reverse=True)
-            chosen.append(scored[0][1])
+            picked.append(scored[0][1])
             occ.add(scored[0][1])
-        return sorted(chosen)
+        return sorted(picked)
 
     def _build_seed_candidate(
         self, rng: random.Random, style: str, dur_scale: float, jitter_days: bool
@@ -1718,10 +1752,13 @@ class TrajectoryOptimizer:
                 d in self.race_dates
                 or lock_lr
                 or (d in self.overrides and self.overrides[d].preferred)
+                or (self.spaced and self._stays(d))
             ):
                 return cand
             wi = self.day_to_week[d]
             free_days = [x for x in self.open_days_by_week[wi] if x not in cand]
+            if self.spaced:
+                free_days = [x for x in free_days if self._stays(x) or not beside(x, cand.keys() - {d})]
             if free_days:
                 dst = rng.choice(free_days)
                 cand.pop(d)
@@ -1733,6 +1770,43 @@ class TrajectoryOptimizer:
                 new_t = cur_type if cur_type in allowed_dst else allowed_dst[0]
                 cand[dst] = (new_t, self._clamp_dur(new_t, cur_min, dst, max_30d_cap=safe_30d_dst))
         return cand
+
+    def vary(self, sched: dict[date, tuple[str, int]]) -> dict[date, tuple[str, int]]:
+        """Not the same session (kind and duration) twice in a row, when another one is just as safe.
+
+        The other one is equally hard or lighter, never longer and with no worse safety score. With moderate recovery
+        or complaints it is never a heavier kind. Nothing there: the repeat stays.
+        """
+        sched = dict(sched)
+        careful = self.snap.risk_band != "green" or bool(self.latest_readiness and self.latest_readiness.soreness)
+        days = sorted(sched)
+        for i in range(1, len(days)):
+            d = days[i]
+            kind, mins = sched[d]
+            if sched[d] != sched[days[i - 1]] or kind not in VARIETY_GROUPS or self._stays(d) or self._chosen_type(d):
+                continue
+            group = VARIETY_GROUPS[kind]
+            allowed = self._allowed_types_for_day(d, self.day_to_week[d], False, i)
+            cap = self._safe_session_cap_for_day(d, [(x, sched[x][1]) for x in days[:i] if sched[x][0] != "RACE"])
+            before = self.simulate_and_score(sched)
+            found: list[tuple[int, int, str]] = []
+            for rank, other in enumerate(group):
+                step = rank - group.index(kind)
+                # A lighter kind is always possible; a heavier one only when the day allows it and all is well
+                if not step or (step > 0 and (careful or other not in allowed)):
+                    continue
+                if other == "ECONOMY_RUN" and not self.prefs.allow_economy_micro_runs:
+                    continue
+                dur = self._clamp_dur(other, mins, d, max_30d_cap=cap)
+                if dur > mins:
+                    continue
+                after = self.simulate_and_score({**sched, d: (other, dur)})
+                if after.hard_violations <= before.hard_violations and after.injury_safety >= before.injury_safety - 0.5:
+                    found.append((dur, -abs(step), other))
+            if found:  # the one that keeps the most minutes, then the closest kind
+                dur, _, other = max(found)
+                sched[d] = (other, dur)
+        return sched
 
     def optimize(
         self, beam_seeds: int = 180, annealing_steps: int = 1600

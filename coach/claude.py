@@ -349,6 +349,7 @@ class AICoach:
             f"Voorkeuren: {p.runs_per_week}x/week, dagen {','.join(p.preferred_days)}, "
             f"lange duurloop {p.long_run_day or 'geen voorkeur'}, doel {p.goal.goal_type}"
             f"{' op ' + p.goal.race_date.isoformat() if p.goal.race_date else ''}.\n"
+            f"{'Nooit 2 dagen achter elkaar rennen staat aan (Instellingen, Training).' + chr(10) if p.no_consecutive_days else ''}"
             f"{'Alle wedstrijden: ' + races_text(p) + '.' + chr(10) if p.races else ''}"
             f"Status: CTL={snap.ctl:.1f}, ATL={snap.atl:.1f}, TSB={snap.tsb:+.1f}, ACWR={snap.acwr:.2f} "
             f"({snap.risk_band}), VDOT={athlete.vdot:.1f}.\n"
@@ -461,7 +462,9 @@ class AICoach:
             a.preferences.max_runs_per_week = max(a.preferences.max_runs_per_week, count)
             svc.db.upsert_athlete(a)
             svc.recalculate_plan(athlete_id, fetch_weather=False, sync_external_calendar=False)
-            return f"OK: standaard {count} runs per week."
+            spaced = a.preferences.no_consecutive_days and count >= 4
+            note = " 'Nooit 2 dagen achter elkaar rennen' staat aan, dus de app plant hooguit om de dag." if spaced else ""
+            return f"OK: standaard {count} runs per week.{note}"
         if name == "log_readiness":
             def score(key: str) -> int | None:
                 return svc.assumed_score(athlete_id, 4) if args.get(key) is None else int(args[key])

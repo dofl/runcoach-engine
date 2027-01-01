@@ -497,6 +497,7 @@ def generate_adaptive_plan(
     wellness_days: list[WellnessDay] | None = None,
     joint_run_dates: set[date] | None = None,
     joint_is_faster: bool = False,
+    no_run_days: set[date] | None = None,
 ) -> tuple[list[PlannedWorkout], FitnessSnapshot, list[str]]:
     """Generate a mathematically optimized multi-week plan using Digital Twin + Wellness + TrajectoryOptimizer."""
     overrides = overrides or {}
@@ -748,6 +749,7 @@ def generate_adaptive_plan(
         joint_run_dates=joint_run_dates,
         joint_is_faster=joint_is_faster,
         season=season,
+        no_run_days=no_run_days,
     )
 
     def run_minutes(sched: dict[date, tuple[str, int]], races: bool = False) -> list[tuple[date, float]]:
@@ -769,6 +771,7 @@ def generate_adaptive_plan(
         # Only a plan with a much longer run is made again, now with rest or easy days around that run
         optimizer = optimizer_for(jump_days=planned_jumps, rest_days=planned_rest)
         best_sched, report = optimizer.optimize(beam_seeds=180, annealing_steps=1600)
+    best_sched = optimizer.vary(best_sched)
     athlete.last_optimization = report.to_dict()
 
     # 5. Materialize winning schedule into rich structured PlannedWorkouts

@@ -324,6 +324,11 @@ def save_preferences():
             athlete.preferences.injury_sensitivity = form.get(
                 "injury_sensitivity", athlete.preferences.injury_sensitivity
             )
+            # Only a box the athlete changed is a choice; otherwise the default keeps following the runs per week
+            if "rest_between_runs_shown" in form:
+                ticked = "rest_between_runs" in form
+                if ticked != (form["rest_between_runs_shown"] == "1"):
+                    athlete.preferences.rest_between_runs = ticked
             athlete.preferences.intensity_mode = form.get(
                 "intensity_mode", athlete.preferences.intensity_mode
             )

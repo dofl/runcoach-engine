@@ -21,6 +21,7 @@ from engine.joint_run import align_joint_workout_pair
 from engine.jump import SERIOUS, jump_warning, planned_references, rest_days, rest_reason, rest_warning
 from engine.metrics import compute_activity_loads, compute_fitness_snapshot
 from engine.planner import generate_adaptive_plan
+from engine.spacing import chosen, conflicts
 from engine.wellness import analyze_wellness
 from integrations import status
 from integrations.calendar_ics import fetch_and_parse_external_calendar
@@ -339,6 +340,19 @@ class RunCoachService(AccountsMixin, DeletionMixin, JointNoticeMixin):
             for partner_obj in map(self.db.get_athlete, my_joint.values())
         )
 
+        cur_week_sun = today + timedelta(days=(6 - today.weekday()))
+        next_monday = cur_week_sun + timedelta(days=1)
+        # Never two days in a row: which stored runs of this week may stay beside another one
+        spaced = athlete.preferences.no_consecutive_days
+        beside_ok = my_joint_dates | {d for d, ov in overrides.items() if chosen(ov)}
+        beside_ok |= {r.race_date for r in athlete.preferences.all_races()} | {athlete.preferences.goal.race_date}
+        no_run_days: set[date] = set()
+        if preserve_current_week and spaced:
+            stored = self.db.list_planned_workouts(athlete_id, start_date=today, end_date=cur_week_sun)
+            kept = [w.scheduled_date for w in stored if w.status == "planned"]
+            if cur_week_sun in set(kept) - conflicts(kept, completed_run_dates, beside_ok):
+                no_run_days = {next_monday}  # Sunday stays, so next week starts with a rest day
+
         workouts, snap, cal_notes = generate_adaptive_plan(
             athlete=athlete,
             activities=activities,
@@ -350,6 +364,7 @@ class RunCoachService(AccountsMixin, DeletionMixin, JointNoticeMixin):
             wellness_days=wellness_days,
             joint_run_dates=my_joint_dates,
             joint_is_faster=joint_is_faster,
+            no_run_days=no_run_days,
         )
 
         # Persist updated calibration (VDOT, HR max, baseline efficiency)
@@ -358,8 +373,6 @@ class RunCoachService(AccountsMixin, DeletionMixin, JointNoticeMixin):
         # Week-lock policy: during automatic background syncs (preserve_current_week=True),
         # keep the running Mon-Sun week frozen once planned (only manual recalc, day overrides, a corrected night,
         # or Sunday-evening weekly-plan may alter the active week).
-        cur_week_sun = today + timedelta(days=(6 - today.weekday()))
-        next_monday = cur_week_sun + timedelta(days=1)
         frozen_cur_week = False
         if preserve_current_week:
             existing_cur_week = [
@@ -391,6 +404,8 @@ class RunCoachService(AccountsMixin, DeletionMixin, JointNoticeMixin):
                     if old and (not new or new[0].workout_type != old.workout_type):
                         self.db.replace_future_plan(athlete_id, d, d, new)
                         existing_cur_week = [x for x in existing_cur_week if x.scheduled_date != d] + new
+                if spaced:
+                    existing_cur_week = self._space_out(athlete_id, existing_cur_week, workouts, completed_run_dates, beside_ok)
                 future_only = [w for w in workouts if w.scheduled_date >= next_monday]
                 if next_monday <= end_date:
                     self.db.replace_future_plan(athlete_id, next_monday, end_date, future_only)
@@ -459,6 +474,31 @@ class RunCoachService(AccountsMixin, DeletionMixin, JointNoticeMixin):
 
         return workouts, snap, cal_notes
 
+    def _space_out(
+        self, athlete_id: str, stored: list[PlannedWorkout], new: list[PlannedWorkout], done: set[date], keep: set[date]
+    ) -> list[PlannedWorkout]:
+        """A stored week with two days in a row: drop only those runs, and move them where the new plan has room."""
+        keep = keep | {w.scheduled_date for w in stored if w.locked_by_user}
+        dropped = conflicts([w.scheduled_date for w in stored], done, keep)
+        if not dropped:
+            return stored
+        kept = [w for w in stored if w.scheduled_date not in dropped]
+        room = len(dropped)
+        last = max(w.scheduled_date for w in stored)
+        sunday = last + timedelta(days=6 - last.weekday())
+        for w in new:
+            days = [x.scheduled_date for x in kept]
+            if room and w.scheduled_date <= sunday and w.scheduled_date not in days and w.scheduled_date not in done:
+                if not conflicts([*days, w.scheduled_date], done, keep | set(days)):
+                    kept.append(w)
+                    room -= 1
+        for d in dropped - {w.scheduled_date for w in kept}:
+            self.db.replace_future_plan(athlete_id, d, d, [])
+        for w in kept:
+            if w not in stored:
+                self.db.replace_future_plan(athlete_id, w.scheduled_date, w.scheduled_date, [w])
+        return sorted(kept, key=lambda w: w.scheduled_date)
+
     def rest_cause(self, athlete_id: str, target_date: date) -> str:
         """Why the planner wants rest on this day (today and tomorrow only); empty when it doesn't."""
         today = date.today()
@@ -520,8 +560,17 @@ class RunCoachService(AccountsMixin, DeletionMixin, JointNoticeMixin):
             and w.workout_type not in ("RECOVERY_RUN", "RACE")
             and self.db.get_joint_partner_for_date(athlete_id, w.scheduled_date)
         }
+        athlete = self.db.get_athlete(athlete_id)
+        spaced = bool(athlete and athlete.preferences.no_consecutive_days)
+        run_days = {d for d, _ in planned + done}
         found: dict[date, list[str]] = {}
         for d, minutes in planned:
+            in_a_row = (
+                "Let op: de dag ervoor loop je ook, en je wilt nooit 2 dagen achter elkaar rennen. "
+                "Deze training blijft staan. Loop rustig, of verzet hem."
+                if spaced and d - timedelta(days=1) in run_days
+                else ""
+            )
             cause = self.rest_cause(athlete_id, d) if d in chosen else ""
             recovery = f"{SERIOUS}{cause}. Inkorten of overslaan is verstandig." if cause else ""
             jump = jump_warning(int(minutes), longest[d])
@@ -533,8 +582,8 @@ class RunCoachService(AccountsMixin, DeletionMixin, JointNoticeMixin):
                 if d in after_long
                 else ""
             )
-            if recovery or jump or after:
-                found[d] = [x for x in (recovery, after, jump) if x]
+            if recovery or jump or after or in_a_row:
+                found[d] = [x for x in (recovery, after, jump, in_a_row) if x]
         return found
 
     def unplanned_reason(self, athlete_id: str, target_date: date) -> str:

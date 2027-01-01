@@ -897,6 +897,11 @@ def render_training_settings(athlete: Athlete, races_html: str = "") -> str:
             ("ambitious", "Ambitieus"),
         ]
     )
+    rest_hint = "Na elke run komt een rustdag. Wedstrijden, samenlopen en dagen die je zelf kiest blijven staan."
+    if athlete.preferences.no_consecutive_days and athlete.preferences.runs_per_week >= 4:
+        rest_hint += f" Je koos {athlete.preferences.runs_per_week}× per week, maar de app plant nu hooguit om de dag. Sommige weken zijn dat er minder."
+    elif athlete.preferences.rest_between_runs is None:
+        rest_hint += " Staat vanzelf aan bij 3× per week of minder."
     mode_opts = "".join(
         f"<option value='{m}' {'selected' if athlete.preferences.intensity_mode == m else ''}>{lbl}</option>"
         for m, lbl in [
@@ -1015,6 +1020,10 @@ def render_training_settings(athlete: Athlete, races_html: str = "") -> str:
 
           <label class="fld">Blessuregevoeligheid</label>
           <select name="injury_sensitivity">{sens_opts}</select>
+
+          <input type="hidden" name="rest_between_runs_shown" value="{int(athlete.preferences.no_consecutive_days)}">
+          <label class="check-row" style="font-weight:700;color:var(--text)"><input type="checkbox" name="rest_between_runs" value="1" {'checked' if athlete.preferences.no_consecutive_days else ''}> Nooit 2 dagen achter elkaar rennen</label>
+          <p class="card-sub">{rest_hint}</p>
 
           <label class="fld">Doelsturing op horloge</label>
           <select name="intensity_mode">{mode_opts}</select>
