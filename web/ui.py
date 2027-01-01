@@ -123,8 +123,13 @@ def build_calendar_window_json(
         routes_by_date=routes_by_date,
         rungo_enabled=service.routing.is_rungo_enabled_for(athlete),
         garmin_enabled=service.routing.is_garmin_enabled_for(athlete),
-        warnings=service.run_warnings(athlete.athlete_id),
+        warnings=_day_notes(service, athlete.athlete_id),
     )
+
+
+def _day_notes(service: RunCoachService, athlete_id: str) -> dict[date, list[str]]:
+    """Per day the warnings about its run, or why it is a rest day after a long run."""
+    return {d: [text] for d, text in service.rest_reasons(athlete_id).items()} | service.run_warnings(athlete_id)
 
 
 def _login_label(db: Database, username: str, label: str) -> str:
@@ -248,7 +253,7 @@ def render_dashboard(
     rungo_ok = service.routing.is_rungo_enabled_for(athlete)
     garmin_ok = service.routing.is_garmin_enabled_for(athlete)
 
-    warnings = service.run_warnings(athlete.athlete_id)
+    warnings = _day_notes(service, athlete.athlete_id)
 
     # Also the planner's 14 days, which can end after the calendar
     joint = joint_choices(service, athlete.athlete_id, week_start, max(plan_end, today + timedelta(days=13)))

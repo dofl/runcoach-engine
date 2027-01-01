@@ -25,7 +25,7 @@ from engine.external_sport import (
     get_match_intensity_scale,
     get_match_minutes_for_date,
 )
-from engine.jump import big_jumps, jump_level, planned_references
+from engine.jump import big_jumps, jump_level, planned_references, rest_days
 from engine.metrics import compute_activity_loads, compute_fitness_snapshot
 from engine.optimizer import OptimizationReport, TrajectoryOptimizer
 from engine.wellness import WellnessSummary, analyze_wellness
@@ -701,16 +701,24 @@ def generate_adaptive_plan(
         joint_is_faster=joint_is_faster,
     )
 
-    def run_minutes(sched: dict[date, tuple[str, int]]) -> list[tuple[date, float]]:
-        return [(d, float(m)) for d, (t, m) in sched.items() if t != "RACE"]
+    def run_minutes(sched: dict[date, tuple[str, int]], races: bool = False) -> list[tuple[date, float]]:
+        return [(d, float(m)) for d, (t, m) in sched.items() if races or t != "RACE"]
 
-    jump_days = big_jumps(recent_run_history, [], since=as_of - timedelta(days=1))
-    optimizer = optimizer_for(jump_days=jump_days)
+    def long_runs(sched: dict[date, tuple[str, int]]) -> tuple[set[date], set[date]]:
+        """Days with a big jump, and the rest days after every much longer run (a race too)."""
+        yesterday = as_of - timedelta(days=1)
+        return (
+            big_jumps(recent_run_history, run_minutes(sched), since=yesterday),
+            set(rest_days(recent_run_history, run_minutes(sched, races=True), since=yesterday)),
+        )
+
+    jump_days, rest = long_runs({})
+    optimizer = optimizer_for(jump_days=jump_days, rest_days=rest)
     best_sched, report = optimizer.optimize(beam_seeds=180, annealing_steps=1600)
-    planned_jumps = big_jumps(recent_run_history, run_minutes(best_sched), since=as_of - timedelta(days=1))
-    if planned_jumps != jump_days:
-        # Only a plan with a big jump is made again, now with easy days around that run
-        optimizer = optimizer_for(jump_days=planned_jumps)
+    planned_jumps, planned_rest = long_runs(best_sched)
+    if planned_jumps != jump_days or (planned_rest - rest) & best_sched.keys():
+        # Only a plan with a much longer run is made again, now with rest or easy days around that run
+        optimizer = optimizer_for(jump_days=planned_jumps, rest_days=planned_rest)
         best_sched, report = optimizer.optimize(beam_seeds=180, annealing_steps=1600)
     athlete.last_optimization = report.to_dict()
 

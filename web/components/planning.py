@@ -166,6 +166,9 @@ def _render_inline_day_panel(
         elif ov and ov.blocked:
             rest_title = "Dag vrij gezet"
             rest_desc = "Je hebt deze dag op 'Niet lopen' gezet. Je kunt rechts met één klik weer kiezen voor Standaard of Wel lopen."
+        elif warnings:
+            rest_title = "Een rustdag"
+            rest_desc = esc(warnings[0])
         elif has_match_ov and ext.date_overrides[d_iso] == 0:
             rest_title = "Geen voetbalwedstrijd · Rustdag"
             rest_desc = "Je hebt de wedstrijd voor deze datum uitgezet. Zet deze dag rechts op 'Wel lopen' als je hier wilt trainen."

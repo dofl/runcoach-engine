@@ -216,6 +216,7 @@ class TrajectoryOptimizer:
         joint_run_dates: set[date] | None = None,
         joint_is_faster: bool = False,
         jump_days: set[date] | None = None,
+        rest_days: set[date] | None = None,
     ):
         self.athlete = athlete
         self.prefs = athlete.preferences
@@ -238,6 +239,7 @@ class TrajectoryOptimizer:
         self.joint_run_dates = joint_run_dates or set()
         self.joint_is_faster = joint_is_faster
         self.jump_days = jump_days or set()  # days with a run about twice as long as recent ones (engine/jump.py)
+        self.rest_days = rest_days or set()  # the days after a much longer run than usual (engine/jump.py)
 
         paces = pace_zones_from_vdot(athlete.vdot)
         easy_mid_sec = (paces.easy_fast_sec + paces.easy_slow_sec) / 2.0
@@ -326,7 +328,7 @@ class TrajectoryOptimizer:
                     continue
                 if ov and ov.blocked and d != self.race_date:
                     continue
-                # Rest on the day after a big jump in duration, unless a run was chosen for this date
+                # Rest on the day after a much longer run than usual, unless a run was chosen for this date
                 if self._after_jump(d) and d != self.race_date and not (ov and (ov.preferred or ov.min_minutes or self._chosen_type(d))):
                     continue
                 # Protect 24h pre-race rest day (Bosquet 2007 taper best practice) unless explicitly requested
@@ -461,7 +463,7 @@ class TrajectoryOptimizer:
         return max(28, safe_cap)
 
     def _after_jump(self, d: date) -> bool:
-        return d - timedelta(days=1) in self.jump_days
+        return d in self.rest_days
 
     def _before_jump(self, d: date) -> bool:
         return d + timedelta(days=1) in self.jump_days
@@ -489,7 +491,7 @@ class TrajectoryOptimizer:
                 or self.match_map.get(d + timedelta(days=1), 0) >= 40
                 or self.week_phases[self.day_to_week.get(d, 0)][0] in ("recovery", "taper")
                 or (ov and ov.requested_workout_type == "RECOVERY_RUN")
-                or d - timedelta(days=1) in self.jump_days
+                or d in self.rest_days
                 or d + timedelta(days=1) in self.jump_days
             )
             floor = 0 if easy_day else self.prefs.min_minutes_by_day.get(_wd(d), 0)
