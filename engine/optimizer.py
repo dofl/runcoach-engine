@@ -28,7 +28,7 @@ from typing import Any
 
 from engine.calibration import pace_zones_from_vdot
 from engine.digital_twin import DigitalTwinProfile
-from engine.season import Season, next_step
+from engine.season import Season, expected_seconds, next_step
 from engine.workouts import estimate_planned_cv_load
 from engine.external_sport import (
     build_match_schedule_map,
@@ -520,6 +520,10 @@ class TrajectoryOptimizer:
     def _before_jump(self, d: date) -> bool:
         return d + timedelta(days=1) in self.jump_days
 
+    def _back_from_break_for_custom(self) -> bool:
+        """With an own distance the long run's usual floor must not lift a runner who is just back from a break."""
+        return bool(self.season and self.snap.days_since_last_run >= 14 and any(r.custom for r in self.season.races))
+
     def _chosen_type(self, d: date) -> bool:
         """True when the athlete asked for this kind of training on this date (a filter for easy running is no such request)."""
         ov = self.overrides.get(d)
@@ -797,6 +801,8 @@ class TrajectoryOptimizer:
             g = (self.season.race_on(d) if self.season else None) or self.prefs.goal
             if g.target_time_sec:
                 return max(15, int(round(g.target_time_sec / 60.0)))
+            if g.custom:  # always a season then
+                return max(15, int(round(expected_seconds(g, self.snap) / 60.0)))
             return {"5k": 28, "10k": 55, "half_marathon": 120, "marathon": 250}.get(g.goal_type, 45)
         if wtype == "ASSESSMENT_6MIN":
             return 26
@@ -819,7 +825,7 @@ class TrajectoryOptimizer:
                 t_min = max(t_min, 28)
             elif wtype == "STRIDES_EASY":
                 t_min = max(t_min, 20 if short_open_ok else 28)
-            elif wtype in LONG_RUN_TYPES and self.snap.recent_longest_min_30d >= 45.0:
+            elif wtype in LONG_RUN_TYPES and self.snap.recent_longest_min_30d >= 45.0 and not self._back_from_break_for_custom():
                 t_min = max(t_min, 38)
         eff_cap = cap if cap is not None else t_max
         # Apply physiological duration ceilings around football matches

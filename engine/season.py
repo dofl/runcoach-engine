@@ -7,14 +7,20 @@ What is evidence and what is convention:
 - Taper of about two weeks at 41-60% less volume: Bosquet 2007 (doi:10.1249/mss.0b013e31806010e0), Wang 2023 (doi:10.1371/journal.pone.0282838).
 - Longer long runs go with faster (half) marathons, observational: Fokkema 2020 (doi:10.1111/sms.13725).
 - No trial tested how to space races. Recovery weeks, main/side priority and the lengths below are coaching convention.
+
+A race with an own distance (`Goal.custom`) also uses the season, even as the only race. Its long runs aim at time on
+feet: 80% of the expected race time (target time or the app's estimate), never below the usual length for that
+distance, at most 150 minutes (180 above 32 km, 135 with two runs a week). These numbers are coaching convention;
+no trial tested them. Elevation and terrain are not modelled.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from models import Goal, Preferences
+from models import FitnessSnapshot, Goal, Preferences
 
 WEEK = timedelta(days=7)
 MAIN, SIDE = "main", "side"
@@ -31,14 +37,35 @@ _AFTER = {
 _AFTER_SHORT = (("deload", 0.80),)
 _REST_DAYS = {"half_marathon": 2, "marathon": 4}  # days without running right after the race, others 1
 _WEEKLY_GROWTH = 1.06  # counting back; slower than the +10% safety rule, so a missed week does no harm
+_TIME_ON_FEET = 0.8  # share of the expected race time to reach in the longest training run
+_USUAL_LONG = ((5.0, 60), (10.0, 75), (21.0975, 105), (42.195, 150))
+_FALLBACK_PACE = 390  # sec/km when the app has no estimate yet
+
+
+def estimated_seconds(km: float, snap: FitnessSnapshot | None) -> float:
+    """The app's finish time for any distance, on the curve through its 5 km and half marathon estimates."""
+    five, half = (snap.pred_5k_sec, snap.pred_hm_sec) if snap else (0, 0)
+    if not five or not half or half <= five:
+        return km * _FALLBACK_PACE
+    return five * (km / 5.0) ** (math.log(half / five) / math.log(21.0975 / 5.0))
+
+
+def expected_seconds(race: Goal, snap: FitnessSnapshot | None) -> float:
+    """How long the race takes: the target time, else the app's estimate."""
+    return race.target_time_sec or estimated_seconds(race.km, snap)
+
+
+def _usual_long_run(km: float) -> float:
+    if km <= _USUAL_LONG[0][0]:
+        return _USUAL_LONG[0][1]
+    for (a, x), (b, y) in zip(_USUAL_LONG, _USUAL_LONG[1:], strict=False):
+        if km <= b:
+            return x + (y - x) * (km - a) / (b - a)
+    return _USUAL_LONG[-1][1]
 
 
 def monday(d: date) -> date:
     return d - timedelta(days=d.weekday())
-
-
-def _size(race: Goal) -> int:
-    return GOAL_TYPES.index(race.goal_type) if race.goal_type in GOAL_TYPES else 0
 
 
 def auto_priority(race: Goal, races: list[Goal]) -> str:
@@ -47,7 +74,7 @@ def auto_priority(race: Goal, races: list[Goal]) -> str:
         if other is race or not other.race_date or not race.race_date:
             continue
         near = abs((other.race_date - race.race_date).days) <= _CLOSE_DAYS
-        if near and (_size(other), other.race_date) > (_size(race), race.race_date):
+        if near and (other.km, other.race_date) > (race.km, race.race_date):
             return SIDE
     return MAIN
 
@@ -65,7 +92,8 @@ class SeasonWeek:
 
 
 class Season:
-    def __init__(self, prefs: Preferences):
+    def __init__(self, prefs: Preferences, snap: FitnessSnapshot | None = None):
+        self._snap = snap  # for the expected time of an own distance
         self.races = sorted((r for r in prefs.all_races() if r.race_date), key=lambda r: r.race_date)
         self.main = [r for r in self.races if priority(r, self.races) == MAIN] or self.races
         self.dates = {r.race_date for r in self.races}
@@ -104,9 +132,10 @@ class Season:
                     self._fixed.setdefault(week, SeasonWeek("easier", "deload", easier, r))
 
     @classmethod
-    def of(cls, prefs: Preferences) -> Season | None:
-        """The season, or None when the athlete has fewer than two races (then nothing changes)."""
-        return cls(prefs) if len(prefs.races) >= 2 else None
+    def of(cls, prefs: Preferences, snap: FitnessSnapshot | None = None) -> Season | None:
+        """The season, or None with fewer than two races and no own distance (then nothing changes)."""
+        wanted = len(prefs.races) >= 2 or any(r.custom and r.race_date for r in prefs.all_races())
+        return cls(prefs, snap) if wanted else None
 
     def race_on(self, d: date) -> Goal | None:
         return next((r for r in self.races if r.race_date == d), None)
@@ -132,6 +161,10 @@ class Season:
         minutes = _LONG_RUN.get(race.goal_type, 60)
         if race.goal_type == "marathon" and self._runs <= 2:
             minutes = 135
+        if race.custom:
+            cap = 135 if self._runs <= 2 else 150 if race.km <= 32 else 180
+            on_feet = _TIME_ON_FEET * expected_seconds(race, self._snap) / 60.0
+            minutes = 5 * round(min(cap, max(_usual_long_run(race.km), on_feet)) / 5)
         return minutes if race in self.main else round(minutes * 0.8)
 
     def last_long_run_week(self, race: Goal) -> date:
@@ -179,8 +212,37 @@ def day_nl(d: date) -> str:
     return f"{d.day} {_MONTHS[d.month - 1]}"
 
 
-def race_label(race: Goal) -> str:
+def distance_label(race: Goal) -> str:
     distance = RACE_NL.get(race.goal_type, "wedstrijd")
+    if race.distance_km:
+        distance = f"{race.distance_km:g} km".replace(".", ",")
+    return distance
+
+
+def goal_text(goal: Goal) -> str:
+    """The goal for the coach and the command line: the plain type, or the own distance."""
+    return distance_label(goal) if goal.custom else goal.goal_type
+
+
+def time_notes(prefs: Preferences, today: date, snap: FitnessSnapshot | None) -> list[str]:
+    """Per coming own distance: how long it probably takes, where that comes from, and the long run aimed at."""
+    season = Season(prefs, snap)
+    notes = []
+    for r in season.races:
+        if not r.custom or r.race_date < today:
+            continue
+        seconds = expected_seconds(r, snap)
+        about = clock(300 * round(seconds / 300))[:-3]
+        how = "Dat is je streeftijd." if r.target_time_sec else "Dat volgt uit je recente trainingen."
+        notes.append(
+            f"{distance_label(r)[0].upper()}{distance_label(r)[1:]}: naar schatting ongeveer {about} uur onderweg. {how} "
+            f"De app mikt op een langste training van ongeveer {season.peak_long_run(r)} minuten. Dat is een vuistregel, niet bewezen."
+        )
+    return notes
+
+
+def race_label(race: Goal) -> str:
+    distance = distance_label(race)
     return f"{race.race_name} ({distance})" if race.race_name else distance
 
 
@@ -219,9 +281,9 @@ def expected_long_runs(season: Season, today: date, longest: float, cautious: bo
     return found
 
 
-def season_lines(prefs: Preferences, today: date, longest: float) -> list[str]:
+def season_lines(prefs: Preferences, today: date, longest: float, snap: FitnessSnapshot | None = None) -> list[str]:
     """The season in a few lines of plain Dutch, from this week until the recovery after the last race."""
-    season = Season(prefs)
+    season = Season(prefs, snap)
     ahead = [r for r in season.races if r.race_date >= today]
     if not ahead:
         return []
@@ -254,12 +316,14 @@ def season_lines(prefs: Preferences, today: date, longest: float) -> list[str]:
     return lines
 
 
-def season_warnings(prefs: Preferences, today: date, longest: float, estimates: dict[str, float]) -> list[str]:
+def season_warnings(
+    prefs: Preferences, today: date, longest: float, estimates: dict[str, float], snap: FitnessSnapshot | None = None
+) -> list[str]:
     """Honest warnings: too little time to build up, races too close together, or a target time that doesn't fit.
 
     `estimates` is the app's own finish time per distance in seconds.
     """
-    season = Season(prefs)
+    season = Season(prefs, snap)
     ahead = [r for r in season.races if r.race_date >= today]
     cautious = prefs.injury_sensitivity == "conservative"
     runs = expected_long_runs(season, today, longest, cautious) if ahead else {}
@@ -269,7 +333,14 @@ def season_warnings(prefs: Preferences, today: date, longest: float, estimates: 
         peak = season.peak_long_run(r)
         reach = max([longest] + [m for w, m in runs.items() if w <= season.last_long_run_week(r)])
         # A race at least as long, shortly before, is preparation too
-        reach = max([reach] + [peak for x in season.races if _size(x) >= _size(r) and 0 < (r.race_date - x.race_date).days <= 84])
+        reach = max(
+            [reach]
+            + [
+                min(peak, season.peak_long_run(x)) if r.custom or x.custom else peak
+                for x in season.races
+                if x.km >= r.km and 0 < (r.race_date - x.race_date).days <= 84
+            ]
+        )
         if reach < 0.85 * peak:
             weeks, best = 0, longest
             while best < 0.85 * peak:
@@ -282,7 +353,15 @@ def season_warnings(prefs: Preferences, today: date, longest: float, estimates: 
                 f"{label[0].upper()}{label[1:]} op {day}: {short}. Je langste training komt dan op ongeveer {5 * round(reach / 5)} minuten; "
                 f"ongeveer {5 * round(peak / 5)} is beter. Loop hem rustig, zonder tijdsdoel, of kies een datum vanaf ongeveer {day_nl(start)}."
             )
-        estimate = estimates.get(r.goal_type) or 0
+        if r.custom and expected_seconds(r, snap) > 4 * 3600:
+            found.append(
+                f"Je {label} duurt waarschijnlijk meer dan vier uur. De app traint tot ongeveer {5 * round(peak / 5)} minuten achter elkaar "
+                "en is niet gemaakt voor ultra's. Zoek daarvoor een eigen ultraschema."
+            )
+        if r.custom and not prefs.allow_long_runs:
+            found.append(f"Lange duurlopen staan uit. Zonder die bereidt het schema je niet voor op je {label}.")
+        # An own distance: compare with the estimate for exactly that distance
+        estimate = (estimated_seconds(r.km, snap) if snap else 0) if r.custom else estimates.get(r.goal_type) or 0
         room = min(0.10, 0.03 + 0.0025 * ((r.race_date - today).days / 7))
         if r.target_time_sec and estimate and r.target_time_sec < estimate * (1 - room):
             found.append(
@@ -305,12 +384,14 @@ def season_warnings(prefs: Preferences, today: date, longest: float, estimates: 
 _PLAUSIBLE_MIN = {"5k": (12, 75), "10k": (25, 150), "half_marathon": (58, 240), "marathon": (120, 480)}
 
 
-def parse_clock(text: str, goal_type: str) -> int | None:
+def parse_clock(text: str, goal_type: str, km: float = 0.0) -> int | None:
     """Seconds from a target time such as 1:55:00, 1:55 or 52:30; None when empty. Raises ValueError with a Dutch message."""
     text = text.strip().replace(".", ":")
     if not text:
         return None
     low, high = _PLAUSIBLE_MIN.get(goal_type, (10, 600))
+    if km:  # an own distance
+        low, high = km * 2.7, km * 20  # up to a walking pace: hilly trails take long
     try:
         parts = [int(p) for p in text.split(":")]
     except ValueError:

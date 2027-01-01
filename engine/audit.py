@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from config import BASE_DIR, DATA_DIR
+from engine.season import goal_text
 from models import Athlete, FitnessSnapshot, PlannedWorkout, format_duration
 from service import RunCoachService
 
@@ -296,7 +297,7 @@ def run_full_audit(
         )
         summary_lines.append(
             f"\nAtleet: {athlete.name} ({athlete.watch_model}, horloge gepauzeerd={'ja' if athlete.shadow_mode else 'nee'}, "
-            f"{athlete.preferences.runs_per_week}x/wk, doel={athlete.preferences.goal.goal_type})"
+            f"{athlete.preferences.runs_per_week}x/wk, doel={goal_text(athlete.preferences.goal)})"
         )
         summary_lines.append(
             f"Metrics: CTL={snap.ctl:.1f}, ATL={snap.atl:.1f}, ACWR={snap.acwr:.2f} ({snap.risk_band}), VDOT={athlete.vdot:.1f}"

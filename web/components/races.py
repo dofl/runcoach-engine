@@ -6,7 +6,7 @@ import hashlib
 import json
 from datetime import date
 
-from engine.season import MAIN, SIDE, Season, auto_priority, clock, season_lines, season_warnings
+from engine.season import MAIN, SIDE, Season, auto_priority, clock, season_lines, season_warnings, time_notes
 from models import FitnessSnapshot, Goal, Preferences
 from web.components import esc
 from web.components.warnings import render_warnings
@@ -27,7 +27,11 @@ def _options(choices: list[tuple[str, str]], chosen: str) -> str:
 
 
 def _race_block(race: Goal, races: list[Goal], today: date) -> str:
-    distances = _DISTANCES if race.goal_type != "general_fitness" else [("general_fitness", "Andere afstand"), *_DISTANCES]
+    distances = [*_DISTANCES, ("custom", "Eigen afstand")]
+    if race.goal_type == "general_fitness":
+        distances = [("general_fitness", "Andere afstand"), *distances]
+    chosen = "custom" if race.distance_km else race.goal_type
+    km = f"{race.distance_km:g}".replace(".", ",") if race.distance_km else ""
     auto = f"Auto: {_PRIORITY[auto_priority(race, races)]}" if race.race_date and len(races) > 1 else "Automatisch"
     priorities = [("", auto), (MAIN, "Hoofddoel"), (SIDE, "Tussendoel")]
     day = race.race_date.isoformat() if race.race_date else ""
@@ -38,7 +42,8 @@ def _race_block(race: Goal, races: list[Goal], today: date) -> str:
       <legend>Wedstrijd{past}</legend>
       <div class="race-grid">
         <label><span class="fld">Datum</span><input type="date" name="races_date" value="{day}" required></label>
-        <label><span class="fld">Afstand</span><select name="races_type">{_options(distances, race.goal_type)}</select></label>
+        <label><span class="fld">Afstand</span><select name="races_type">{_options(distances, chosen)}</select></label>
+        <label class="race-km"><span class="fld">Kilometers</span><input type="text" inputmode="decimal" name="races_km" value="{km}" maxlength="5" placeholder="Bijv. 26" autocomplete="off"></label>
         <label><span class="fld">Streeftijd (hoeft niet)</span><input type="text" name="races_target" value="{target}" maxlength="8" placeholder="Bijv. 1:55:00" autocomplete="off"></label>
         <label><span class="fld">Belang</span><select name="races_priority">{_options(priorities, race.priority)}</select></label>
         <label class="race-wide"><span class="fld">Naam (hoeft niet)</span><input type="text" name="races_name" value="{esc(race.race_name)}" maxlength="80" placeholder="Bijv. Voorjaarsloop"></label>
@@ -56,10 +61,11 @@ def _estimates(snap: FitnessSnapshot) -> dict[str, float]:
 def render_races(prefs: Preferences, snap: FitnessSnapshot | None, longest: float, today: date) -> str:
     """The fields for the goal and all races; part of the form of the training page. `longest`: training run of the last 30 days."""
     races = prefs.all_races()
-    season_html = warnings_html = ""
+    season_html = warnings_html = notes_html = ""
     if snap and races:
-        warnings_html = render_warnings(season_warnings(prefs, today, longest, _estimates(snap)))
-        lines = season_lines(prefs, today, longest) if Season.of(prefs) else []
+        warnings_html = render_warnings(season_warnings(prefs, today, longest, _estimates(snap), snap))
+        notes_html = "".join(f"<p class='card-sub race-note'>{esc(x)}</p>" for x in time_notes(prefs, today, snap))
+        lines = season_lines(prefs, today, longest, snap) if Season.of(prefs) else []
         if lines:
             items = "".join(f"<li>{esc(x)}</li>" for x in lines)
             season_html = (
@@ -75,6 +81,7 @@ def render_races(prefs: Preferences, snap: FitnessSnapshot | None, longest: floa
     <input type="hidden" name="races_shown" value="{races_state(prefs)}">
     {goal_select}
     {warnings_html}
+    {notes_html}
     <div id="race-list">{"".join(_race_block(r, races, today) for r in races)}</div>
     <template id="race-template">{_race_block(Goal(goal_type="10k"), [], today)}</template>
     <button class="btn btn-pill-outline btn-sm" type="button" id="race-add">+ Wedstrijd toevoegen</button>

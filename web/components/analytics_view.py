@@ -542,7 +542,7 @@ def render_analytics_view(
     # A dated race: the button names what it changes, so no race changes distance unnoticed (app.js follows the choice)
     goal_labels = {
         k: f"Verander je {race_label(cur_goal)} op {day_nl(cur_goal.race_date)} in een {RACE_NL[k]}"
-        if cur_goal.race_date and k != cur_goal.goal_type
+        if cur_goal.race_date and (k != cur_goal.goal_type or cur_goal.custom)
         else "Stel in als wedstrijddoel"
         for k in ("5k", "10k", "half_marathon")
     }

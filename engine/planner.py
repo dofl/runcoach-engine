@@ -542,7 +542,7 @@ def generate_adaptive_plan(
         cur += timedelta(days=7)
 
     prefs.refresh_goal(as_of)
-    season = Season.of(prefs)
+    season = Season.of(prefs, snap)
     if season and not season.week(as_of):  # long after the last race there is no season any more
         season = None
     race_dates = season.dates if season else {prefs.goal.race_date}

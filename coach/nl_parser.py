@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from models import WEEKDAY_CODES
+from models import WEEKDAY_CODES, Goal
 
 NL_DAY_MAP = {
     "maandag": "mon",
@@ -201,6 +201,15 @@ def parse_dutch_message(text: str, today: date | None = None) -> ParsedIntent:
             except ValueError:
                 race_d = None
         params = {"goal_type": goal_type, "race_date": race_d}
+        m_km = re.search(r"(?<![\d.,-])(\d{1,3}(?:[.,]\d)?)\s*(?:km|kilometer|k)\b", low)
+        # A named (half) marathon is the goal; a km figure beside it says something else, such as what is run now
+        named = re.search(r"halve|marathon|\bhm\b", low)
+        if m_km and not named and 3 <= (km := float(m_km.group(1).replace(",", "."))) <= 100:
+            own = Goal()
+            own.set_distance(km)
+            params["goal_type"] = own.goal_type
+            if own.distance_km:
+                params["distance_km"] = own.distance_km
         if race_d and re.search(r"\b(ook|extra|tweede|nog een)\b", low):
             params["extra"] = True  # next to the race that is already there
         return ParsedIntent("goal", params)

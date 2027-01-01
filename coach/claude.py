@@ -32,7 +32,7 @@ from coach.connection import (  # noqa: F401 - some names are re-exported
     send,
     without_private_data,
 )
-from engine.season import races_text
+from engine.season import goal_text, races_text
 from models import RUN_SPORTS, WEEKDAY_CODES, WEEKDAY_NL, WEEKDAY_SHORT_NL, Athlete
 
 if TYPE_CHECKING:
@@ -171,6 +171,7 @@ TOOLS: list[dict[str, Any]] = [
                 "goal_type": {"type": "string", "enum": ["general_fitness", "5k", "10k", "half_marathon", "marathon"]},
                 "race_date": _DATE,
                 "race_name": {"type": "string"},
+                "distance_km": {"type": "number", "minimum": 3, "maximum": 100, "description": "Eigen afstand in km (3-100); goal_type mag dan de dichtstbijzijnde zijn"},
                 "extra": {"type": "boolean"},
             },
             "required": ["goal_type"],
@@ -229,6 +230,8 @@ def check_arguments(tools: list[dict[str, Any]], name: str, args: Any, today: da
             continue
         if kind == "integer":
             ok = type(value) is int and spec.get("minimum", value) <= value <= spec.get("maximum", value)
+        elif kind == "number":
+            ok = type(value) in (int, float) and spec.get("minimum", value) <= value <= spec.get("maximum", value)
         elif kind == "boolean":
             ok = isinstance(value, bool)
         elif kind == "array":
@@ -347,7 +350,7 @@ class AICoach:
             f"Vandaag: {today.isoformat()} ({WEEKDAY_NL[WEEKDAY_CODES[today.weekday()]]}).\n"
             f"Atleet: {athlete.name} (horloge: {athlete.watch_model}).\n"
             f"Voorkeuren: {p.runs_per_week}x/week, dagen {','.join(p.preferred_days)}, "
-            f"lange duurloop {p.long_run_day or 'geen voorkeur'}, doel {p.goal.goal_type}"
+            f"lange duurloop {p.long_run_day or 'geen voorkeur'}, doel {goal_text(p.goal)}"
             f"{' op ' + p.goal.race_date.isoformat() if p.goal.race_date else ''}.\n"
             f"{'Alle wedstrijden: ' + races_text(p) + '.' + chr(10) if p.races else ''}"
             f"Status: CTL={snap.ctl:.1f}, ATL={snap.atl:.1f}, TSB={snap.tsb:+.1f}, ACWR={snap.acwr:.2f} "
@@ -481,9 +484,12 @@ class AICoach:
             )
         if name == "set_goal":
             rd = date.fromisoformat(args["race_date"]) if args.get("race_date") else None
-            svc.set_goal(athlete_id, args["goal_type"], race_date=rd, race_name=str(args.get("race_name") or ""), extra=bool(args.get("extra")))
-            races = races_text(svc.db.get_athlete(athlete_id).preferences)
-            return f"OK: doel {args['goal_type']} ingesteld.{' Alle wedstrijden: ' + races + '.' if races else ''}"
+            svc.set_goal(athlete_id, args["goal_type"], race_date=rd, race_name=str(args.get("race_name") or ""), extra=bool(args.get("extra")),
+                         distance_km=args.get("distance_km"))
+            prefs = svc.db.get_athlete(athlete_id).preferences
+            races = races_text(prefs)
+            stored = next((r for r in prefs.all_races() if r.race_date == rd), prefs.goal)
+            return f"OK: doel {goal_text(stored)} ingesteld.{' Alle wedstrijden: ' + races + '.' if races else ''}"
         if name == "set_joint_run":
             td = _d("date")
             en = bool(args.get("enabled", True))

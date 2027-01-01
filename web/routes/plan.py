@@ -251,24 +251,33 @@ def _races_from_form(form, prefs: Preferences) -> list[Goal]:
     """All races from the rows of the settings page. A new race can't be in the past; a finished one may stay."""
     known = {r.race_date for r in prefs.all_races()}
     races: dict[date, Goal] = {}
-    rows = zip(
-        *(form.getlist(f"races_{k}") for k in ("date", "type", "name", "target", "priority")), strict=True
-    )
-    for raw_date, kind, name, target, prio in rows:
+    columns = [form.getlist(f"races_{k}") for k in ("date", "type", "name", "target", "priority")]
+    columns.append(form.getlist("races_km") or [""] * len(columns[0]))  # a page opened before an update has no km field
+    for raw_date, kind, name, target, prio, km in zip(*columns, strict=True):
         if not raw_date.strip():
             raise RaceInputError("Vul bij elke wedstrijd een datum in, of haal de lege weg.")
         day = date.fromisoformat(raw_date.strip())
-        if kind not in GOAL_TYPES or prio not in ("", MAIN, SIDE):
+        if kind not in (*GOAL_TYPES, "custom") or prio not in ("", MAIN, SIDE):
             raise ValueError("unknown race choice")
         if day in races:
             raise RaceInputError(f"Er staan twee wedstrijden op {day_nl(day)}. Eén per dag kan.")
         if day not in known and not date.today() <= day <= date.today() + timedelta(days=1095):
             raise RaceInputError(f"De datum {day.strftime('%d-%m-%Y')} is al geweest of te ver weg.")
+        race = Goal(goal_type=kind, race_date=day, race_name=name.strip()[:80], priority=prio)
+        if kind == "custom":
+            try:
+                own = float(km.strip().replace(",", "."))
+            except ValueError as exc:
+                raise RaceInputError("Vul bij Eigen afstand het aantal kilometers in.") from exc
+            try:
+                race.set_distance(own)
+            except ValueError as exc:
+                raise RaceInputError(str(exc)) from exc
         try:
-            seconds = parse_clock(target, kind)
+            race.target_time_sec = parse_clock(target, race.goal_type, race.km if race.custom else 0.0)
         except ValueError as exc:
             raise RaceInputError(str(exc)) from exc
-        races[day] = Goal(goal_type=kind, race_date=day, target_time_sec=seconds, race_name=name.strip()[:80], priority=prio)
+        races[day] = race
     return list(races.values())
 
 
@@ -354,7 +363,7 @@ def save_preferences():
                 rd = date.fromisoformat(rd_str) if rd_str else None
                 old = next((r for r in prefs.all_races() if r.race_date == rd), prefs.goal)
                 kind = form.get("goal_type", old.goal_type)
-                same = old.goal_type == kind and old.race_date == rd
+                same = old.goal_type == kind and old.race_date == rd and not old.custom
                 goal = Goal(
                     goal_type=kind,
                     race_date=rd,

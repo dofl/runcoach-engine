@@ -6,6 +6,7 @@ import math
 import uuid
 from datetime import date
 
+from engine.season import distance_label
 from engine.calibration import compute_hr_zones, pace_zones_from_vdot
 from models import (
     Athlete,
@@ -813,7 +814,7 @@ def build_workout(
 
     elif workout_type == "RACE":
         goal = next((r for r in athlete.preferences.races if r.race_date == scheduled_date), athlete.preferences.goal)
-        goal_label = goal.race_name or goal.goal_type.upper()
+        goal_label = goal.race_name or (distance_label(goal) if goal.custom else goal.goal_type.upper())
         title = f"Wedstrijddag: {goal_label}"
         intensity_bucket = "hard"
         est_if = 0.94

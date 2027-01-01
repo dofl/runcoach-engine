@@ -1111,6 +1111,7 @@ class RunCoachService(AccountsMixin, DeletionMixin, JointNoticeMixin):
         race_name: str = "",
         as_of: date | None = None,
         extra: bool = False,
+        distance_km: float | None = None,
     ) -> list[PlannedWorkout]:
         """Set the goal. With several races, or with `extra`, this adds or changes the race on that date and keeps the others."""
         athlete = self.db.get_athlete(athlete_id)
@@ -1119,12 +1120,19 @@ class RunCoachService(AccountsMixin, DeletionMixin, JointNoticeMixin):
         prefs = athlete.preferences
         goal = Goal(goal_type=goal_type, race_date=race_date, target_time_sec=target_time_sec, race_name=race_name)
         others = [r for r in prefs.all_races() if r.race_date != race_date]
+        before = next((r for r in prefs.all_races() if r.race_date == race_date), None) if race_date else None
+        if distance_km is not None:
+            goal.set_distance(float(distance_km))
+        elif before and before.goal_type == goal_type:
+            goal.distance_km = before.distance_km
+        if goal.custom and not race_date:
+            raise ValueError("bij een eigen afstand is de wedstrijddatum nodig.")
         if race_date and (prefs.races or (extra and others)):  # add or change this race, keep the others
             old = next((r for r in prefs.all_races() if r.race_date == race_date), None)
             if old:
                 goal.race_name = race_name or old.race_name
                 goal.priority = old.priority
-                if old.goal_type == goal_type:
+                if old.goal_type == goal.goal_type and old.km == goal.km:
                     goal.target_time_sec = target_time_sec or old.target_time_sec
             prefs.set_races([*others, goal], as_of or date.today())
         elif prefs.races:
