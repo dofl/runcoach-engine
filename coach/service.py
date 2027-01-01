@@ -223,7 +223,8 @@ class CoachService:
                 nw = upcoming[0]
                 wd = WEEKDAY_SHORT_NL[WEEKDAY_CODES[nw.scheduled_date.weekday()]].capitalize()
                 nxt = f"\nVolgende: **{wd} {nw.scheduled_date.strftime('%d-%m')}** · {nw.title}"
-            return CoachReply(text=f"🛋 Vandaag rustdag voor {athlete.name}.{nxt}", parse_markdown=True)
+            why = self.service.rest_reasons(athlete.athlete_id).get(today, "")
+            return CoachReply(text=f"🛋 Vandaag rustdag voor {athlete.name}. {why}".rstrip() + nxt, parse_markdown=True)
         return CoachReply(text=self.warning_lines(athlete, today) + self.format_workout_compact(w), parse_markdown=True, workout_for_keyboard=w)
 
     # --- Antigravity CLI bridge ---

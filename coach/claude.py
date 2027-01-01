@@ -271,6 +271,7 @@ class AICoach:
                 f"- {wd} {w.scheduled_date.isoformat()}: {w.title} (~{w.total_duration_sec // 60} min, "
                 f"~{w.estimated_distance_m / 1000:.1f} km, status={w.status})"
             )
+        lines += [f"- {d.isoformat()}: {text}" for d, text in self.service.rest_reasons(athlete_id).items() if start <= d <= end]
         return "\n".join(lines) or "(geen trainingen gepland)"
 
     def _system_prompt(self, athlete: Athlete) -> str:
@@ -367,7 +368,8 @@ class AICoach:
             svc.move_workout(athlete_id, _d("from_date"), _d("to_date"), args.get("reason") or "Verplaatst via coach")
             if note := self._no_run(athlete_id, _d("to_date")):
                 return f"OK: {args['from_date']} is nu een rustdag. {note}"
-            return f"OK: training verplaatst van {args['from_date']} naar {args['to_date']}."
+            warnings = svc.run_warnings(athlete_id).get(_d("to_date"), [])
+            return " ".join([f"OK: training verplaatst van {args['from_date']} naar {args['to_date']}.", *warnings])
         if name == "block_day":
             svc.block_day(athlete_id, _d("date"), args.get("reason") or "Rustdag via coach")
             if self._has_run(athlete_id, _d("date")):

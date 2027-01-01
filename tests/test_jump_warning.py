@@ -164,7 +164,7 @@ class PlannerTests(JumpTestCase):
     def test_no_second_calculation_without_a_jump(self) -> None:
         today = date(2027, 3, 2)
         self.history(today)
-        self.choose(today + timedelta(days=1), min_minutes=60)  # a step, not a big jump
+        self.choose(today + timedelta(days=1), min_minutes=55)  # a step, but not long enough for a rest day
         from engine.optimizer import TrajectoryOptimizer
 
         with patch.object(TrajectoryOptimizer, "optimize", autospec=True, side_effect=TrajectoryOptimizer.optimize) as calls:

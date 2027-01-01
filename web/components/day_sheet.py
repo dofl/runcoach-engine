@@ -149,6 +149,9 @@ def render_day_sheet_template(
         if run_state == "blocked":
             rest_title = "Vrij gezet"
             rest_why = "Je hebt deze dag eenmalig als niet beschikbaar ingesteld."
+        elif warnings:
+            rest_title = "Rustdag"
+            rest_why = warnings[0]
         elif d_iso in ext.date_overrides and ext.date_overrides[d_iso] == 0:
             rest_title = "Rustdag (geen wedstrijd)"
             rest_why = "De voetbalwedstrijd op deze datum is eenmalig uitgezet. Je kunt hier nu desgewenst ook een run inplannen."

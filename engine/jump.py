@@ -5,15 +5,21 @@ compared each run with the longest one of the 30 days before it. Overuse injurie
 +10% (hazard ratio 1.64 up to +30%, 1.52 up to +100%) and most frequent above +100% (2.28). So there is
 evidence for a line at 10% and one at double, and none for a line in between.
 The study used distance, we use minutes; "about double" therefore starts a little below 2.
+
+The rest day after a run of +30% or more is our own choice. The study looked at the long run itself, not at the day
+after it, and found no higher risk above +30% than just below it. The line is not at +10% because athletes who finish
+a normal build-up step a little longer than planned pass that all the time. In 12 simulated weeks with five runs a
+week and the long run on Saturday, +10% cost 2 to 4 of the 60 runs and +30% none (three or four runs a week: none).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, timedelta
 
 STEP_RATIO = 1.10
 BIG_RATIO = 1.90
+REST_RATIO = 1.30  # from here the next day is a rest day
 SHORT_RUN_MIN = 30  # a run up to this length is never called a jump
 MIN_REFERENCE = 20  # reference after a month without (real) runs
 
@@ -55,6 +61,48 @@ def big_jumps(done: list[tuple[date, float]], planned: list[tuple[date, float]],
     return {d for d, m in done if d >= since and jump_level(m, longest_before(done, d)) == "big"} | {
         d for d, m in planned if d >= since and jump_level(m, refs[d]) == "big"
     }
+
+
+def _day_totals(runs: Iterable[tuple[date, float]]) -> list[tuple[date, float]]:
+    totals: dict[date, float] = {}
+    for d, minutes in runs:
+        totals[d] = totals.get(d, 0.0) + minutes
+    return list(totals.items())
+
+
+def rest_days(
+    done: list[tuple[date, float]], planned: list[tuple[date, float]], since: date
+) -> dict[date, tuple[float, float]]:
+    """Each day after a much longer run from `since`: {rest day: (minutes of that run, longest in the 30 days before it)}.
+
+    Every run is compared with the longest single run, and the total of a day with the highest day total. So two runs on
+    one day (or a recording in two parts) count together, and somebody who often runs twice a day gets no extra rest.
+    """
+    found: dict[date, tuple[float, float]] = {}
+    for runs in (_day_totals(done), done):
+        refs = planned_references(runs, planned)
+        compared = [(d, m, longest_before(runs, d)) for d, m in runs if d >= since]
+        for d, minutes, longest in compared + [(d, m, refs[d]) for d, m in planned if d >= since]:
+            if minutes > SHORT_RUN_MIN and minutes >= max(longest, MIN_REFERENCE) * REST_RATIO:
+                found[d + timedelta(days=1)] = (minutes, longest)
+    return found
+
+
+def rest_reason(minutes: float, longest: float) -> str:
+    """Why the day after this run is a rest day."""
+    usual = f"was {longest:.0f} min je langste" if longest >= 1 else "liep je niet"
+    return (
+        f"Rust, want {minutes:.0f} min lopen op de dag ervoor is veel langer dan je gewend bent. "
+        f"In de 30 dagen daarvoor {usual}. Je lichaam heeft tijd nodig om te herstellen."
+    )
+
+
+def rest_warning(minutes: float) -> str:
+    """For a run that stays on such a day, because the athlete chose it."""
+    return (
+        f"Let op: de dag ervoor is met {minutes:.0f} min lopen veel langer dan je gewend bent. "
+        "Rust is nu verstandig. Ga je toch? Loop kort en heel rustig."
+    )
 
 
 def jump_warning(minutes: int, longest: float) -> str:

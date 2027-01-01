@@ -35,6 +35,7 @@ sqlite3.connect = _connect_without_fsync
 SLOW_FILES = {
     "test_day_settings.py",
     "test_local_planner.py",
+    "test_rest_after_long_run.py",
     "test_web_actions.py",
 }
 
