@@ -534,10 +534,13 @@ class GarminCourseExporter:
         if not athlete:
             raise RouteExportError(f"Onbekende atleet: {athlete_id}")
         try:
-            cid, url = self._garmin.upload_course(athlete, name=name, track=route.track)
+            uploaded = self._garmin.upload_course(athlete, name=name, track=route.track)
         except Exception as exc:
             raise RouteExportError(str(exc)) from exc
-        return RouteExportResult(exporter_key=self.key, external_id=cid, url=url)
+        cid, url = uploaded
+        return RouteExportResult(
+            exporter_key=self.key, external_id=cid, url=url, warning=getattr(uploaded, "warning", "")
+        )
 
     def delete(self, external_id: str, *, athlete_id: str = "") -> bool:
         if not external_id or not self._garmin or not self._db or not athlete_id:
@@ -546,3 +549,8 @@ class GarminCourseExporter:
         if not athlete:
             return False
         return bool(self._garmin.delete_course(athlete, external_id))
+
+    def delete_stale(self, athlete: Athlete, name_prefix: str, keep_ids: set[str], before_id: str) -> list[str]:
+        if not self._garmin:
+            return []
+        return self._garmin.delete_stale_courses(athlete, name_prefix, keep_ids, before_id)

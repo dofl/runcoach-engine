@@ -12,6 +12,7 @@ from config import Settings
 from db import Database
 from integrations import status
 from models import Athlete, PlannedWorkout
+from routing.area_names import route_area_name
 from routing.elevation import ElevationStore
 from routing.exporters import (
     GarminCourseExporter,
@@ -48,6 +49,20 @@ from routing.map_tiles import DEFAULT_TILE_URL, TileStore
 from routing.osm_area import DEFAULT_OVERPASS_URL, OsmAreaStore
 
 log = logging.getLogger("runcoach.routing")
+
+COURSE_NAME_MAX = 48
+
+
+def course_name_prefix(day: date) -> str:
+    """How the app's course names for one day begin, e.g. ``RC 31-12 ``."""
+    return f"RC {day:%d-%m} "
+
+
+def course_name(day: date, distance_m: float, place: str, compass_dir: str) -> str:
+    """Name in the watch's course list: date, distance and the park or neighbourhood (else the direction)."""
+    km = f"{distance_m / 1000.0:.1f}".replace(".", ",")
+    return f"{course_name_prefix(day)}{km} km {place or compass_dir or ''}".strip()[:COURSE_NAME_MAX]
+
 
 class RouteService:
     """Standalone routing domain service (mirrors `coach.service.CoachService`).
@@ -178,9 +193,30 @@ class RouteService:
             for old in old_routes:
                 if old.get("garmin_course_id") and not old.get("is_favorite"):
                     try:
-                        gm.delete(old["garmin_course_id"], athlete_id=athlete.athlete_id)
+                        if gm.delete(old["garmin_course_id"], athlete_id=athlete.athlete_id):
+                            self._log_course_removed(athlete.athlete_id, old)
                     except Exception:
                         pass
+
+    def _log_course_removed(self, athlete_id: str, route: dict[str, Any]) -> None:
+        day = date.fromisoformat(str(route["scheduled_date"]))
+        name = (route.get("metrics") or {}).get("course_name") or course_name(
+            day, route["distance_m"], "", route.get("compass_dir") or ""
+        )
+        self.db.log_sync("garmin_cleanup", "ok", f"Oude koers uit Garmin Connect verwijderd: {name}", athlete_id)
+
+    def _remove_stale_courses(self, athlete: Athlete, day: date, new_id: str) -> None:
+        """Courses of this day that the app made but no route uses any more (e.g. an earlier delete failed)."""
+        gm = self.garmin_exporter
+        try:
+            removed = gm.delete_stale(athlete, course_name_prefix(day), self.db.list_garmin_course_ids(), new_id)
+        except Exception as exc:
+            log.warning("Old Garmin courses not removed: %s", status.clean(exc))
+            return
+        for name in removed:
+            self.db.log_sync(
+                "garmin_cleanup", "ok", f"Oude koers uit Garmin Connect verwijderd: {name}", athlete.athlete_id
+            )
 
     def clear_routes_for_date(self, athlete_id: str, scheduled_date: date) -> int:
         """Remove stale non-favorite local & cloud routes for `(athlete_id, scheduled_date)`."""
@@ -608,26 +644,24 @@ class RouteService:
                                 self.db.set_workout_route_rungo(other["route_id"], "", "")
                             else:
                                 self.db.clear_workout_route_garmin(other["route_id"])
+                                self._log_course_removed(athlete_id, other)
                     except Exception:
                         pass
 
         w = self.db.get_workout_for_date(athlete_id, scheduled_date)
         km_txt = f"{rt['distance_m'] / 1000.0:.1f}".replace(".", ",")
-        wd_nl = ["Ma", "Di", "Wo", "Do", "Vr", "Za", "Zo"][scheduled_date.weekday()]
         loc = rt.get("start_name") or athlete.weather_location or "Start"
+        route_name = course_name(scheduled_date, rt["distance_m"], self._area_name(rt), rt.get("compass_dir") or "")
         joint = (rt.get("metrics") or {}).get("joint") or {}
         if joint.get("role") == "shared_plus_solo":
             sh_km = f"{float(joint.get('shared_distance_m') or 0.0) / 1000.0:.1f}".replace(".", ",")
             so_km = f"{float(joint.get('solo_distance_m') or 0.0) / 1000.0:.1f}".replace(".", ",")
             p_name = joint.get("partner_name") or "partner"
-            route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
             desc = f"RunCoach Samenloop · {sh_km} km met {p_name} + {so_km} km solo ({scheduled_date.isoformat()})"
         elif joint.get("role") == "shared_only":
             p_name = joint.get("partner_name") or "partner"
-            route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
             desc = f"RunCoach Samenloop met {p_name} ({scheduled_date.isoformat()})"
         else:
-            route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
             desc = f"RunCoach · {w.title} ({scheduled_date.isoformat()})" if w else f"RunCoach · {scheduled_date.isoformat()}"
 
         try:
@@ -643,6 +677,7 @@ class RouteService:
             self.db.log_sync(f"{exporter_key}_push", "error", f"Route push: {exc}"[:500], athlete_id)
             raise
         self.select_route(athlete_id, scheduled_date, rt["route_id"])
+        self.db.update_workout_route_metrics(rt["route_id"], {**(rt.get("metrics") or {}), "course_name": route_name})
         if exporter_key == "rungo":
             self.db.set_workout_route_rungo(rt["route_id"], res.external_id, res.url)
         elif exporter_key == "garmin":
@@ -650,14 +685,28 @@ class RouteService:
             # Only clean up older past-day RunCoach courses AFTER the new upload succeeded,
             # and strictly when the athlete explicitly opted in via `garmin_cleanup_old_courses`.
             # Tomorrow's course is pushed the evening before: today's course may still be needed.
+            self._remove_stale_courses(athlete, scheduled_date, res.external_id)
             self.cleanup_past_garmin_courses(athlete, before_date=min(scheduled_date, date.today()))
         self.db.log_sync(
             f"{exporter_key}_push",
-            "ok",
-            f"Route van {km_txt} km gestuurd naar {exp.label}.",
+            "warning" if res.warning else "ok",
+            res.warning or f"Route van {km_txt} km gestuurd naar {exp.label}.",
             athlete_id,
         )
-        return self.db.get_workout_route(rt["route_id"]) or rt
+        pushed = self.db.get_workout_route(rt["route_id"]) or rt
+        if res.warning:
+            pushed["watch_warning"] = res.warning
+        return pushed
+
+    def _area_name(self, route: dict[str, Any]) -> str:
+        """Park or neighbourhood of a stored route, from the map it was made with. "" when unknown."""
+        with _PLAN_LOCK:  # a map takes a lot of memory
+            try:
+                area = self.planner.store.get_if_cached(route["start_lat"], route["start_lon"], route["distance_m"])
+                return route_area_name(area, route.get("track") or []) if area else ""
+            except Exception as exc:
+                log.warning("No area name for the route: %s", status.clean(exc))
+                return ""
 
     def cleanup_past_garmin_courses(self, athlete: Athlete, before_date: date) -> int:
         """Delete older non-favorite RunCoach-created Garmin courses from past dates.

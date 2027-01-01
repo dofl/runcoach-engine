@@ -11,7 +11,7 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toast.classList.remove('show');
-    }, isError ? 3600 : 2500);
+    }, isError ? Math.max(3600, toast.textContent.length * 60) : 2500);
   }
   window.showToast = showToast;
 
@@ -1929,9 +1929,9 @@ document.addEventListener('click', (e) => {
         box.dataset.garmin = data.garmin_enabled ? '1' : '0';
         renderBox(box, data.routes || []);
         const okMsg = exporter === 'garmin'
-          ? 'Koers staat in Garmin Connect en in de wachtrij voor je horloge!'
+          ? 'Koers staat in Garmin Connect en is naar je horloge gestuurd. Synchroniseer je horloge.'
           : 'Route staat in RunGo! Tik op Open in RunGo -> Send to Watch.';
-        if (window.showToast) window.showToast(okMsg);
+        if (window.showToast) window.showToast(data.warning || okMsg, Boolean(data.warning));
       } catch (err) {
         pushBtn.disabled = false;
         pushBtn.innerHTML = origHtml;

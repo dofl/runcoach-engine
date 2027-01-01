@@ -282,6 +282,7 @@ def api_push_route():
     return _json_response({
         "ok": True,
         "exporter": exporter,
+        "warning": pushed.get("watch_warning") or "",
         "rungo_url": pushed.get("rungo_url") or "",
         "rungo_route_id": pushed.get("rungo_route_id") or "",
         "garmin_course_url": pushed.get("garmin_course_url") or "",

@@ -41,6 +41,7 @@ class RouteExportResult:
     external_id: str
     url: str
     extra: dict[str, Any] = field(default_factory=dict)
+    warning: str = ""  # saved, but not everything arrived (e.g. not on the watch)
 
 
 class RouteExporter(Protocol):

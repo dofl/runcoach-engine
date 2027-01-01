@@ -228,6 +228,12 @@ class RoutesMixin:
             ).fetchall()
         return [self._row_to_route_dict(r) for r in rows]
 
+    def list_garmin_course_ids(self) -> set[str]:
+        """Every Garmin course a stored route (of any runner) still points to."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT garmin_course_id FROM workout_routes WHERE garmin_course_id != ''").fetchall()
+        return {str(r["garmin_course_id"]) for r in rows}
+
     def toggle_workout_route_favorite(self, route_id: str) -> bool:
         with self.connect() as conn:
             row = conn.execute(

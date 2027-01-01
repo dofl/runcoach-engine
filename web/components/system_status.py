@@ -113,6 +113,7 @@ _RESULT = {
     "partial": ("Gelukt", OK),
     "error": ("Mislukt", BAD),
     "fallback": ("Mislukt", BAD),
+    "warning": ("Let op", WARN),
     "skipped": ("Overgeslagen", IDLE),
     "busy": ("Bezig", IDLE),
 }
