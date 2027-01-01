@@ -583,6 +583,7 @@ p { margin: 0; }
 .tao-dash-grid > * { min-width: 0; }
 @media (max-width: 960px) { .tao-dash-grid { grid-template-columns: minmax(0, 1fr); } }
 .tao-side-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.tao-side-col .grid-2 { grid-template-columns: minmax(0, 1fr); } /* too narrow for two */
 
 /* ---------- ICONIC TAO FIT SCORES TRIO (web_4.jpg & appstore_6.jpg) ---------- */
 .tao-fit-trio {
@@ -2088,6 +2089,15 @@ ul.push-text { padding-left: 18px; }
   gap: 6px;
   flex-wrap: wrap;
   margin-bottom: 10px;
+}
+#checkin-card .qp-tags[aria-label="Spierpijn of ziek"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+#checkin-card .qp-tags[aria-label="Spierpijn of ziek"] .qp-tag {
+  padding: 0 4px !important;  /* the button carries an inline padding */
+  line-height: 1.15;
 }
 .qp-tags-lbl {
   font-size: 12px;

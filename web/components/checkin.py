@@ -1,4 +1,4 @@
-"""Last block of the dashboard: soreness and illness with one tap, next to what the watch measured last night.
+"""Dashboard card under Plan & Voorkeuren: soreness and illness with one tap, next to what the watch measured last night.
 
 Watch data counts in the plan by itself. Only athletes without a watch connection fill in energy and sleep.
 """
@@ -122,7 +122,7 @@ def render_checkin_card(
         saved = latest if latest is not None and latest.checkin_date == today else None
         title, body = "Dagelijkse check-in", _manual_body(aid, today, saved)
     return f"""
-    <div class="tao-card" id="checkin-card" style="margin-top:16px">
+    <div class="tao-card" id="checkin-card">
       <div class="tao-card-head"><h2 class="tao-card-title">{title}</h2></div>
       {body}
     </div>"""
