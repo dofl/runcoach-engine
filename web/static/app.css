@@ -1781,7 +1781,7 @@ p { margin: 0; }
 .set-link { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; color: var(--text); text-decoration: none; }
 .set-link > span:last-child { min-width: 0; }
 .set-link strong { display: block; font-size: 14px; }
-.set-link small { display: block; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-link small { display: block; font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
 .set-link:hover, .set-link.active { background: var(--surface-alt); }
 .set-link.active { box-shadow: inset 3px 0 0 var(--brand); }
 .set-ico { display: inline-flex; color: var(--text-3); }

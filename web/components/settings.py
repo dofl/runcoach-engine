@@ -775,7 +775,7 @@ def render_settings_view(
 
     goal_names = {"general_fitness": "Conditie", "5k": "5 km", "10k": "10 km", "half_marathon": "Halve marathon", "marathon": "Marathon"}
     goal_state = f"{len(prefs.races)} wedstrijden" if prefs.races else distance_label(prefs.goal).capitalize() if prefs.goal.custom else goal_names.get(prefs.goal.goal_type, prefs.goal.goal_type)
-    services_on = [n for n, on in (("AI-coach", coach_conn), ("Intervals.icu", intervals_ok), ("Telegram", athlete.telegram_chat_id), ("Strava", service.strava.configured)) if on]
+    services_on = [n for n, on in (("AI-coach", coach_conn), ("Intervals.icu", intervals_ok), ("Telegram", athlete.telegram_chat_id), ("Strava", service.db.get_oauth_token(athlete.athlete_id, "strava"))) if on]
     if athlete.shadow_mode:
         push_state = "Gepauzeerd"
     elif push_subs:
@@ -793,7 +793,7 @@ def render_settings_view(
                           joint=bool(service.joint_partners(athlete.athlete_id)))),
         ("calendar", "calendar", "Agenda", "Trainingen in je agenda-app", calendar_page),
         ("weather", "sun", "Weer", athlete.weather_location or "Standaardlocatie", weather_page),
-        ("services", "cloud", "Koppelingen", ", ".join(services_on) or "Intervals.icu, Telegram", services_page),
+        ("services", "cloud", "Koppelingen", ", ".join(services_on) or "Niets gekoppeld", services_page),
         ("import", "upload", "Importeren", "Archief van Garmin of Strava", import_page),
         ("account", "logout", "Account", "Wachtwoord, thema, uitloggen", account_page),
     ]
