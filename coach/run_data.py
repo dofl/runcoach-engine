@@ -13,15 +13,18 @@ from typing import TYPE_CHECKING, Any
 
 from engine.adherence import match_activities_to_planned
 from engine.calibration import compute_hr_zones, is_cadence_locked_hr
+from engine.external_sport import get_match_minutes_for_date
 from models import (
     RUN_SPORTS,
     WEEKDAY_CODES,
+    WEEKDAY_NL,
     WEEKDAY_SHORT_NL,
     Activity,
     Athlete,
     PlannedWorkout,
     format_pace,
 )
+from service import REST_AFTER_MATCH, REST_BEFORE_MATCH, REST_BLOCKED, REST_WEEKDAY
 
 if TYPE_CHECKING:
     from service import RunCoachService
@@ -239,13 +242,47 @@ def recovery(service: "RunCoachService", athlete: Athlete, today: date, days: in
     return "\n".join(lines)
 
 
+def _rest_lines(service: "RunCoachService", athlete: Athlete, today: date, taken: set[date]) -> list[str]:
+    """The days without a run that have a known reason, one line per reason. Other days are ordinary rest."""
+    aid, end = athlete.athlete_id, today + timedelta(days=13)
+    after_long = service.rest_reasons(aid)
+    overrides = service.db.list_day_overrides(aid, today, end)
+    taken = taken | {a.run_date for a in _runs(service, aid, today, end)}
+    prefs = athlete.preferences
+    found: dict[str, list[str]] = {}
+    for d in (today + timedelta(days=i) for i in range(14)):
+        if d in taken:
+            continue
+        wd = WEEKDAY_CODES[d.weekday()]
+        ov = overrides.get(d)
+        if minutes := get_match_minutes_for_date(prefs, d):
+            why = f"Voetbalwedstrijd ({minutes} min)."
+        elif ov and ov.blocked:
+            why = REST_BLOCKED
+        elif d in after_long:
+            why = after_long[d]
+        elif cause := service.rest_cause(aid, d):  # today and tomorrow only
+            why = f"Rust, want {cause}."
+        elif get_match_minutes_for_date(prefs, d - timedelta(days=1)) >= 60:
+            why = REST_AFTER_MATCH
+        elif get_match_minutes_for_date(prefs, d + timedelta(days=1)) >= 60:
+            why = REST_BEFORE_MATCH
+        elif wd in prefs.unavailable_weekdays:
+            why = REST_WEEKDAY.format(weekday=WEEKDAY_NL[wd].capitalize())
+        else:
+            continue
+        found.setdefault(why, []).append(_day(d))
+    return [f"- rust {', '.join(days)}: {why}" for why, days in found.items()]
+
+
 def coming_plan(service: "RunCoachService", athlete: Athlete, today: date) -> str:
     """The next two weeks with why each run is there and what to watch out for."""
     aid, end = athlete.athlete_id, today + timedelta(days=13)
     warnings = service.run_warnings(aid)
     said: set[str] = set()  # the same explanation comes back on many days
     lines = []
-    for w in service.db.list_planned_workouts(aid, start_date=today, end_date=end):
+    workouts = service.db.list_planned_workouts(aid, start_date=today, end_date=end)
+    for w in workouts:
         lines.append(
             f"- {_day(w.scheduled_date)}: {_title(service, w)} ({_min(w.total_duration_sec)}, "
             f"{w.estimated_distance_m / 1000:.1f} km, fase {w.phase}, status {w.status})"
@@ -259,7 +296,6 @@ def coming_plan(service: "RunCoachService", athlete: Athlete, today: date) -> st
             if w.weather_note:
                 lines.append(f"  weer: {w.weather_note}")
         lines += [f"  waarschuwing: {text}" for text in warnings.get(w.scheduled_date, [])]
-    blocked = [d for d, o in sorted(service.db.list_day_overrides(aid, today, end).items()) if o.blocked]
-    if blocked:
-        lines.append("Geblokkeerde dagen: " + ", ".join(_day(d) for d in blocked) + ".")
-    return "\n".join(lines) or "(geen trainingen gepland in de komende 14 dagen)"
+    lines = lines or ["(geen trainingen gepland in de komende 14 dagen)"]
+    lines += _rest_lines(service, athlete, today, {w.scheduled_date for w in workouts})
+    return "\n".join(lines)

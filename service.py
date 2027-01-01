@@ -52,6 +52,13 @@ from models import (
 logger = logging.getLogger(__name__)
 
 
+# Why a day without a run is a rest day: shown in the day sheet and told to the AI coach
+REST_BLOCKED = "Je hebt deze dag eenmalig als niet beschikbaar ingesteld."
+REST_AFTER_MATCH = "24 uur na je voetbalwedstrijd. Rust geeft je hamstrings en pezen ruimte om te herstellen."
+REST_BEFORE_MATCH = "Morgen speel je een wedstrijd — vandaag rust houdt je benen fris en voorkomt hamstring-vermoeidheid."
+REST_WEEKDAY = "{weekday} staat in je vaste weekrooster op Vrij."
+
+
 def _day_nl(day: date) -> str:
     return f"{WEEKDAY_NL[WEEKDAY_CODES[day.weekday()]]} {day.strftime('%d-%m')}"
 
