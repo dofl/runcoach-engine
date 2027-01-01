@@ -1929,7 +1929,7 @@ document.addEventListener('click', (e) => {
         box.dataset.garmin = data.garmin_enabled ? '1' : '0';
         renderBox(box, data.routes || []);
         const okMsg = exporter === 'garmin'
-          ? 'Koers staat in Garmin Connect en is naar je horloge gestuurd. Synchroniseer je horloge.'
+          ? 'Route klaargezet; komt na synchroniseren op je horloge.'
           : 'Route staat in RunGo! Tik op Open in RunGo -> Send to Watch.';
         if (window.showToast) window.showToast(data.warning || okMsg, Boolean(data.warning));
       } catch (err) {

@@ -66,7 +66,7 @@ class NotificationsMixin:
         return {(r["service"], r["athlete_id"]): dict(r) for r in rows}
 
     def list_actions(self, limit: int = 50, problems_only: bool = False) -> list[dict]:
-        where = "WHERE status IN ('error', 'fallback') OR message LIKE '%beperkt ons%' " if problems_only else ""
+        where = "WHERE status IN ('error', 'fallback', 'warning') OR message LIKE '%beperkt ons%' " if problems_only else ""
         with self.connect() as conn:
             rows = conn.execute(f"SELECT * FROM sync_logs {where}ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [dict(r) for r in rows]

@@ -353,6 +353,15 @@ def _one_joint_run_a_day(conn: sqlite3.Connection) -> bool:
     return [row["name"] for row in conn.execute("PRAGMA table_info(joint_run_days)") if row["pk"]] == ["run_date"]
 
 
+# The app looked for the sent course in the wrong place and logged these warnings for routes that were queued.
+# What is left is true for every one of them. Newer warnings have another text and stay.
+_FALSE_WATCH_WARNINGS = (
+    "component = 'garmin_push' AND status = 'warning' AND ("
+    "message LIKE 'Route staat in Garmin Connect, maar is niet naar je horloge gestuurd.%'"
+    " OR message LIKE 'Route staat in Garmin Connect. Versturen naar je horloge is niet te controleren.%')"
+)
+
+
 def apply_migrations(conn: sqlite3.Connection) -> None:
     """Create schema if absent and apply idempotent versioned migrations."""
     conn.execute("PRAGMA journal_mode = WAL")
@@ -380,5 +389,9 @@ def apply_migrations(conn: sqlite3.Connection) -> None:
             )
             conn.execute("INSERT INTO joint_run_days SELECT run_date, partner_a, partner_b, created_at FROM joint_run_days_old")
             conn.execute("DROP TABLE joint_run_days_old")
+    if conn.execute(f"SELECT 1 FROM sync_logs WHERE {_FALSE_WATCH_WARNINGS} LIMIT 1").fetchone():
+        conn.execute(
+            f"UPDATE sync_logs SET status = 'ok', message = 'Route staat in Garmin Connect.' WHERE {_FALSE_WATCH_WARNINGS}"
+        )
     if int(conn.execute("PRAGMA user_version").fetchone()[0]) < SCHEMA_VERSION:
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

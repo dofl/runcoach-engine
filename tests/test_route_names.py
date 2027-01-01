@@ -1,16 +1,16 @@
-"""Course names with date and place, checked delivery to the watch and removal of unused courses."""
+"""Course names with date and place, sending to the watch and removal of unused courses."""
 
 from __future__ import annotations
 
 import tempfile
-import time
 import unittest
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from integrations.garmin import WATCH_NOT_SENT, WATCH_UNCHECKED, CourseUpload, GarminClient
+from db.schema import apply_migrations
+from integrations.garmin import WATCH_NOT_SENT, CourseUpload, GarminClient
 from routing.area_names import route_area_name, short_name
 from routing.models import GeneratedRoute
 from routing.osm_area import OsmAreaStore, build_query, compact
@@ -23,7 +23,33 @@ TRACK = [{"Lat": 1.0, "Lon": 1.0}, {"Lat": 1.01, "Lon": 1.0}]
 
 
 def listed(cid: int = 99, kind: str = "courses") -> dict:
-    return {"messages": [{"messageType": kind, "metaDataId": cid}]}
+    """The device message list as Garmin returns it: the id is in "metaData", not on the message itself."""
+    message = {
+        "messageId": 1,
+        "messageType": kind,
+        "messageStatus": "new",
+        "deviceId": 5,
+        "deviceName": "Watch",
+        "applicationKey": "watch",
+        "firmwareVersion": "1.0",
+        "wifiSetup": False,
+        "deviceXmlDataType": "x",
+        "hidden": False,
+        "createdTimeStamp": 1700000000000,
+        "updatedTimeStamp": None,
+        "metaData": {
+            "type": kind,
+            "fileType": "FIT",
+            "messageUrl": f"course-service/course/fit/{cid}/5?elevation=true",
+            "absolute": False,
+            "messageName": "Route",
+            "groupName": None,
+            "priority": 1,
+            "metaDataId": cid,
+            "appDetails": None,
+        },
+    }
+    return {"serviceHost": "https://example.invalid/", "numOfMessages": 1, "messages": [message]}
 
 
 def at(x: float, y: float) -> tuple[float, float]:
@@ -136,53 +162,73 @@ class GarminFakeCase(RunCoachTestCase):
 
 
 class DeliveryTests(GarminFakeCase):
-    def assert_only_this_course_sent(self, times: int) -> None:
-        self.assertEqual(self.api.client.post.call_count, times)
-        for call in self.api.client.post.call_args_list:
-            [message] = call.kwargs["json"]
-            self.assertEqual((message["messageType"], message["metaDataId"], message["deviceId"]), ("courses", 99, 5))
+    def assert_sent_once(self) -> None:
+        self.api.client.post.assert_called_once()
+        [message] = self.api.client.post.call_args.kwargs["json"]
+        self.assertEqual((message["messageType"], message["metaDataId"], message["deviceId"]), ("courses", 99, 5))
 
-    def test_listed_message_is_confirmed(self) -> None:
+    def test_queued_course_gives_no_warning(self) -> None:
         self.assertEqual(self.upload().warning, "")
-        self.assert_only_this_course_sent(1)
+        self.assert_sent_once()
 
-    def test_missing_message_is_sent_once_more(self) -> None:
-        self.api.get_device_messages.side_effect = [listed(99, "workouts"), listed()]
+    def test_course_the_watch_already_fetched_gives_no_warning(self) -> None:
+        self.api.get_device_messages.return_value = {"numOfMessages": 0, "messages": []}
         self.assertEqual(self.upload().warning, "")
-        self.assert_only_this_course_sent(2)
+        self.assert_sent_once()
 
-    def test_never_listed_gives_a_warning(self) -> None:
-        self.api.get_device_messages.return_value = {"messages": []}
-        result = self.upload()
-        self.assertEqual((result[0], result.warning), ("99", WATCH_NOT_SENT))
-        self.assert_only_this_course_sent(2)
-
-    def test_gone_after_the_watch_synced_is_no_failure(self) -> None:
-        self.api.get_device_messages.return_value = {"messages": []}
-        self.api.get_device_last_used.side_effect = lambda: {
-            "userDeviceId": 5, "lastUsedDeviceUploadTime": (time.time() + 1) * 1000
-        }
-        self.assertEqual(self.upload().warning, "")
-        self.assert_only_this_course_sent(1)
-
-    def test_sync_does_not_count_when_sending_failed(self) -> None:
+    def test_failed_request_gives_a_warning(self) -> None:
         self.api.client.post.side_effect = RuntimeError("API Error 500")
-        self.api.get_device_messages.return_value = {"messages": []}
-        self.api.get_device_last_used.return_value = {"userDeviceId": 5, "lastUsedDeviceUploadTime": 9e15}
-        self.assertEqual(self.upload().warning, WATCH_NOT_SENT)
+        for messages in (listed(98), listed(99, "workouts"), {"messages": []}, None):
+            with self.subTest(messages=messages):
+                self.api.client.post.reset_mock()
+                self.api.get_device_messages.return_value = messages
+                result = self.upload()
+                self.assertEqual((result[0], result.warning), ("99", WATCH_NOT_SENT))
+                self.assert_sent_once()
 
-    def test_unreadable_list_is_not_sent_again(self) -> None:
-        self.api.get_device_messages.side_effect = RuntimeError("API Error 500")
-        self.assertEqual(self.upload().warning, WATCH_UNCHECKED)
-        self.assert_only_this_course_sent(1)
+    def test_timeout_after_garmin_queued_it_gives_no_warning(self) -> None:
+        self.api.client.post.side_effect = TimeoutError("Read timed out")
+        self.assertEqual(self.upload().warning, "")
+        self.assert_sent_once()
+
+    def test_rate_limit_gives_a_warning_and_a_pause(self) -> None:
+        self.api.client.post.side_effect = RuntimeError("API Error 429")
+        self.assertEqual(self.upload().warning, WATCH_NOT_SENT)
+        self.assert_sent_once()
+        self.api.get_device_messages.assert_not_called()
+        self.assertEqual(self.db.get_service_status("garmin_push", "runner_a")["error"], "rate")
 
     def test_no_watch(self) -> None:
         self.api.get_device_last_used.return_value = {}
         self.assertEqual(self.upload().warning, WATCH_NOT_SENT)
         self.api.client.post.assert_not_called()
 
-    def test_texts_fit_in_the_action_log(self) -> None:
-        self.assertLessEqual(max(len(WATCH_NOT_SENT), len(WATCH_UNCHECKED)), 160)
+    def test_text_fits_in_the_action_log(self) -> None:
+        self.assertLessEqual(len(WATCH_NOT_SENT), 160)
+
+
+class OldWarningsTests(RunCoachTestCase):
+    def test_false_warnings_are_cleared_and_real_ones_stay(self) -> None:
+        false = (
+            "Route staat in Garmin Connect, maar is niet naar je horloge gestuurd. "
+            "Open daar de koers, kies Verzenden naar toestel en synchroniseer.",
+            "Route staat in Garmin Connect. Versturen naar je horloge is niet te controleren. "
+            "Zie je hem niet: verstuur de koers vanuit Garmin Connect.",
+        )
+        for text in (*false, WATCH_NOT_SENT):
+            self.db.log_sync("garmin_push", "warning", text, "runner_a")
+        self.db.log_sync("garmin_push", "error", "Route push: API Error 500", "runner_a")
+        for _start in range(2):
+            with self.db.connect() as conn:
+                apply_migrations(conn)
+            rows = [(r["status"], r["message"]) for r in reversed(self.db.list_actions())]
+            self.assertEqual(rows, [
+                ("ok", "Route staat in Garmin Connect."),
+                ("ok", "Route staat in Garmin Connect."),
+                ("warning", WATCH_NOT_SENT),
+                ("error", "Route push: API Error 500"),
+            ])
+        self.assertEqual([r["status"] for r in self.db.list_actions(problems_only=True)], ["error", "warning"])
 
 
 class PushRouteTests(GarminFakeCase):
@@ -213,7 +259,8 @@ class PushRouteTests(GarminFakeCase):
         self.assertNotIn("watch_warning", self.push())
         sent = self.api.create_course.call_args[0][0]
         self.assertEqual(sent["courseName"], "RC 31-12 9,9 km Noord")  # no map: the direction, not the start
-        self.assertEqual(self.db.last_sync_log("runner_a", "garmin_push")["status"], "ok")
+        row = self.db.last_sync_log("runner_a", "garmin_push")
+        self.assertEqual((row["status"], row["message"]), ("ok", "Route klaargezet; komt na synchroniseren op je horloge."))
 
     def test_name_from_the_map_of_the_route(self) -> None:
         area = {"land": [], "places": [{"kind": "neighbourhood", "name": "Centrum", "lat": 1.005, "lon": 1.0}]}
@@ -223,7 +270,8 @@ class PushRouteTests(GarminFakeCase):
         stored = self.db.get_workout_route(self.route["route_id"])
         self.assertEqual(stored["metrics"]["course_name"], "RC 31-12 9,9 km Centrum")
 
-    def test_not_on_the_watch_is_logged_as_warning(self) -> None:
+    def test_failed_send_is_logged_as_warning(self) -> None:
+        self.api.client.post.side_effect = RuntimeError("API Error 500")
         self.api.get_device_messages.return_value = {"messages": []}
         self.assertEqual(self.push()["watch_warning"], WATCH_NOT_SENT)
         row = self.db.last_sync_log("runner_a", "garmin_push")
