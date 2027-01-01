@@ -183,6 +183,20 @@ def _back_to_users(user: dict, msg: str) -> Response:
     return see_other(f"/?athlete={user['athlete_id']}&tab=settings&section=admin&msg={quote_plus(msg)}")
 
 
+@auth_bp.post("/actions/user_add")
+def user_add():
+    """Admin: add a user and show the first password once."""
+    user, err = _admin_action()
+    if err is not None:
+        return err
+    svc = get_service()
+    try:
+        athlete = svc.add_runner(request.form.get("name") or "")
+    except ValueError as exc:
+        return _back_to_users(user, str(exc))
+    return _first_password(user, athlete)
+
+
 @auth_bp.post("/actions/user_password")
 def user_password():
     """Admin: give another user a new password. It is only in this response: not in a URL, log or cache."""

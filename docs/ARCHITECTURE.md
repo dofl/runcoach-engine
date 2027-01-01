@@ -90,7 +90,7 @@ Replaces the former 1,400-line stdlib `BaseHTTPRequestHandler` (`do_POST` was 91
 - `web/state.py` — `WebAppState` (thread-safe locks, login/chat rate limits, OAuth state nonces, lazy `WebPushManager`) and request helpers (`current_user`, `can_access_athlete`, `check_csrf_origin`, `resolve_form_athlete`).
 - `web/server.py` — `run_server()` powered by `waitress.serve`, plus a Werkzeug-backed `RunCoachHTTPServer` compatibility wrapper for live-socket integration tests.
 - `web/routes/` — Domain Blueprints:
-  - `auth.py` — `/login`, `/logout`, `/new-password`, `/actions/change_password`, and for the admin `/actions/user_password`
+  - `auth.py` — `/login`, `/logout`, `/new-password`, `/actions/change_password`, and for the admin `/actions/user_add`, `/actions/user_password` (adding lives in `accounts.py`)
   - `views.py` — `/`, `/health`, `/sw.js`, `/static/*`, `/calendar/<athlete_id>/<token>.ics`, `/auth/strava/*`
   - `plan.py` — `/actions/recalc`, `/actions/sync`, `/actions/toggle_shadow`, `/actions/runner_name`, `/actions/user_delete` (the erasing lives in `deletion.py`), `/actions/move`, `/actions/easier`, `/actions/shorter`, `/actions/preferences`, `/actions/calendar_overrides`, `/actions/clear_overrides`, `/actions/external_sport`, `/actions/day_quick_edit`, `/actions/sport_break_*`, `/actions/activity_rpe`, `/actions/readiness`
   - `integrations.py` — `/actions/import_strava_archive`, `/actions/import_garmin_archive`, `/actions/strava_app`, `/actions/run_audit`, `/actions/weather_location`, `/actions/watch_profile`, `/actions/garmin_key`, `/actions/garmin_push`, `/actions/integrations`
