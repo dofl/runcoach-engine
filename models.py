@@ -264,6 +264,7 @@ class Preferences:
     allow_intervals: bool = True  # Allow interval / threshold / progression workouts
     allow_long_runs: bool = True  # Allow dedicated weekly long runs
     injury_sensitivity: str = "conservative"  # conservative, balanced, ambitious
+    rest_between_runs: bool | None = None  # never two days in a row; None = not set, see no_consecutive_days
     intensity_mode: str = "pace"  # pace (watch=pace, engine still uses HR), hybrid, heart_rate
     preferred_workout_hour: int = 18  # Default calendar event start hour on weekdays
     weekend_workout_hour: int = 9
@@ -293,6 +294,11 @@ class Preferences:
     route_lighting: str = "auto"  # auto / daylight / dark: default dark-route preset
     # Opt-in: keep the GPS tracks of past Garmin runs so the local planner knows familiar and recent streets
     route_history: bool = False
+
+    @property
+    def no_consecutive_days(self) -> bool:
+        """'Nooit 2 dagen achter elkaar rennen' (engine/spacing.py). Not set: on up to 3 runs a week."""
+        return self.runs_per_week <= 3 if self.rest_between_runs is None else self.rest_between_runs
 
     def all_races(self) -> list[Goal]:
         """Every race with a date, also when there is only the single goal."""
@@ -328,6 +334,7 @@ class Preferences:
             "allow_intervals": self.allow_intervals,
             "allow_long_runs": self.allow_long_runs,
             "injury_sensitivity": self.injury_sensitivity,
+            "rest_between_runs": self.rest_between_runs,
             "intensity_mode": self.intensity_mode,
             "preferred_workout_hour": self.preferred_workout_hour,
             "weekend_workout_hour": self.weekend_workout_hour,
@@ -378,6 +385,7 @@ class Preferences:
             allow_intervals=bool(data.get("allow_intervals", True)),
             allow_long_runs=bool(data.get("allow_long_runs", True)),
             injury_sensitivity=data.get("injury_sensitivity", defaults.injury_sensitivity),
+            rest_between_runs=data["rest_between_runs"] if isinstance(data.get("rest_between_runs"), bool) else None,
             intensity_mode=data.get("intensity_mode", defaults.intensity_mode),
             preferred_workout_hour=int(
                 data.get("preferred_workout_hour", defaults.preferred_workout_hour)

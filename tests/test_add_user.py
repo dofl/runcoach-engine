@@ -88,7 +88,7 @@ class AddUserTests(RunCoachTestCase):
         day = date.today() + timedelta(days=2)
         mine, _theirs = self.service.set_joint_run_day("runner_a", aid, day, enabled=True, push_to_watch=False)
         text = f"{mine.reasoning} {mine.physiological_purpose}"
-        self.assertRegex(text, r"(op de tempo's|aan de cooling-down)")
+        self.assertRegex(text, r"(op de tempo's|aan de cooling-down|zelf nog door)")  # the last: her own run is the shorter one
         self.assertNotRegex(text, r"\b(zijn|haar) (tempo|cooling)")
 
     def test_a_new_user_can_be_deleted_and_the_name_used_again(self) -> None:

@@ -189,6 +189,9 @@ class AgreedRunTests(WebTestCase):
     def test_frozen_week_adds_the_missing_run_only(self) -> None:
         wednesday = date(2027, 3, 3)
         thursday = wednesday + timedelta(days=1)
+        athlete = self.db.get_athlete("runner_a")
+        athlete.preferences.rest_between_runs = False  # with it on, Wednesday's run would go (test_no_consecutive_days)
+        self.db.upsert_athlete(athlete)
         self.history(wednesday)
         self.plan(wednesday)
         self.service.db.replace_future_plan("runner_a", thursday, thursday, [])
