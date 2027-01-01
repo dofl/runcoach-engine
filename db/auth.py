@@ -59,10 +59,36 @@ class AuthMixin:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def login_accounts(self, login: str) -> list[dict]:
+        """The accounts a login can mean: the runner with this name, or an older username. Username match first."""
+        key = name_key(login)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT u.*, {_EXPIRED.replace('updated_at', 'u.updated_at')} AS expired, a.name AS name"
+                " FROM users u JOIN athletes a ON a.athlete_id = u.athlete_id"
+                " ORDER BY u.is_admin DESC, u.username"
+            ).fetchall()
+        found = [dict(r) for r in rows if key and key in (r["username"].casefold(), name_key(r["name"]))]
+        return sorted(found, key=lambda u: (u["expired"], u["username"].casefold() != key))
+
+    def authenticate_login(self, login: str, password: str) -> dict | None:
+        accounts = self.login_accounts(login)
+        if not accounts:
+            hash_password(password)  # just as slow as a wrong password, so the time tells nothing
+        return next((u for u in accounts if verify_password(password, u["password_hash"])), None)
+
+    def set_password(self, athlete_id: str, password: str) -> None:
+        """A password set on the server: the same for every account of this runner, no forced change."""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE users SET password_hash = ?, password_state = 'own', updated_at = CURRENT_TIMESTAMP WHERE athlete_id = ?",
+                (hash_password(password), athlete_id),
+            )
+
     def change_password(self, user: dict, new_password: str, keep_session: str) -> bool:
         """Set a user's own password and end the other sessions. False when the account changed since `user` was read.
 
-        Other usernames of the same person get it too, so an old password doesn't keep working under them.
+        Older usernames of the same person get it too, so an old password doesn't keep working under their name.
         An admin account is never changed from an account without admin rights, unless both still have the same
         temporary password.
         """

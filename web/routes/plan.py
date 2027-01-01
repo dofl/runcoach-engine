@@ -139,6 +139,7 @@ def user_delete():
     state = get_state()
     with state.state_lock:
         state.chat_rate_limits.pop(runner_id, None)
+        state.failed_usernames.pop(f"id:{runner_id}", None)
         for nonce in [k for k, (aid, _exp) in state.oauth_states.items() if aid == runner_id]:
             del state.oauth_states[nonce]
     return back(f"{name} is verwijderd, met alle gegevens.")

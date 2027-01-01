@@ -9,7 +9,7 @@ from urllib.parse import quote_plus
 from flask import Blueprint, Response, request
 
 from db import verify_password
-from db.auth import TEMPORARY_PASSWORD_DAYS
+from db.auth import TEMPORARY_PASSWORD_DAYS, name_key
 from web.state import (
     LOGIN_MAX_PER_IP,
     LOGIN_MAX_PER_IP_WHEN_BUSY,
@@ -41,6 +41,11 @@ def _password_page(**context) -> Response:
     return resp
 
 
+def _name_of(user: dict) -> str:
+    athlete = get_service().db.get_athlete(user["athlete_id"])
+    return athlete.name if athlete else ""
+
+
 @auth_bp.route("/login", methods=["GET", "POST"])
 def login():
     svc = get_service()
@@ -54,24 +59,26 @@ def login():
 
     ip = client_ip()[:64]
     now = time.time()
-    username = (request.form.get("username") or "").strip().lower()
-    name_key = username[:64]
+    login_name = (request.form.get("username") or "")[:200]
+    accounts = svc.db.login_accounts(login_name)
+    # One count per person, so their name and an older username don't each get their own tries
+    limit_key = (f"id:{accounts[0]['athlete_id']}" if accounts else name_key(login_name))[:64]
     with state.state_lock:
         # A username guessed from many addresses gets fewer tries per address. It is never closed to
         # everyone, so a stranger can't lock the real user out.
-        busy = recent_failures(state.failed_usernames, name_key, now) >= LOGIN_USERNAME_BUSY
+        busy = recent_failures(state.failed_usernames, limit_key, now) >= LOGIN_USERNAME_BUSY
         limit = LOGIN_MAX_PER_IP_WHEN_BUSY if busy else LOGIN_MAX_PER_IP
         too_many = recent_failures(state.failed_logins, ip, now) >= limit
     if too_many:
         return see_other("/login?err=Te+veel+mislukte+pogingen.+Wacht+10+minuten.")
 
     password = request.form.get("password") or ""
-    user = svc.db.authenticate_user(username, password)
+    user = svc.db.authenticate_login(login_name, password)
     if not user:
         with state.state_lock:
             add_failure(state.failed_logins, ip, now)
-            add_failure(state.failed_usernames, name_key, now)
-        return see_other("/login?err=Ongeldige+gebruikersnaam+of+wachtwoord.")
+            add_failure(state.failed_usernames, limit_key, now)
+        return see_other("/login?err=Ongeldige+naam+of+wachtwoord.")
 
     athlete = svc.db.get_athlete(user["athlete_id"])
     if athlete and not athlete.active:
@@ -80,9 +87,9 @@ def login():
     if user["expired"]:
         return see_other("/login?err=Dit+wachtwoord+is+verlopen.+Vraag+de+beheerder+om+een+nieuw+wachtwoord.")
 
-    sess_tok = svc.db.create_session(username, ttl_days=30, password_hash=user["password_hash"])
+    sess_tok = svc.db.create_session(user["username"], ttl_days=30, password_hash=user["password_hash"])
     if not sess_tok:  # the admin changed this login at the same moment
-        return see_other("/login?err=Ongeldige+gebruikersnaam+of+wachtwoord.")
+        return see_other("/login?err=Ongeldige+naam+of+wachtwoord.")
     svc.db.delete_session(get_session_token())  # this browser's previous session ends
     resp = see_other(f"/?athlete={user['athlete_id']}")
     resp.set_cookie(
@@ -144,7 +151,7 @@ def new_password():
     if not user["must_change_password"]:
         return see_other("/")
     if request.method != "POST":  # also HEAD
-        return _password_page(username=user["username"])
+        return _password_page(username=_name_of(user))
 
     svc = get_service()
     new_pw = request.form.get("new_password") or ""
@@ -157,7 +164,7 @@ def new_password():
     elif account and verify_password(new_pw, account["password_hash"]):
         error = "Dit is het wachtwoord dat je kreeg. Kies een ander wachtwoord."
     if error:
-        return _password_page(username=user["username"], error_msg=error)
+        return _password_page(username=_name_of(user), error_msg=error)
     if not account or not svc.db.change_password(account, new_pw, keep_session=get_session_token()):
         return see_other("/login")  # the admin changed this login at the same moment
     return see_other(f"/?athlete={user['athlete_id']}&tab=plan&msg=Je+eigen+wachtwoord+is+opgeslagen.")
@@ -204,7 +211,6 @@ def _first_password(user: dict, athlete) -> Response:
     return _password_page(
         password=password,
         days=TEMPORARY_PASSWORD_DAYS,
-        logins=[u["username"] for u in svc.db.list_users() if u["athlete_id"] == athlete.athlete_id],
         name=athlete.name,
         active=athlete.active,
         back_url=f"/?athlete={user['athlete_id']}&tab=settings&section=admin",

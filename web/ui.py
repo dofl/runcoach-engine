@@ -128,25 +128,26 @@ def build_calendar_window_json(
     )
 
 
-def _login_label(db: Database, username: str, label: str) -> str:
-    """The runner's own name on the login button; the configured label as long as nobody changed the demo name."""
-    user = db.get_user(username)
-    athlete = db.get_athlete(user["athlete_id"]) if user else None
-    if not athlete or athlete.name == athlete.athlete_id.replace("_", " ").title():
-        return label
-    return athlete.name
+def _quick_logins(db: Database, configured: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
+    """The login buttons, only for people who exist: they fill in the name. Set up with a username or runner id."""
+    users = db.list_users()
+    found: dict[str, str] = {}
+    for key, label in configured:
+        user = next((u for u in users if u["username"] == key), None) or next((u for u in users if u["athlete_id"] == key), None)
+        user = user or next(iter(db.login_accounts(key)), None)
+        athlete = db.get_athlete(user["athlete_id"]) if user else None
+        if athlete:
+            # The configured label stays as long as nobody changed the demo name
+            unchanged = athlete.name == athlete.athlete_id.replace("_", " ").title()
+            found.setdefault(athlete.name, label if unchanged else athlete.name)
+    return tuple(found.items())
 
 
 def render_login_page(error_msg: str = "", settings: Settings | None = None, db: Database | None = None) -> str:
     quick_users = settings.login_quick_users if settings else ()
     if db:
         gone = db.deleted_athlete_ids()  # no login button for a deleted user
-        quick_users = tuple((u, label) for u, label in quick_users if u not in gone)
-        quick_users = tuple((u, _login_label(db, u, label)) for u, label in quick_users)
-    if quick_users:
-        placeholder = " of ".join(u for u, _ in quick_users[:2])
-    else:
-        placeholder = "Gebruikersnaam"
+        quick_users = _quick_logins(db, tuple((u, label) for u, label in quick_users if u not in gone))
     host_label = "RunCoach"
     if settings and settings.public_base_url:
         host_label = urlparse(settings.public_base_url).netloc or settings.public_base_url

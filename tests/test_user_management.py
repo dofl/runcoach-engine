@@ -61,10 +61,10 @@ class UserManagementTests(RunCoachTestCase):
         self.db.upsert_user("tweede", "runner_b", "tweede-geheim-1")
         self.switch("0")
         a, b = self.users_card().split("<strong style=")[1:]
-        for text in ("Runner A", "Staat aan", "Beheerder", "Jij", "Inloggen met <strong>runner_a</strong>"):
+        for text in ("Runner A", "Staat aan", "Beheerder", "Jij", 'value="Runner A"'):
             self.assertIn(text, a)
         self.assertNotIn("Nieuw wachtwoord", a)
-        for text in ("Runner B", "Staat uit", "<strong>runner_b</strong> of <strong>tweede</strong>"):
+        for text in ("Runner B", "Staat uit", 'value="Runner B"', "<strong>runner_b</strong> of <strong>tweede</strong>"):
             self.assertIn(text, b)
         self.assertNotIn("Beheerder<", b)
         self.assertEqual(b.count("/actions/user_password"), 1)  # one password for the person
@@ -220,13 +220,13 @@ class UserManagementTests(RunCoachTestCase):
             conn.execute("DELETE FROM users WHERE username = 'runner_b'")
         password, resp = self.give()
         name = next(u["username"] for u in self.db.list_users() if u["athlete_id"] == "runner_b")
-        self.assertIn(name, resp.get_data(as_text=True))
-        self.assertEqual(self.login(name, password).get("/new-password").status_code, 200)
+        self.assertNotIn(name, self.users_card())  # the internal username is not shown
+        self.assertEqual(self.login("Runner B", password).get("/new-password").status_code, 200)
 
     def test_new_password_goes_for_every_username_of_the_person(self) -> None:
         self.db.upsert_user("tweede", "runner_b", "tweede-geheim-1")
         password, resp = self.give()
-        for text in ("<code style=\"font-size:16px;overflow-wrap:anywhere\">runner_b</code>", ">tweede</code>", "werkt 7 dagen"):
+        for text in (">Runner B</code>", "werkt 7 dagen"):
             self.assertIn(text, resp.get_data(as_text=True))
         for name in ("runner_b", "tweede"):
             self.assertEqual(self.login(name, password).get("/new-password").status_code, 200)
