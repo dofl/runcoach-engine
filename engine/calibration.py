@@ -392,6 +392,14 @@ def calibrate_athlete_from_activities(
     calibration effort, and 4+ recent HR+pace runs already calibrate running economy).
     """
     notes: list[str] = []
+    # Heart rates from the watch lead. Applied from the stored watch values every time, so nothing drifts or flips
+    watch_max = athlete.watch_hr.get("max_hr")
+    watch_lthr = athlete.watch_hr.get("lthr")
+    previous_max = athlete.hr_max
+    if watch_max:
+        athlete.hr_max = watch_max
+    if watch_lthr:
+        athlete.lthr = watch_lthr
     cutoff = as_of - timedelta(days=120)
     runs = [
         a
@@ -411,7 +419,14 @@ def calibrate_athlete_from_activities(
         for a in runs
         if a.max_hr and 155 <= a.max_hr <= 215 and not is_cadence_locked_hr(a, athlete)
     ]
-    if valid_max_hrs:
+    if watch_max:
+        # Only a clearly higher max that two runs reached goes above the watch: one peak is often a sensor spike
+        second = sorted(valid_max_hrs)[-2] if len(valid_max_hrs) >= 2 else 0
+        if second >= watch_max + 3:
+            athlete.hr_max = min(second, watch_max + 12)
+            if athlete.hr_max > previous_max:
+                notes.append(f"HR max bijgesteld naar {athlete.hr_max} bpm: twee runs kwamen duidelijk boven je horlogewaarde.")
+    elif valid_max_hrs:
         observed_max = max(valid_max_hrs)
         if observed_max > athlete.hr_max and observed_max <= athlete.hr_max + 12:
             athlete.hr_max = observed_max
@@ -555,7 +570,7 @@ def calibrate_athlete_from_activities(
     lthr_lo = int(round(athlete.hr_max * 0.85))
     lthr_hi = int(round(athlete.hr_max * 0.92))
     prior_lthr = max(lthr_lo, min(lthr_hi, int(round(athlete.hr_rest + 0.86 * hrr))))
-    if lthr_candidates and (athlete.lthr is None or len(lthr_candidates) >= 2):
+    if not watch_lthr and lthr_candidates and (athlete.lthr is None or len(lthr_candidates) >= 2):
         med_lthr = median(lthr_candidates)
         clamped_lthr = max(lthr_lo, min(lthr_hi, int(round(med_lthr))))
         if athlete.lthr is None:

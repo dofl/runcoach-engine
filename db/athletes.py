@@ -131,6 +131,7 @@ class AthletesMixin:
             hr_max=int(row["hr_max"]),
             hr_rest=int(row["hr_rest"]),
             lthr=int(row["lthr"]) if row["lthr"] is not None else None,
+            watch_hr=json.loads(row["watch_hr_json"] or "{}") if "watch_hr_json" in keys else {},
             vdot=float(row["vdot"]),
             vdot_updated_at=row["vdot_updated_at"],
             last_6min_assessment=row["last_6min_assessment"],
@@ -168,8 +169,8 @@ class AthletesMixin:
                     telegram_chat_id, telegram_conversation_id, ics_token,
                     external_calendar_ics_url, intervals_athlete_id, intervals_api_key, garmin_api_key,
                     weather_lat, weather_lon, weather_location, preferences_json, twin_profile_json,
-                    last_optimization_json, updated_at
-                ) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP
+                    last_optimization_json, watch_hr_json, updated_at
+                ) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP
                 WHERE NOT EXISTS (SELECT 1 FROM deleted_athletes WHERE athlete_id = ?)
                 ON CONFLICT(athlete_id) DO UPDATE SET
                     name=excluded.name,
@@ -199,6 +200,7 @@ class AthletesMixin:
                     preferences_json=excluded.preferences_json,
                     twin_profile_json=excluded.twin_profile_json,
                     last_optimization_json=excluded.last_optimization_json,
+                    watch_hr_json=excluded.watch_hr_json,
                     updated_at=CURRENT_TIMESTAMP
                 """,
                 (
@@ -230,6 +232,7 @@ class AthletesMixin:
                     json.dumps(athlete.preferences.to_dict()),
                     json.dumps(athlete.twin_profile),
                     json.dumps(athlete.last_optimization),
+                    json.dumps(athlete.watch_hr),
                     athlete.athlete_id,
                 ),
             )

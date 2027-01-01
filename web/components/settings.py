@@ -10,6 +10,7 @@ from coach.connection import MODELS, connection
 from db.auth import name_key
 from engine.audit import load_latest_audit
 from integrations.garmin_archive import MAX_UPLOAD_BYTES, MB
+from integrations.watch_hr import SOURCE_LABELS
 from models import ROUTE_PUSH_DAY_CHOICES, Athlete, FitnessSnapshot
 from service import MAX_NAME_LENGTH, RunCoachService
 from web.components import esc
@@ -206,6 +207,22 @@ def _coach_card(service: RunCoachService, aid: str, conn) -> str:
       </div>"""
 
 
+def _heart_rate_line(athlete) -> str:
+    """Read-only: the heart rates in use and where each one comes from."""
+    watch = athlete.watch_hr
+
+    def source(key: str, src: str, used: int) -> str:
+        if not watch.get(key):
+            return "niet van je horloge"
+        label = SOURCE_LABELS[watch[src]]
+        return label if watch[key] == used else f"uit je runs; {label} zegt {watch[key]}"
+
+    parts = [f"Max. hartslag {athlete.hr_max} ({source('max_hr', 'max_src', athlete.hr_max)})"]
+    if athlete.lthr:
+        parts.append(f"omslagpunt {athlete.lthr} ({source('lthr', 'lthr_src', athlete.lthr)})")
+    return " · ".join(parts)
+
+
 def render_settings_view(
     service: RunCoachService,
     athlete: Athlete,
@@ -269,6 +286,7 @@ def render_settings_view(
     from integrations.watch_providers import WATCH_PLATFORMS
 
     push_provider = service.watch.push_provider(athlete)
+    hr_line = _heart_rate_line(athlete)
     readers = ", ".join(p.label for p in service.watch.readers(athlete)) or "geen"
     platform_opts = "".join(
         f'<option value="{k}"{" selected" if athlete.watch_platform == k else ""}>{esc(v)}</option>'
@@ -292,6 +310,7 @@ def render_settings_view(
             <button class="btn btn-primary btn-sm" type="submit" style="margin-top:12px">Opslaan</button>
           </form>
           <p class="muted" style="font-size:12.5px;margin:10px 0 0">Data ophalen via: <strong>{esc(readers)}</strong> · Trainingen naar horloge via: <strong>{esc(push_provider.label) if push_provider else 'nog niets'}</strong></p>
+          <p class="muted" style="font-size:12.5px;margin:6px 0 0">{esc(hr_line)}</p>
         </div>"""
     if athlete.watch_platform == "apple_watch":
         platform_card_html = f"""

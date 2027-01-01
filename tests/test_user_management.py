@@ -335,4 +335,4 @@ class UserManagementTests(RunCoachTestCase):
         self.assertEqual({u["username"]: u["password_state"] for u in db.list_users()}, {"runner_a": "", "runner_b": "temporary"})
         self.assertTrue(db.authenticate_user("runner_b", password))
         with db.connect() as conn:
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)

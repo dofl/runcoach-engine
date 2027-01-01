@@ -391,6 +391,8 @@ class Athlete:
     hr_max: int = 190
     hr_rest: int = 55
     lthr: int | None = None
+    # What the watch says: max_hr/lthr with max_src/lthr_src ("garmin" | "intervals") and the day it was asked ("checked")
+    watch_hr: dict[str, Any] = field(default_factory=dict)
     vdot: float = 38.0
     vdot_updated_at: str | None = None
     last_6min_assessment: str | None = None

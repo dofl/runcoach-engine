@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 SCHEMA_SQL = """
 PRAGMA journal_mode=WAL;
@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS athletes (
     hr_max INTEGER NOT NULL DEFAULT 190,
     hr_rest INTEGER NOT NULL DEFAULT 55,
     lthr INTEGER,
+    watch_hr_json TEXT NOT NULL DEFAULT '{}',
     vdot REAL NOT NULL DEFAULT 38.0,
     vdot_updated_at TEXT,
     last_6min_assessment TEXT,
@@ -325,6 +326,7 @@ _COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     ("athletes", "last_optimization_json", "TEXT NOT NULL DEFAULT '{}'"),
     ("athletes", "weather_location", "TEXT NOT NULL DEFAULT ''"),
     ("athletes", "garmin_api_key", "TEXT NOT NULL DEFAULT ''"),
+    ("athletes", "watch_hr_json", "TEXT NOT NULL DEFAULT '{}'"),
     ("garmin_pushes", "schedule_id", "TEXT NOT NULL DEFAULT ''"),
     ("activities", "mech_load", "REAL NOT NULL DEFAULT 0"),
     ("planned_workouts", "physiological_purpose", "TEXT NOT NULL DEFAULT ''"),
