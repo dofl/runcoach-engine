@@ -28,6 +28,7 @@ from typing import Any
 
 from engine.calibration import pace_zones_from_vdot
 from engine.digital_twin import DigitalTwinProfile
+from engine.season import Season, next_step
 from engine.workouts import estimate_planned_cv_load
 from engine.external_sport import (
     build_match_schedule_map,
@@ -216,6 +217,7 @@ class TrajectoryOptimizer:
         joint_run_dates: set[date] | None = None,
         joint_is_faster: bool = False,
         jump_days: set[date] | None = None,
+        season: Season | None = None,
     ):
         self.athlete = athlete
         self.prefs = athlete.preferences
@@ -255,6 +257,8 @@ class TrajectoryOptimizer:
                 self.day_to_week[d] = wi
 
         self.race_date = self.prefs.goal.race_date
+        self.season = season  # only with two or more races (engine/season.py)
+        self.race_dates = season.dates if season else {self.race_date} - {None}
         bio_illness = bool(
             wellness_summary is not None
             and getattr(wellness_summary, "has_data", False)
@@ -288,6 +292,10 @@ class TrajectoryOptimizer:
         )
         self.cv_acwr_cap = min(1.40, base_cap * twin.tolerance_factor)
         self.mech_acwr_cap = min(1.36, (base_cap - 0.03) * twin.tolerance_factor)  # Tendons are slightly stricter
+        if season and snap.risk_band == "green" and snap.days_since_last_run < 7 and max(season.dates) >= as_of:
+            # A little more room, or the long run never reaches its milestone, but never above the hard ceiling.
+            self.cv_acwr_cap = min(1.40, self.cv_acwr_cap + 0.15)
+            self.mech_acwr_cap = min(1.36, self.mech_acwr_cap + 0.15)
 
         # Precompute external sport matches (e.g. Sunday amateur football) with lookback & lookahead
         self.match_map: dict[date, int] = build_match_schedule_map(
@@ -320,30 +328,32 @@ class TrajectoryOptimizer:
                 if (
                     self.acute_rest_until
                     and d <= self.acute_rest_until
-                    and d != self.race_date
+                    and d not in self.race_dates
                     and (reported_ill or not chosen)
                 ):
                     continue
-                if ov and ov.blocked and d != self.race_date:
+                if ov and ov.blocked and d not in self.race_dates:
                     continue
                 # Rest on the day after a big jump in duration, unless a run was chosen for this date
-                if self._after_jump(d) and d != self.race_date and not (ov and (ov.preferred or ov.min_minutes or self._chosen_type(d))):
+                if self._after_jump(d) and d not in self.race_dates and not (ov and (ov.preferred or ov.min_minutes or self._chosen_type(d))):
                     continue
                 # Protect 24h pre-race rest day (Bosquet 2007 taper best practice) unless explicitly requested
-                if self.race_date and d == (self.race_date - timedelta(days=1)) and not (ov and ov.preferred):
+                if d + timedelta(days=1) in self.race_dates and not (ov and ov.preferred):
+                    continue
+                if season and season.rest_day(d) and d not in self.race_dates and not (ov and (ov.preferred or ov.min_minutes or self._chosen_type(d))):
                     continue
                 # Do not schedule running workouts on external match days unless explicitly forced
-                if d in self.match_map and not (ov and ov.preferred) and d != self.race_date:
+                if d in self.match_map and not (ov and ov.preferred) and d not in self.race_dates:
                     continue
                 wd = _wd(d)
-                if wd in unavail and not (ov and ov.preferred) and d != self.race_date:
+                if wd in unavail and not (ov and ov.preferred) and d not in self.race_dates:
                     continue
                 cap: int | None
                 if ov and ov.max_minutes is not None:
                     cap = ov.max_minutes
                 else:
                     cap = self.prefs.max_minutes_by_day.get(wd)
-                if cap is not None and cap < min(15, self.prefs.min_run_minutes) and d != self.race_date:
+                if cap is not None and cap < min(15, self.prefs.min_run_minutes) and d not in self.race_dates:
                     continue
                 self.day_cap_min[d] = max(15, cap) if cap is not None else None
                 w_day = weather_by_date.get(d)
@@ -430,7 +440,49 @@ class TrajectoryOptimizer:
                     self.week_target_lr_mins.append(lr_tgt)
                     sim_lr_anchor = max(sim_lr_anchor, float(lr_tgt))
 
+        if season:
+            self._season_long_runs(season)
         self.eval_count = 0
+
+    def _days_to_race(self, d: date) -> int:
+        """Days to the race of this week, else to the next one. Negative after a race, 7 without one."""
+        week = self.weeks[self.day_to_week[d]]
+        found = min(self.race_dates & set(week), default=None) or min((r for r in self.race_dates if r > d), default=None)
+        found = found or max(self.race_dates, default=None)
+        return (found - d).days if found else 7
+
+    def _season_long_runs(self, season: Season) -> None:
+        """Replace the long-run targets by the season's milestones, within the +10% rule for a single run."""
+        cautious = self.prefs.injury_sensitivity == "conservative"
+        runs = [(d, m) for d, m in self.recent_run_history or [] if d not in self.race_dates]
+        away = self.snap.days_since_last_run  # the same limits as without a season: build on 28 or 33 minutes after a break
+        limit = 28.0 if away >= 21 else 33.0 if away >= 14 else math.inf
+        planned: list[tuple[date, float]] = []
+        for wi, wdays in enumerate(self.weeks):
+            if season.week(wdays[0]) is None:
+                continue
+            longest = max((m for d, m in runs if (wdays[-1] - d).days <= 34 and d < max(wdays[0], self.as_of)), default=0.0)
+            longest = max([min(longest, limit)] + [m for d, m in planned if (wdays[-1] - d).days <= 34])
+            step = next_step(longest, cautious)
+            if self.snap.risk_band == "yellow":
+                step = min(step, longest)
+            ran = [m for d, m in runs if d in wdays and d in self.completed_dates]
+            left = min(len(self.open_days_by_week[wi]), max(0, self.week_target_runs[wi] - len(ran)))
+            room = self.week_target_mins[wi] - 28.0 * max(0, left - 1)
+            target = int(min(season.long_run(wdays[0], longest), step, max(31.0, room)))
+            if (
+                target < 33
+                or not left
+                or not self.prefs.allow_long_runs
+                or self.snap.risk_band in ("orange", "red")
+                or max(ran, default=0.0) >= 0.85 * target
+            ):
+                target = 0
+            self.week_target_lr_mins[wi] = target
+            if target:
+                planned.append((wdays[-1], float(target)))
+            elif limit < math.inf:  # the shorter runs after a break still count for the weeks after
+                planned.append((wdays[-1], min(31.0, step)))
 
     def _safe_session_cap_for_day(
         self, d: date, prior_sim_runs: list[tuple[date, int]]
@@ -477,7 +529,7 @@ class TrajectoryOptimizer:
 
         A minimum for one date always counts. The fixed weekday minimum gives way when the body needs an easy day.
         """
-        if d == self.race_date:
+        if d in self.race_dates:
             return 0
         ov = self.overrides.get(d)
         floor = (ov.min_minutes or 0) if ov and not ov.blocked else 0
@@ -500,7 +552,7 @@ class TrajectoryOptimizer:
         self, d: date, wi: int, is_long_slot: bool, run_index_from_start: int
     ) -> list[str]:
         types = self._base_types_for_day(d, wi, is_long_slot, run_index_from_start)
-        if d != self.race_date and not self._chosen_type(d):
+        if d not in self.race_dates and not self._chosen_type(d):
             if self._after_jump(d):
                 types = ["RECOVERY_RUN"]
             elif self._before_jump(d):
@@ -513,7 +565,7 @@ class TrajectoryOptimizer:
     def _base_types_for_day(
         self, d: date, wi: int, is_long_slot: bool, run_index_from_start: int
     ) -> list[str]:
-        if d == self.race_date:
+        if d in self.race_dates:
             return ["RACE"]
         ov = self.overrides.get(d)
         req = (ov.requested_workout_type or "").strip() if ov else ""
@@ -630,7 +682,7 @@ class TrajectoryOptimizer:
             return _apply_filters(["RECOVERY_RUN", "ECONOMY_RUN", "EASY_RUN"])
         if phase == "taper":
             # Bosquet et al. (2007, MSSE): maintain frequency & short moderate/threshold intensity touch during taper!
-            days_to_race = (self.race_date - d).days if self.race_date else 7
+            days_to_race = self._days_to_race(d)
             if (
                 days_to_race >= 4
                 and bio_hi_ok
@@ -717,7 +769,7 @@ class TrajectoryOptimizer:
             and self.snap.risk_band == "green"
             and pre_match < 40
             and post_48h < 60
-            and (not self.race_date or (self.race_date - d).days > 14)
+            and (not self.race_date or self._days_to_race(d) > 14)
         ):
             pool.append(self.assessment_due)
         return _apply_filters(pool)
@@ -740,7 +792,7 @@ class TrajectoryOptimizer:
         max_30d_cap: int | None = None,
     ) -> int:
         if wtype == "RACE":
-            g = self.prefs.goal
+            g = (self.season.race_on(d) if self.season else None) or self.prefs.goal
             if g.target_time_sec:
                 return max(15, int(round(g.target_time_sec / 60.0)))
             return {"5k": 28, "10k": 55, "half_marathon": 120, "marathon": 250}.get(g.goal_type, 45)
@@ -749,6 +801,8 @@ class TrajectoryOptimizer:
         _, _, _, _, t_min, t_max = TYPE_SPECS[wtype]
         cap = self.day_cap_min.get(d)
         wi_d = self.day_to_week.get(d, 0)
+        if self.season and wtype in LONG_RUN_TYPES and self.week_target_lr_mins[wi_d] and not self._chosen_type(d):
+            t_max = max(t_min, self.week_target_lr_mins[wi_d] + 4)  # the milestone, also above 130 min for a marathon
         phase_d, _ = self.week_phases[wi_d]
         # On healthy uncapped open days at <=3x/wk, keep STRIDES_EASY & PROGRESSION_RUN >= 28m (no unrequested micro-runs).
         # Allow shorter 20-25m sessions on open days during deload/taper/recovery, yellow+ caution, post-break, or >=4x/wk.
@@ -783,7 +837,7 @@ class TrajectoryOptimizer:
                 eff_cap = min(eff_cap, 35)
         # Bosquet (2007) taper session ceilings: keep taper sessions crisp, never fatigued
         if phase_d == "taper":
-            days_to_r = (self.race_date - d).days if self.race_date else 7
+            days_to_r = self._days_to_race(d)
             if days_to_r <= 3:
                 eff_cap = min(eff_cap, 28)
             elif days_to_r <= 7:
@@ -1004,7 +1058,7 @@ class TrajectoryOptimizer:
                     safety_pen += 18.0
 
                 # Record race day TSB (before race load)
-                if d == self.race_date:
+                if d in self.race_dates:
                     race_tsb = cv_ctl - cv_atl
 
             if d == self.weeks[wi][0]:
@@ -1024,7 +1078,7 @@ class TrajectoryOptimizer:
             rolling_mech_buf.append(m_load)
             # Synchronous cross-week 4-day & 6-day rolling acute binge guards (prevents Sat->Mon double
             # bursts AND Wed->Sat->Mon 6-day triple clustering without aliasing normal 7-day Sat->Sat repeats!)
-            if d != self.race_date and entry is not None:
+            if d not in self.race_dates and entry is not None:
                 cv_ref_d = max(11.5, cv_ctl)
                 mech_ref_d = max(11.5, mech_ctl)
                 if len(rolling_cv_buf) >= 4:
@@ -1060,7 +1114,7 @@ class TrajectoryOptimizer:
         # Evaluate Uncoupled Microcycle Dual-Load ACWR per Mon-Sun training week (Hulin 2016 / Impellizzeri 2020):
         # Eliminates sliding-boxcar weekday-shift aliasing (e.g. Sun Wk1 -> Fri/Sat Wk2 double-counting)
         for wi in range(len(self.weeks)):
-            if self.race_date and self.race_date in self.weeks[wi]:
+            if self.race_dates & set(self.weeks[wi]):
                 continue
             cv_ref = max(11.0, week_start_cv_ctl[wi])
             mech_ref = max(11.0, week_start_mech_ctl[wi])
@@ -1096,7 +1150,7 @@ class TrajectoryOptimizer:
                 else 1.0
             )
             eff_tgt = max(20.0, tgt * scale_w0)
-            race_in_wk = bool(self.race_date and self.race_date in self.weeks[wi])
+            race_in_wk = bool(self.race_dates & set(self.weeks[wi]))
             actual_wk = week_non_race_mins[wi] if race_in_wk else week_mins[wi]
             rel_err = abs(actual_wk - eff_tgt) / max(30.0, eff_tgt)
             err_w = 46.0 if actual_wk < eff_tgt else 38.0
@@ -1168,12 +1222,15 @@ class TrajectoryOptimizer:
         # Progressive Long-Run Duration Specificity: measure actual LONG_RUN duration & ensure LONG_RUN is the week's longest run!
         if self.prefs.allow_long_runs and self.snap.risk_band in ("green", "yellow"):
             lr_pen_rate = 1.45 if self.prefs.goal.goal_type in ("half_marathon", "marathon") else 0.95
+            lr_pen_max = 24.0
+            if self.season:  # the long run is a milestone counted back from a race date
+                lr_pen_rate, lr_pen_max = 2.5, 50.0
             for wi, tgt_lr in enumerate(self.week_target_lr_mins):
                 if tgt_lr >= 34 and week_runs[wi] > 0:
                     eff_lr_d = week_lr_dur[wi] if week_lr_dur[wi] > 0 else (week_max_dur[wi] if week_runs[wi] == 1 else 0)
                     shortfall = tgt_lr - eff_lr_d
                     if shortfall > 2:
-                        spec_score -= min(24.0, (shortfall - 2) * lr_pen_rate)
+                        spec_score -= min(lr_pen_max, (shortfall - 2) * lr_pen_rate)
                     elif abs(shortfall) <= 4:
                         spec_score += 5.0
                 if week_lr_dur[wi] > 0 and week_non_lr_max[wi] >= week_lr_dur[wi]:
@@ -1279,7 +1336,7 @@ class TrajectoryOptimizer:
             wd = _wd(d)
             ov = self.overrides.get(d)
             wi_d = self.day_to_week[d]
-            if pref_set and wd not in pref_set and not (ov and ov.preferred) and d != self.race_date:
+            if pref_set and wd not in pref_set and not (ov and ov.preferred) and d not in self.race_dates:
                 pref_score -= 6.5
             # Strongly prefer open uncapped days over <=22m micro-capped weekdays (e.g. Max's 15m Tue/Thu) unless forced
             cap_cur = self.day_cap_min.get(d)
@@ -1288,7 +1345,7 @@ class TrajectoryOptimizer:
                 and cap_cur <= 22
                 and wd not in pref_set
                 and not (ov and ov.preferred)
-                and d != self.race_date
+                and d not in self.race_dates
             ):
                 has_free_full_day = any(
                     x not in schedule
@@ -1328,7 +1385,7 @@ class TrajectoryOptimizer:
             if self.prefs.runs_per_week <= 4 and (d - timedelta(days=1)) in occ_set:
                 is_forced_pair = bool(
                     (ov and ov.preferred)
-                    or d == self.race_date
+                    or d in self.race_dates
                     or len(self.open_days_by_week[wi_d]) <= self.week_target_runs[wi_d]
                 )
                 pref_score -= 10.0 if is_forced_pair else (30.0 if self.prefs.runs_per_week <= 3 else 14.0)
@@ -1337,7 +1394,7 @@ class TrajectoryOptimizer:
                     safety_score_raw = max(-200.0, safety_score_raw - safety_pen_b2b)
                     safety_score = max(0.0, safety_score_raw)
             # Strong protection against running on MD+1 (24h post-match) or MD-1 (24h pre-match) when normal mid-week days are free!
-            if not (ov and ov.preferred) and d != self.race_date:
+            if not (ov and ov.preferred) and d not in self.race_dates:
                 has_free_non_adj = any(
                     x not in schedule
                     and self.match_map.get(x - timedelta(days=1), 0) < 60
@@ -1428,7 +1485,7 @@ class TrajectoryOptimizer:
 
         forced = [
             d for d in open_d
-            if d == self.race_date or (d in self.overrides and self.overrides[d].preferred)
+            if d in self.race_dates or (d in self.overrides and self.overrides[d].preferred)
         ]
         forced.sort(key=lambda d: d not in agreed)
         if len(open_d) <= needed:
@@ -1506,7 +1563,7 @@ class TrajectoryOptimizer:
 
             # Pick long-run day in this week (respect explicit LONG_RUN request & NO_LONG / EASY_ONLY filters!)
             long_day: date | None = None
-            non_race = [d for d in days if d != self.race_date]
+            non_race = [d for d in days if d not in self.race_dates]
             explicit_lr = next(
                 (d for d in non_race if (self.overrides.get(d) and self.overrides[d].requested_workout_type in LONG_RUN_TYPES)),
                 None,
@@ -1573,7 +1630,7 @@ class TrajectoryOptimizer:
                 safe_30d_d = self._safe_session_cap_for_day(d, seed_sim_runs)
                 is_lr = (d == long_day) and (safe_30d_d >= 33 or d == explicit_lr)
                 allowed = self._allowed_types_for_day(d, wi, is_lr, run_counter)
-                if d == self.race_date:
+                if d in self.race_dates:
                     wtype = "RACE"
                     dur = self._clamp_dur(wtype, 45, d)
                 elif is_lr:
@@ -1656,7 +1713,7 @@ class TrajectoryOptimizer:
             cur_type, cur_min = cand[d]
             lock_lr = cur_type in LONG_RUN_TYPES and bool(self.prefs.long_run_day)
             if (
-                d == self.race_date
+                d in self.race_dates
                 or lock_lr
                 or (d in self.overrides and self.overrides[d].preferred)
             ):

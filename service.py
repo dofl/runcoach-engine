@@ -472,6 +472,12 @@ class RunCoachService(DeletionMixin, JointNoticeMixin):
             return "je lichaam laat tekenen zien van onvoldoende herstel (ademhaling en hartslag)"
         return ""
 
+    def longest_training_run(self, athlete: Athlete) -> float:
+        """Longest run in minutes of the last 30 days, races left out."""
+        races = {r.race_date for r in athlete.preferences.all_races()}
+        runs = self._run_minutes(self.db.list_activities(athlete.athlete_id, since=date.today() - timedelta(days=30)))
+        return max((m for d, m in runs if d not in races), default=0.0)
+
     @staticmethod
     def _run_minutes(items: list[Activity] | list[PlannedWorkout]) -> list[tuple[date, float]]:
         """(date, minutes) of finished runs or planned training runs, for the jump rule in engine/jump.py."""
@@ -1086,16 +1092,27 @@ class RunCoachService(DeletionMixin, JointNoticeMixin):
         target_time_sec: int | None = None,
         race_name: str = "",
         as_of: date | None = None,
+        extra: bool = False,
     ) -> list[PlannedWorkout]:
+        """Set the goal. With several races, or with `extra`, this adds or changes the race on that date and keeps the others."""
         athlete = self.db.get_athlete(athlete_id)
         if not athlete:
             raise ValueError(f"Onbekende atleet: {athlete_id}")
-        athlete.preferences.goal = Goal(
-            goal_type=goal_type,
-            race_date=race_date,
-            target_time_sec=target_time_sec,
-            race_name=race_name,
-        )
+        prefs = athlete.preferences
+        goal = Goal(goal_type=goal_type, race_date=race_date, target_time_sec=target_time_sec, race_name=race_name)
+        others = [r for r in prefs.all_races() if r.race_date != race_date]
+        if race_date and (prefs.races or (extra and others)):  # add or change this race, keep the others
+            old = next((r for r in prefs.all_races() if r.race_date == race_date), None)
+            if old:
+                goal.race_name = race_name or old.race_name
+                goal.priority = old.priority
+                if old.goal_type == goal_type:
+                    goal.target_time_sec = target_time_sec or old.target_time_sec
+            prefs.set_races([*others, goal], as_of or date.today())
+        elif prefs.races:
+            raise ValueError("je hebt meerdere wedstrijden ingesteld; noem de datum erbij, of pas ze aan bij Instellingen > Training.")
+        else:
+            prefs.goal = goal
         self.db.upsert_athlete(athlete)
         workouts, _, _ = self.recalculate_plan(
             athlete_id, as_of=as_of, fetch_weather=False, sync_external_calendar=False

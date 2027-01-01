@@ -90,6 +90,7 @@ class Goal:
     race_date: date | None = None
     target_time_sec: int | None = None
     race_name: str = ""
+    priority: str = ""  # main, side or "" = automatic (engine/season.py)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -97,6 +98,7 @@ class Goal:
             "race_date": self.race_date.isoformat() if self.race_date else None,
             "target_time_sec": self.target_time_sec,
             "race_name": self.race_name,
+            **({"priority": self.priority} if self.priority else {}),
         }
 
     @classmethod
@@ -109,6 +111,7 @@ class Goal:
             race_date=date.fromisoformat(rd) if rd else None,
             target_time_sec=data.get("target_time_sec"),
             race_name=data.get("race_name", ""),
+            priority=data.get("priority", ""),
         )
 
 
@@ -228,7 +231,8 @@ class Preferences:
     preferred_workout_hour: int = 18  # Default calendar event start hour on weekdays
     weekend_workout_hour: int = 9
     enable_assessments: bool = True
-    goal: Goal = field(default_factory=Goal)
+    goal: Goal = field(default_factory=Goal)  # the goal, or with several races the next one
+    races: list[Goal] = field(default_factory=list)  # only filled with two or more races; see all_races()
     external_sport: ExternalSportConfig = field(default_factory=ExternalSportConfig)
     route_start_lat: float | None = None
     route_start_lon: float | None = None
@@ -251,6 +255,25 @@ class Preferences:
     # Opt-in: keep the GPS tracks of past Garmin runs so the local planner knows familiar and recent streets
     route_history: bool = False
 
+    def all_races(self) -> list[Goal]:
+        """Every race with a date, also when there is only the single goal."""
+        return list(self.races) or ([self.goal] if self.goal.race_date else [])
+
+    def set_races(self, races: list[Goal], today: date) -> None:
+        """Replace all races. One race is kept as the plain goal, so nothing changes for athletes with one goal."""
+        ordered = sorted(races, key=lambda r: r.race_date or date.max)
+        self.races = ordered if len(ordered) >= 2 else []
+        if len(ordered) == 1:
+            self.goal = ordered[0]
+        elif not ordered:
+            self.goal = Goal(goal_type=self.goal.goal_type)
+        self.refresh_goal(today)
+
+    def refresh_goal(self, today: date) -> None:
+        """With several races the goal is the next one; after the last race it stays that race."""
+        if self.races:
+            self.goal = next((r for r in self.races if r.race_date and r.race_date >= today), self.races[-1])
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "runs_per_week": self.runs_per_week,
@@ -271,6 +294,7 @@ class Preferences:
             "weekend_workout_hour": self.weekend_workout_hour,
             "enable_assessments": self.enable_assessments,
             "goal": self.goal.to_dict(),
+            **({"races": [r.to_dict() for r in self.races]} if self.races else {}),
             "external_sport": self.external_sport.to_dict(),
             "route_start_lat": self.route_start_lat,
             "route_start_lon": self.route_start_lon,
@@ -322,6 +346,7 @@ class Preferences:
             ),
             enable_assessments=bool(data.get("enable_assessments", True)),
             goal=Goal.from_dict(data.get("goal")),
+            races=[Goal.from_dict(r) for r in data.get("races") or [] if isinstance(r, dict) and r.get("race_date")],
             external_sport=ExternalSportConfig.from_dict(data.get("external_sport")),
             route_start_lat=(
                 float(data["route_start_lat"]) if data.get("route_start_lat") is not None else None

@@ -812,7 +812,8 @@ def build_workout(
         ]
 
     elif workout_type == "RACE":
-        goal_label = athlete.preferences.goal.race_name or athlete.preferences.goal.goal_type.upper()
+        goal = next((r for r in athlete.preferences.races if r.race_date == scheduled_date), athlete.preferences.goal)
+        goal_label = goal.race_name or goal.goal_type.upper()
         title = f"Wedstrijddag: {goal_label}"
         intensity_bucket = "hard"
         est_if = 0.94

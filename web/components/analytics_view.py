@@ -7,6 +7,7 @@ import json
 import math
 
 from engine.calibration import compute_hr_zones, pace_zones_from_vdot
+from engine.season import RACE_NL, day_nl, race_label
 from models import Athlete, FitnessSnapshot, WellnessDay, format_pace
 from web.components import (
     MONTH_NL,
@@ -538,6 +539,15 @@ def render_analytics_view(
         else ""
     )
 
+    # A dated race: the button names what it changes, so no race changes distance unnoticed (app.js follows the choice)
+    goal_labels = {
+        k: f"Verander je {race_label(cur_goal)} op {day_nl(cur_goal.race_date)} in een {RACE_NL[k]}"
+        if cur_goal.race_date and k != cur_goal.goal_type
+        else "Stel in als wedstrijddoel"
+        for k in ("5k", "10k", "half_marathon")
+    }
+    goal_label_attrs = " ".join(f'data-label-{k}="{esc(v)}"' for k, v in goal_labels.items())
+
     race_calc_html = f"""
     <div class="card race-calc-card" id="race-pace-calculator"
          data-vdot="{athlete.vdot:.2f}"
@@ -617,7 +627,7 @@ def render_analytics_view(
         <input type="hidden" name="race_date" value="{cur_goal.race_date.isoformat() if cur_goal.race_date else ''}">
         {keep_assess_inp}
         {keep_econ_inp}
-        <button type="submit" class="btn btn-navy">Stel in als wedstrijddoel</button>
+        <button type="submit" class="btn btn-navy" id="rc-calc-goal-btn" style="white-space:normal" {goal_label_attrs}>{esc(goal_labels[default_calc_dist])}</button>
       </form>
     </div>"""
 

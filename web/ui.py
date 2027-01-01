@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from config import Settings
 from db import Database
 from engine.adherence import match_activities_to_planned
+from engine.season import race_label
 from service import RunCoachService
 from web.analytics import compute_fitness_timeseries, compute_weekly_duration_bars
 from web.components import PAUSE_STOPS, esc, pause_goes_on, pause_help
@@ -227,6 +228,7 @@ def render_dashboard(
     ics_url = f"{base_url}/calendar/{athlete.athlete_id}/{athlete.ics_token}.ics"
     webcal_url = ics_url.replace("https://", "webcal://").replace("http://", "webcal://")
 
+    athlete.preferences.refresh_goal(today)
     goal = athlete.preferences.goal
     goal_labels = {
         "general_fitness": "Conditie & Basis",
@@ -238,6 +240,9 @@ def render_dashboard(
     goal_title = goal.race_name or goal_labels.get(goal.goal_type, goal.goal_type)
     if goal.race_date and goal.race_date >= today:
         goal_sub = f"Over {(goal.race_date - today).days} dagen ({goal.race_date.strftime('%d-%m-%Y')})"
+        later = [r for r in athlete.preferences.races if r.race_date and r.race_date > goal.race_date]
+        if later:
+            goal_sub += f", daarna {race_label(later[0])} op {later[0].race_date.strftime('%d-%m-%Y')}"
     else:
         goal_sub = f"Doorlopend · {athlete.preferences.runs_per_week}× per week"
 
@@ -310,7 +315,7 @@ def render_dashboard(
     notifications_html = render_notifications_view(athlete=athlete, messages=coach_msgs, notifications=app_notifs)
     settings_html = render_settings_view(
         service, athlete, session_user, is_admin, intervals_ok, ics_url, webcal_url,
-        push_subs=push_subs, vapid_public_key=wp.public_key_b64url, section=section,
+        push_subs=push_subs, vapid_public_key=wp.public_key_b64url, section=section, snap=snap,
     )
 
     valid_tabs = {"plan", "schedule", "analytics", "recovery", "notifications", "settings"}

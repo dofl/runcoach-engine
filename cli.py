@@ -15,6 +15,7 @@ from config import coach_link, configure_logging, get_settings
 from db import Database
 from engine.audit import run_full_audit
 from engine.calibration import compute_hr_zones, pace_zones_from_vdot
+from engine.season import races_text
 from engine.workouts import format_workout_human
 from integrations import status
 from models import WEEKDAY_CODES, WEEKDAY_NL, WEEKDAY_SHORT_NL, Activity, format_duration, format_pace
@@ -68,6 +69,8 @@ def cmd_context(args: argparse.Namespace) -> None:
     lr_lbl = WEEKDAY_NL[p.long_run_day] if p.long_run_day in WEEKDAY_NL else "geen voorkeur"
     print(f"Voorkeuren: {p.runs_per_week}x/week (dagen: {pref_days}, lange duurloop: {lr_lbl}, gevoeligheid: {p.injury_sensitivity})")
     print(f"Doel: {p.goal.goal_type} (wedstrijddatum: {p.goal.race_date.isoformat() if p.goal.race_date else 'geen'})")
+    if p.races:
+        print(f"Wedstrijden: {races_text(p)}")
     print(
         f"Status: CTL={snap.ctl:.1f}, ATL={snap.atl:.1f}, TSB={snap.tsb:+.1f}, ACWR={snap.acwr:.2f}, "
         f"Risico={snap.risk_band} ({int(snap.injury_risk*100)}%), VDOT={athlete.vdot:.1f}"
@@ -309,7 +312,10 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None
     elif args.cmd == "goal":
         svc = RunCoachService()
         rd = date.fromisoformat(args.race_date) if args.race_date else None
-        svc.set_goal(args.athlete, args.goal_type, race_date=rd, race_name=args.race_name)
+        try:
+            svc.set_goal(args.athlete, args.goal_type, race_date=rd, race_name=args.race_name, extra=args.extra)
+        except ValueError as exc:
+            sys.exit(f"Fout: {exc}")
         print(f"OK: doel {args.goal_type} ingesteld (race_date={args.race_date or 'geen'})")
     elif args.cmd == "set-password":
         svc = RunCoachService()
@@ -457,6 +463,7 @@ def main() -> None:
     p_goal.add_argument("goal_type", choices=["general_fitness", "5k", "10k", "half_marathon", "marathon"])
     p_goal.add_argument("--race-date", default="")
     p_goal.add_argument("--race-name", default="")
+    p_goal.add_argument("--extra", action="store_true", help="Add this race next to the ones already set")
 
     p_pw = sub.add_parser("set-password", help="Set web login password for a user")
     p_pw.add_argument("username")

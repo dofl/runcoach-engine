@@ -28,6 +28,7 @@ from engine.external_sport import (
 from engine.jump import big_jumps, jump_level, planned_references
 from engine.metrics import compute_activity_loads, compute_fitness_snapshot
 from engine.optimizer import OptimizationReport, TrajectoryOptimizer
+from engine.season import Season
 from engine.wellness import WellnessSummary, analyze_wellness
 from engine.workouts import build_workout
 from models import (
@@ -38,6 +39,7 @@ from models import (
     DayOverride,
     FitnessSnapshot,
     PlannedWorkout,
+    Preferences,
     ReadinessCheckin,
     WeatherDay,
     WellnessDay,
@@ -157,7 +159,15 @@ def determine_training_phase(
                 return True
         return (target_date.isocalendar().week % 4) == 0
 
-    if goal.race_date:
+    season = Season.of(prefs)
+    if season and (week := season.week(target_date)):
+        # Skip an easier week when the athlete hardly ran before it; for later weeks that isn't known yet
+        near = snap is None or (target_date - snap.snapshot_date).days <= 3
+        if week.kind == "easier" and near and not _earned_deload():
+            return ("build", 1.0)
+        return (week.phase, week.volume)
+
+    if goal.race_date and not season:
         days_to_race = (goal.race_date - target_date).days
         w_mon = target_date - timedelta(days=target_date.weekday())
         w_sun = w_mon + timedelta(days=6)
@@ -290,6 +300,37 @@ def _compute_weekly_target_minutes(
     else:
         min_floor = max(52.0, prefs.min_runs_per_week * max(28, prefs.min_run_minutes))
     return round(max(min_floor, min(goal_max, target)), 1)
+
+
+def _season_week_minutes(
+    season: Season,
+    activities: list[Activity],
+    week_start: date,
+    week_idx: int,
+    minutes: float,
+    volume: float,
+    prefs: Preferences,
+    snap: FitnessSnapshot,
+) -> float:
+    """Weekly minutes in a season with several races: room for the long run, about 12% growth a week, races left out."""
+    runs = [
+        (a.run_date, a.moving_time_sec / 60.0)
+        for a in activities
+        if a.sport_type.lower() in ("run", "trailrun", "virtualrun", "treadmill") and a.run_date not in season.dates
+    ]
+    this_monday = week_start - timedelta(days=7 * week_idx)
+    weeks = [sum(m for d, m in runs if 1 <= (this_monday - d).days - 7 * k <= 7) for k in range(4)]
+    usual = max(sum(weeks) / 4.0, sorted(weeks)[-2])  # one unusual week doesn't count
+    limit = (usual * 1.12 + 5.0) * 1.06**week_idx
+    minutes = min(minutes, max(52.0, limit * volume))
+    # Only lift the minutes for the long run when all is well: after a break or on yellow the reduced minutes stand
+    if snap.risk_band != "green" or snap.days_since_last_run >= 7 or volume < 0.8:
+        return round(minutes, 1)
+    longest = max((m for d, m in runs if 0 <= (this_monday - d).days <= 30), default=0.0)
+    long_run, others = season.long_run(week_start, longest), prefs.runs_per_week - 1
+    # Enough for this race: more only when the athlete already runs more
+    enough = max(usual * volume, long_run + 50.0 * others)
+    return round(max(min(minutes, enough), min(long_run + 32.0 * others, limit)), 1)
 
 
 def _needs_assessment(athlete: Athlete, as_of: date) -> str | None:
@@ -500,6 +541,11 @@ def generate_adaptive_plan(
         weeks.append([cur + timedelta(days=i) for i in range(7)])
         cur += timedelta(days=7)
 
+    prefs.refresh_goal(as_of)
+    season = Season.of(prefs)
+    if season and not season.week(as_of):  # long after the last race there is no season any more
+        season = None
+    race_dates = season.dates if season else {prefs.goal.race_date}
     week_phases: list[tuple[str, float]] = []
     week_target_mins: list[float] = []
     week_target_runs: list[int] = []
@@ -526,10 +572,10 @@ def generate_adaptive_plan(
     deload_scheduled_in_horizon = False
 
     for wi, wdays in enumerate(weeks):
-        race_in_week = bool(prefs.goal.race_date and prefs.goal.race_date in wdays)
+        race_in_week = bool(race_dates & set(wdays))
         phase, phase_mult = determine_training_phase(athlete, wdays[3], activities=activities, snap=snap)
         # Never schedule two deload weeks back-to-back inside a 21-day horizon!
-        if phase == "deload":
+        if phase == "deload" and not season:
             if deload_scheduled_in_horizon:
                 phase, phase_mult = ("base" if athlete.vdot < 35 else "build", 1.0)
             else:
@@ -568,7 +614,7 @@ def generate_adaptive_plan(
                 if as_of <= d <= end_date
                 and d not in completed_dates
                 and (
-                    d == prefs.goal.race_date
+                    d in race_dates
                     or (d in overrides and overrides[d].preferred and not overrides[d].blocked)
                     or (
                         _weekday_code(d) not in unavail_set
@@ -582,7 +628,7 @@ def generate_adaptive_plan(
                 1
                 for d in wdays
                 if as_of <= d <= end_date
-                and (d == prefs.goal.race_date or (d in overrides and overrides[d].preferred and not overrides[d].blocked))
+                and (d in race_dates or (d in overrides and overrides[d].preferred and not overrides[d].blocked))
             )
             if prefs.runs_per_week <= 4 and (as_of > wdays[0] or len(open_rem_w0) < prefs.runs_per_week * 2):
                 if as_of > wdays[0]:
@@ -602,6 +648,8 @@ def generate_adaptive_plan(
         if wi >= 1 and phase in ("base", "build", "peak") and snap.risk_band == "green":
             build_step += 1
             w_min = round(w_min * (1.0 + 0.045 * build_step), 1)
+        if season and season.week(wdays[0]):
+            w_min = _season_week_minutes(season, activities, wdays[0], wi, w_min, phase_mult, prefs, snap)
         # Concurrent-load adjustment: double-match week 62%, full 90m week 86% (72-79% first 2 wks back from Winterstop!), 45m week 94%, no-match 100%
         if week_match_min >= 135:
             w_min = round(w_min * 0.62, 1)
@@ -699,6 +747,7 @@ def generate_adaptive_plan(
         prior_6d_loads=prior_6d_loads,
         joint_run_dates=joint_run_dates,
         joint_is_faster=joint_is_faster,
+        season=season,
     )
 
     def run_minutes(sched: dict[date, tuple[str, int]]) -> list[tuple[date, float]]:

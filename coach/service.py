@@ -27,6 +27,7 @@ from coach.nl_parser import parse_dutch_message
 from config import BASE_DIR, Settings
 from engine.adherence import compute_workout_adherence
 from engine.calibration import pace_zones_from_vdot
+from engine.season import races_text
 from engine.workouts import format_workout_human
 from models import (
     WEEKDAY_CODES,
@@ -251,7 +252,7 @@ class CoachService:
         return (
             f"[RunCoach Coach-chat verzoek van {athlete.name} (athlete_id={athlete.athlete_id}, horloge={athlete.watch_model})]\n"
             f"Vandaag is {today.isoformat()} ({WEEKDAY_NL[WEEKDAY_CODES[today.weekday()]]}).\n"
-            f"Huidige voorkeuren: {p.runs_per_week}x/week (voorkeursdagen: {','.join(p.preferred_days)}, lange duurloop: {p.long_run_day or 'geen voorkeur'}, doel: {p.goal.goal_type}).\n"
+            f"Huidige voorkeuren: {p.runs_per_week}x/week (voorkeursdagen: {','.join(p.preferred_days)}, lange duurloop: {p.long_run_day or 'geen voorkeur'}, doel: {races_text(p) or p.goal.goal_type}).\n"
             f"Status: CTL={snap.ctl:.1f}, ATL={snap.atl:.1f}, TSB={snap.tsb:+.1f}, ACWR={snap.acwr:.2f} ({snap.risk_band}), VDOT={athlete.vdot:.1f}.\n"
             f"Huidige geplande trainingen:\n{plan_block}\n\n"
             "HARDE VEILIGHEIDS- & SCOPEREGELS (ALTIJD VOLGEN, GEEN UITZONDERINGEN):\n"
@@ -274,7 +275,7 @@ class CoachService:
             f"   - Loopdagen wijzigen: {cli} set-days {athlete.athlete_id} mon,wed,sun [--this-week-only]\n"
             f"   - Standaard aantal runs/week: {cli} set-runs {athlete.athlete_id} <aantal>\n"
             f"   - Readiness/pijntje/ziek: {cli} readiness {athlete.athlete_id} --soreness 0-3 [--sick] --note \"...\" {scores}\n"
-            f"   - Doel instellen: {cli} goal {athlete.athlete_id} <5k|10k|half_marathon|marathon|general_fitness> [--race-date YYYY-MM-DD]\n"
+            f"   - Doel instellen: {cli} goal {athlete.athlete_id} <5k|10k|half_marathon|marathon|general_fitness> [--race-date YYYY-MM-DD] [--extra]  (--extra = naast de bestaande wedstrijd)\n"
             f"   - Actuele context/schema lezen: {cli} context {athlete.athlete_id}\n"
             "3. Bevestig kort wat je hebt aangepast en toon het bijgewerkte overzicht als het schema veranderd is.\n\n"
             f"Bericht van {athlete.name}:\n{user_message}"
@@ -471,8 +472,14 @@ class CoachService:
         if intent.action == "goal":
             gt = intent.params["goal_type"]
             rd = intent.params["race_date"]
-            self.service.set_goal(athlete.athlete_id, gt, race_date=rd)
+            try:
+                self.service.set_goal(athlete.athlete_id, gt, race_date=rd, extra=bool(intent.params.get("extra")))
+            except ValueError as exc:
+                return CoachReply(text=f"Er is niets veranderd: {exc}", parse_markdown=False)
             rd_txt = f" op {rd.isoformat()}" if rd else ""
+            races = races_text(self.service.db.get_athlete(athlete.athlete_id).preferences)
+            if races:
+                rd_txt += f". Al je wedstrijden: {races}"
             return CoachReply(
                 text=(
                     f"🎯 Nieuw doel ingesteld: {gt.upper()}{rd_txt}! Periodisering en taper zijn direct verwerkt.\n\n"

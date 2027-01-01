@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 
 from coach.connection import MODELS, connection
 from engine.audit import load_latest_audit
 from integrations.garmin_archive import MAX_UPLOAD_BYTES, MB
-from models import Athlete
+from models import Athlete, FitnessSnapshot
 from service import MAX_NAME_LENGTH, RunCoachService
 from web.components import esc
 from web.components.notifications_view import render_push_card
 from web.components.planning import render_training_settings
+from web.components.races import render_races
 from web.components.system_status import render_system_status
 from web.icons import icon
 
@@ -144,6 +146,7 @@ def render_settings_view(
     push_subs: list[dict],
     vapid_public_key: str,
     section: str = "",
+    snap: FitnessSnapshot | None = None,
 ) -> str:
     aid = esc(athlete.athlete_id)
 
@@ -662,6 +665,7 @@ def render_settings_view(
 """
 
     goal_names = {"general_fitness": "Conditie", "5k": "5 km", "10k": "10 km", "half_marathon": "Halve marathon", "marathon": "Marathon"}
+    goal_state = f"{len(prefs.races)} wedstrijden" if prefs.races else goal_names.get(prefs.goal.goal_type, prefs.goal.goal_type)
     services_on = [n for n, on in (("AI-coach", coach_conn), ("Intervals.icu", intervals_ok), ("Telegram", athlete.telegram_chat_id), ("Strava", service.strava.configured)) if on]
     if athlete.shadow_mode:
         push_state = "Gepauzeerd"
@@ -671,8 +675,8 @@ def render_settings_view(
         push_state = "Pushmeldingen uit"
     # (key, icon, title, current state, page)
     pages = [
-        ("training", "runner", "Training", f"{prefs.runs_per_week}× per week · {goal_names.get(prefs.goal.goal_type, prefs.goal.goal_type)}",
-         render_training_settings(athlete)),
+        ("training", "runner", "Training", f"{prefs.runs_per_week}× per week · {goal_state}",
+         render_training_settings(athlete, render_races(prefs, snap, service.longest_training_run(athlete), date.today()))),
         ("routes", "map_pin", "Routes", ROUTE_STYLES.get(prefs.route_style, "").split(":")[0], routes_page),
         ("watch", "watch", "Horloge", f"{athlete.watch_model} · {'gekoppeld' if push_provider else 'niet gekoppeld'}", watch_page),
         ("notifications", "bell", "Meldingen", push_state,

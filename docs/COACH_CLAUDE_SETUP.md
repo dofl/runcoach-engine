@@ -80,7 +80,7 @@ model can't read or change other athletes and has no shell, file or network acce
 | `set_run_days(days[], this_week_only?)` | `service.set_preferred_weekdays` |
 | `set_runs_per_week(count)` | preferences + `recalculate_plan` |
 | `log_readiness(energy, soreness, sleep, sick?, note?)` | `service.log_readiness`; with a linked watch energy and sleep are optional and only passed on when the athlete mentions them |
-| `set_goal(goal_type, race_date?, race_name?)` | `service.set_goal` |
+| `set_goal(goal_type, race_date?, race_name?, extra?)` | `service.set_goal` |
 
 Arguments are checked strictly before a tool runs: existing tool, valid JSON, no unknown fields, real dates within a sensible
 range, numbers within limits. A refused call changes nothing. Moving to, or making easier, a day after the planned

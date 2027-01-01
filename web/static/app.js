@@ -489,6 +489,24 @@
     r.addEventListener('change', updateAvailCounter);
   });
 
+  // 5b. Races on Settings > Training: add or remove a block; saving happens with the form
+  const raceList = document.getElementById('race-list');
+  if (raceList) {
+    const raceNote = document.getElementById('race-unsaved');
+    document.getElementById('race-add').addEventListener('click', () => {
+      raceList.append(document.getElementById('race-template').content.cloneNode(true));
+      raceList.lastElementChild.querySelector('input').focus();
+      raceNote.hidden = false;
+    });
+    raceList.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-race-remove]');
+      if (!btn) return;
+      btn.closest('[data-race]').remove();
+      raceNote.hidden = false;
+    });
+    raceList.addEventListener('input', () => { raceNote.hidden = false; });
+  }
+
   // 6. Interactive Fitness Chart (Docked Readout + Smooth Touch/Mouse/Keyboard Scrub)
   const chartWrap = document.getElementById('fitness-chart-wrap');
   const chartPlot = document.getElementById('chart-plot');
@@ -818,6 +836,7 @@
     const noteOut = document.getElementById('rc-calc-note');
     const splitsBody = document.getElementById('rc-calc-splits');
     const goalTypeInp = document.getElementById('rc-calc-goal-type');
+    const goalBtn = document.getElementById('rc-calc-goal-btn');
 
     function solveVdotSec(distM, vdotVal, durIdx) {
       let lo = distM / 450.0;
@@ -883,6 +902,7 @@
         noteOut.textContent = (TEMP_LABEL[tempKey] || 'Koel') + (stratKey === 'negative' ? ' · Neg. split' : ' · Even');
       }
       if (goalTypeInp) goalTypeInp.value = distKey;
+      if (goalBtn) goalBtn.textContent = goalBtn.getAttribute('data-label-' + distKey);
 
       if (!splitsBody) return;
       const checkpoints = distKey === '5k'
