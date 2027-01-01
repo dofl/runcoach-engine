@@ -24,6 +24,7 @@ from models import (
     PlannedWorkout,
     format_duration,
 )
+from service import REST_AFTER_MATCH, REST_BEFORE_MATCH, REST_BLOCKED, REST_WEEKDAY
 from web.components import (
     BUCKET_META,
     esc,
@@ -148,7 +149,7 @@ def render_day_sheet_template(
         post_24 = get_match_minutes_for_date(athlete.preferences, d - timedelta(days=1))
         if run_state == "blocked":
             rest_title = "Vrij gezet"
-            rest_why = "Je hebt deze dag eenmalig als niet beschikbaar ingesteld."
+            rest_why = REST_BLOCKED
         elif warnings:
             rest_title = "Rustdag"
             rest_why = warnings[0]
@@ -157,16 +158,16 @@ def render_day_sheet_template(
             rest_why = "De voetbalwedstrijd op deze datum is eenmalig uitgezet. Je kunt hier nu desgewenst ook een run inplannen."
         elif post_24 >= 60:
             rest_title = "Hersteldag na voetbal"
-            rest_why = "24 uur na je voetbalwedstrijd. Rust geeft je hamstrings en pezen ruimte om te herstellen."
+            rest_why = REST_AFTER_MATCH
         elif pre_m >= 60:
             rest_title = "Rustdag vóór voetbal"
-            rest_why = "Morgen speel je een wedstrijd — vandaag rust houdt je benen fris en voorkomt hamstring-vermoeidheid."
+            rest_why = REST_BEFORE_MATCH
         elif brk_name and wd_code == ext.match_weekday:
             rest_title = f"Rustdag ({brk_name})"
             rest_why = f"Geen reguliere wedstrijd door {brk_name}. Je kunt hier vrij een run of losse oefenwedstrijd inplannen."
         elif wd_code in unavail_set:
             rest_title = "Niet beschikbaar"
-            rest_why = f"{WEEKDAY_NL[wd_code].capitalize()} staat in je vaste weekrooster op Vrij. Hieronder kun je deze ene datum toch openzetten."
+            rest_why = f"{REST_WEEKDAY.format(weekday=WEEKDAY_NL[wd_code].capitalize())} Hieronder kun je deze ene datum toch openzetten."
         else:
             rest_title = "Rustdag"
             rest_why = "Geplande rustdag op basis van je weekfrequentie en optimale herstelspreiding."
