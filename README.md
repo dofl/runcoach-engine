@@ -1,91 +1,121 @@
 <p align="center">
-  <img src="web/static/icon-192.png" width="128" height="128" alt="RunCoach logo">
+  <img src="web/static/icon-192.png" width="96" height="96" alt="RunCoach logo">
 </p>
 
-# RunCoach — Adaptive Running Coach (Engine + Backend + Web UI)
+# RunCoach
 
-Self-hosted adaptive running coach in Python (`requests`, `flask`, `waitress`; Web Push uses OpenSSL CLI). All personal credentials, databases, and private deployment details are excluded — two mock demo athletes (`runner_a` admin & `runner_b`) are seeded automatically on first start when the database is empty.
+A self-hosted, adaptive running coach for a small group of runners, such as a household. It reads your runs and recovery data from your watch, plans the coming weeks, sends the workouts back to the watch and suggests running loops from your start point. Python, Flask and SQLite; no subscription.
 
-## Quick Start
+The web app is in **Dutch**. The screenshots show invented runners and data.
+
+![Dashboard with the next run, its steps, a route, fit scores and injury risk estimate](docs/images/dashboard.png)
+
+## Features
+
+- **Adaptive plan**: training for general fitness or 5 km up to marathon, with one or more race dates. It is recalculated from what you actually ran, your recovery and the days you can run.
+- **Structured workouts** with pace or heart-rate targets, on Garmin (direct or through Intervals.icu) or Apple Watch (through Intervals.icu and an iPhone app).
+- **Running loops** planned on your own server from OpenStreetMap data, with GPX and TCX export.
+- **Running together**: two runners share a run, and the one with the longer session continues alone.
+- **History and charts**: planned against done, load, HRV, resting heart rate, sleep and race time estimates.
+- **Extras**: calendar feed (`.ics`), push notifications (HTTPS only), Telegram bot, archive import from Garmin or Strava, optional AI coach chat.
+
+| Calendar | Route |
+|---|---|
+| ![Three-week calendar with planned and completed runs](docs/images/calendar.png) | ![Running loop of 4.5 km on an OpenStreetMap map, with route figures and GPX and TCX buttons](docs/images/route.png) |
+| **Charts** | **Settings** |
+| ![Weekly running minutes and a fitness and fatigue chart](docs/images/charts.png) | ![Training settings with a weekly schedule per day](docs/images/settings.png) |
+
+<p align="center">
+  <img src="docs/images/phone-dark.png" width="300" alt="Dashboard on a phone in the dark theme, showing a long run in three steps">
+</p>
+
+## Quick start
+
+### Docker
 
 ```bash
+git clone https://github.com/maxjanssen96/runcoach-engine.git
+cd runcoach-engine
+cp .env.example .env
+# edit .env: both runner passwords, and RUNCOACH_PUBLIC_BASE_URL (see below)
+docker compose up -d --build
+```
+
+Open `http://<your-server>:8765`. This starts the web app and a scheduler for syncing and planning. More in [docs/DOCKER.md](docs/DOCKER.md).
+
+### Local (Python 3.12 or newer)
+
+```bash
+git clone https://github.com/maxjanssen96/runcoach-engine.git
+cd runcoach-engine
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements-garmin.txt   # optional: direct Garmin connection
+mkdir -p config
 cp .env.example config/env
 chmod 600 config/env
-# Optional: edit config/env (set RUNCOACH_RUNNER_A_PASSWORD, RUNCOACH_RUNNER_B_PASSWORD, coordinates, etc.)
-
-# Start the web dashboard (default http://0.0.0.0:8765)
+# edit config/env: both runner passwords, and RUNCOACH_PUBLIC_BASE_URL (see below)
 .venv/bin/python cli.py web
 ```
 
-On first start, `db.py` creates `data/runcoach.db` and seeds `runner_a` (admin) and `runner_b`. If passwords weren't set via env vars, randomly generated credentials are written to `data/initial_credentials.txt` (`chmod 600`). The admin can add users and give them a one-time password at Settings > Beheer > Gebruikers; it works for 7 days and must be replaced at the next login. You log in with your name (as shown in the app; capitals and extra spaces don't matter); usernames from before keep working. You can also set passwords at any time with:
+For automatic syncing and planning, also keep the scheduler running (second terminal or a service):
 
 ```bash
-.venv/bin/python cli.py set-password "<name>" <password>
+.venv/bin/python docker/scheduler.py
 ```
 
-Settings > Beheer can delete a user with all their data. That cannot be undone: make a database backup first (see [docs/DOCKER.md](docs/DOCKER.md)).
+### First login
 
-With more than two runners you choose with whom to run (`cli.py joint <runner> <date> --with <name>`), and several pairs can run on one day. This changes the joint-run table: back up the database before upgrading (see [docs/DOCKER.md](docs/DOCKER.md)); an older version can't use the upgraded database.
+- Set `RUNCOACH_PUBLIC_BASE_URL` to the address you open in the browser, for example `http://192.168.1.10:8765`. With the example `https://` value, signing in over plain HTTP does not work.
+- The first start creates two users, `runner_a` (admin) and `runner_b`, with the passwords from your env file (random when you leave a line out). They are also written to `data/initial_credentials.txt`; remove that file once you have signed in.
+- Then: pick your watch under *Instellingen → Horloge*, link it, and set your start point under *Instellingen → Routes*.
 
-## Docker
+Adding runners and resetting passwords: [docs/USERS.md](docs/USERS.md).
 
-See [docs/DOCKER.md](docs/DOCKER.md): `cp .env.example .env && docker compose up -d --build` starts the web app plus a scheduler for sync, weekly plan, briefings and audit.
+## Configuration
 
-## AI coach
+Most things are set in the app. The environment file (`.env` for Docker, `config/env` locally) holds the server settings:
 
-Paste an OpenRouter key at Settings > Koppelingen to use an AI model (Claude Haiku, DeepSeek Flash or Gemini Flash) for the coach chat, the Telegram bot and the weekly AI audit. No restart needed. Or set `RUNCOACH_COACH_PROVIDER=claude` and `ANTHROPIC_API_KEY` to use Claude directly. See [docs/COACH_CLAUDE_SETUP.md](docs/COACH_CLAUDE_SETUP.md).
+| Variable | Purpose |
+|---|---|
+| `RUNCOACH_PUBLIC_BASE_URL` | Address of the app; used for links, OAuth and secure cookies |
+| `RUNCOACH_RUNNER_A_PASSWORD`, `RUNCOACH_RUNNER_B_PASSWORD` | Passwords of the first two users |
+| `RUNCOACH_WEATHER_LAT`, `_LON`, `_LOCATION` | Default location for new runners |
+| `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` | Your own Strava API app (optional) |
+| `RUNCOACH_TELEGRAM_BOT_TOKEN` | Telegram bot (optional) |
 
-## Automated Running Routes
+All variables: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
-RunCoach includes a decoupled routing service (`routing/`) that calculates routes locally on OpenStreetMap data (no API keys or routing server). It generates 3 scored running loops per planned workout, plus branch-out routes for Joint Runs (biased slightly longer than target, avoiding busy primary/secondary roads, smoothing turn chicanes) with interactive self-hosted Leaflet maps and pluggable exporters: universal **GPX 1.1**, **Garmin TCX Course** (embedded turn-by-turn `<CoursePoint>` cues for Garmin & WorkOutDoors), direct **Garmin Connect Courses** push, and an **optional per-athlete RunGo push** for Apple Watch spoken turn-by-turn navigation. See [docs/ROUTING.md](docs/ROUTING.md).
+## Limits
 
-## Architecture Overview
+- **Not medical advice.** The app does not diagnose or detect injury or illness. With pain or complaints, stop and see a doctor or physiotherapist.
+- **Own heuristics on top of research.** It uses published models (such as Daniels VDOT, Banister TRIMP, Minetti grade adjustment, Riegel race prediction). How they are combined, the thresholds, the injury risk, recovery, fit and route scores and the tendon load are the app's own estimates. None of this has been validated in a study of the app.
+- Race times and paces are estimates. With little or poor data they can be far off.
+- Direct Garmin workout and course upload uses an unofficial library; Garmin can break or limit it.
+- Routes are only as good as the OpenStreetMap data. Check that a route is safe and open.
+- Dutch interface only. The weather timezone is fixed to Europe/Amsterdam.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full layer diagram, module responsibilities, and Phase 1 + 2 refactoring map (and [CLAUDE.md](CLAUDE.md) for agent/contributor quick reference).
+## Privacy
 
-### Core Training Engine (`engine/` & `models.py`)
-- `models.py` — Dataclasses for `Athlete`, `Preferences`, `Activity`, `PlannedWorkout`, `WorkoutStep`, `FitnessSnapshot`, `WellnessDay`, `DayOverride`, `ExternalSportConfig`.
-- `engine/calibration.py` — Jack Daniels VDOT & pace zones (`0.66–0.72` VDOT easy band), Karvonen HR zones, idempotent Huber-weighted stream-first VDOT calibration, HR-vs-pace regression, Riegel durability race predictions.
-- `engine/stream_metrics.py` — Second-by-second Banister TRIMP, 30s Minetti (2002) GAP Normalized Speed (`±2%` deadband) + eccentric downhill impact, zero-lag raw 1 Hz `distance` + watch FIT-lap step execution analysis, speed-controlled intra-run GCT/Vertical-Ratio fatigue drift, and passive Lamberts `HRR60` logging.
-- `engine/metrics.py` — Dual-load physiology: sex-specific Banister TRIMP + GAP rTSS (Cardio CTL 42d / ATL 7d) and Orthopedic/Tendon load (CTL 56d / ATL 7d), uncoupled EWMA ACWR, monotony/strain, steady-state Efficiency Factor.
-- `engine/digital_twin.py` — Personal physiological parameter fitting: Critical Speed (CS) & D' envelope, runner archetype, personal fatigue decay `tau_atl`, cardiovascular + biomechanical durability index, stateless EWMA RPE tolerance.
-- `engine/wellness.py` — Biometric readiness & recovery model (EWMA HRV supporting both rMSSD & Apple Watch SDNN, 2-day RHR delta, acute vs. chronic sleep debt, alcohol-rebound vs. illness differentiation).
-- `engine/external_sport.py` — Concurrent sport load modeling (e.g., Sunday amateur football: MD-1 / MD+1 / MD+2 recovery protection, seasonal breaks).
-- `engine/optimizer.py` — 2-phase Beam Search + Simulated Annealing 21-day trajectory optimizer with 6-part multi-objective scoring, Nielsen 30d single-session spike guardrail, 5-day minimum spacing between `LONG_RUN`s, and Bosquet exponential taper.
-- `engine/jump.py` — One rule for a run that is much longer than the recent ones: warning text and easy days around it.
-- `engine/planner.py` — Macro periodization (base/build/peak/taper/deload), weekly target minutes, and coach rationale generation.
-- `engine/workouts.py` — Structured workout builder (Easy, Economy, Long Run, Strides, Progression, Norwegian Sub-Threshold Cruise, Threshold/VO2max Intervals, 6-min Assessment).
-- `engine/joint_run.py` — Joint Run ("Samenloopdag") post-processor aligning two runners step-for-step with load-compensated solo continuation for the faster runner.
-- `engine/adherence.py` — Planned-vs-actual workout adherence scoring (duration, distance, step-by-step sub-pace execution & 5-zone HR discipline).
-- `engine/audit.py` — Automated physiological safety & consistency checks.
+Your database stays on your server. Data leaves it for these services:
 
-### Backend, CLI, AI Coach & Integrations
-- `config.py`, `models.py`, `service.py`, `cli.py` — Environment-driven configuration loader, domain models, orchestration service (`recalculate_plan`, week-lock policy, sync, joint-run alignment), and CLI (`web`, `bot`, `sync`, `plan`, `weekly-plan`, `briefing`, `daily-briefing`, `audit`, `simulate`, `set-password`).
-- `db/` — Modular SQLite (WAL) persistence package with versioned migrations (`schema.py`, `base.py`, `athletes.py`, `activities.py`, `workouts.py`, `routes.py`, `auth.py`, `notifications.py`).
-- `routing/` — Decoupled running route service (`service.py`, `local_planner.py`, `osm_area.py`, `joint.py`, `turns.py`, `geometry.py`, `exporters.py`, `models.py`) with GPX/TCX exports and optional per-athlete RunGo push. See [docs/ROUTING.md](docs/ROUTING.md).
-- `coach/` — Transport-agnostic AI running coach service (`service.py`, `guard.py`, `claude.py`, `nl_parser.py`) shared by both the Web UI and Telegram bot.
-- `integrations/intervals_icu.py` — Intervals.icu bi-directional sync: pulls activities, 1 Hz streams (`time, distance, fixed_altitude, velocity_smooth, heartrate, cadence, stance_time, vertical_oscillation, step_length`), FIT laps (`/intervals`), optical cadence-lock filter, wellness (HRV/RHR/sleep), and pushes structured pace-targeted workouts to Garmin & Apple Watch.
-- `integrations/watch_providers.py` — Generic watch layer (Garmin & Apple Watch): every linked connection is read, exactly one push connection per runner. See `docs/WATCHES.md`.
-- `integrations/garmin.py` — Direct Garmin Connect: official Personal API read (activities + FIT streams, HRV, sleep, resting HR) and structured-workout push to the Garmin calendar. See `docs/GARMIN.md`.
-- `integrations/weather.py` — Open-Meteo 16-day forecast + Ely et al. (2007) / Dew-Point heat pace adjustment (`heat_pace_factor`).
-- `integrations/calendar_ics.py`, `integrations/garmin_export.py`, `integrations/strava.py`, `integrations/strava_archive.py`, `integrations/garmin_archive.py`, `integrations/web_push.py` — Outbound/inbound iOS Calendar ICS, Garmin JSON/ZWO export, Strava OAuth & ZIP archive import, VAPID Web Push.
-- `web/` — Flask Blueprints (`app.py`, `state.py`, `routes/auth.py`, `routes/views.py`, `routes/plan.py`, `routes/integrations.py`, `routes/api.py`, `routes/routes_api.py`), Waitress WSGI server (`server.py`), Jinja2 templates (`templates/`), dashboard components (`components/`), and PWA static assets (`static/`, incl. self-hosted Leaflet).
-- `bot/telegram_coach.py` — Optional Telegram bot transport layer (polling, inline keyboards, notifications) delegating coaching intelligence to `coach/`.
-- `tests/`, `pyproject.toml`, `.github/workflows/ci.yml` — Modular `pytest` test suite and GitHub Actions CI (`ruff` + `pytest`).
+| Service | What it gets | When |
+|---|---|---|
+| Garmin | Login or API key; planned workouts and route courses (a course starts at your start point) | If linked |
+| Intervals.icu | API key; planned workouts | If linked |
+| Strava | Sign-in only; RunCoach reads activities | If linked |
+| Open-Meteo | Your weather coordinates and run dates; place names you search | Planning and syncing |
+| OpenStreetMap services (Overpass, tiles, Nominatim) and AWS elevation tiles | The area around a start point, map tiles you view, places you search or pick | Routes and maps |
+| AI provider (OpenRouter, Anthropic or the `agy` CLI) | Name, goal, plan, load figures; with OpenRouter or Anthropic also **runs with pace and heart rate, sleep, HRV, resting heart rate and reported pain or illness** | Only if configured |
+| Telegram, browser push services, RunGo | Messages with your plan and results (push is encrypted); RunGo gets routes | If enabled |
 
-## Testing
+Details: [docs/PRIVACY.md](docs/PRIVACY.md).
 
-```bash
-.venv/bin/pip install -r requirements-dev.txt
+## Documentation
 
-# Full suite on all cores (about 1.5 minutes on 6 cores)
-.venv/bin/pytest -n auto --dist worksteal
+- [Docker: schedule, backup, reverse proxy, updating](docs/DOCKER.md)
+- [Configuration](docs/CONFIGURATION.md) · [Users and passwords](docs/USERS.md) · [Privacy](docs/PRIVACY.md)
+- [Watches](docs/WATCHES.md) · [Garmin](docs/GARMIN.md) · [Routes](docs/ROUTING.md) · [AI coach](docs/COACH_CLAUDE_SETUP.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Development and tests](docs/DEVELOPMENT.md) · [CLAUDE.md](CLAUDE.md) for coding agents
 
-# Quick check while developing (about 45 s): skips the plan-optimizer-heavy files
-.venv/bin/pytest -n auto --dist worksteal -m "not slow"
-
-# One test or file, serial
-.venv/bin/pytest tests/test_routing.py -v
-```
+Back up the database before upgrading ([how](docs/DOCKER.md#data--persistence)).

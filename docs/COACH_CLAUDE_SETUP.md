@@ -81,6 +81,10 @@ model can't read or change other athletes and has no shell, file or network acce
 | `set_runs_per_week(count)` | preferences + `recalculate_plan` |
 | `log_readiness(energy, soreness, sleep, sick?, note?)` | `service.log_readiness`; with a linked watch energy and sleep are optional and only passed on when the athlete mentions them |
 | `set_goal(goal_type, race_date?, race_name?, extra?)` | `service.set_goal` |
+| `set_joint_run` | running together on a date |
+| `get_recent_runs`, `get_run` | read-only: runs with pace and heart rate (`coach/run_data.py`) |
+| `get_recovery` | read-only: sleep, HRV, resting heart rate, check-ins |
+| `get_plan_reasons` | read-only: why each planned run is there, and warnings |
 
 Arguments are checked strictly before a tool runs: existing tool, valid JSON, no unknown fields, real dates within a sensible
 range, numbers within limits. A refused call changes nothing. Moving to, or making easier, a day after the planned
@@ -95,11 +99,7 @@ The model is told to change the plan only on a clear request, and only to offer 
 
 ## Privacy
 
-Each question sends the runner's name, watch model, preferences and goal, CTL/ATL/TSB/ACWR/VDOT, running minutes and the
-longest run, the next 14 days of planned workouts, and the last 12 chat messages. The weekly review sends, for all active
-runners, name, watch model, the same figures, up to four recent runs (date, distance, time, heart rate) and the plan.
-Links, email addresses, GPS coordinates (a pair, or one named `lat`/`lon`) and key-like codes are filtered out of all text before sending
-(`without_private_data`). A place name that someone types in the chat is not recognised and is sent.
+What each question and the weekly review send, and what is filtered out: [PRIVACY.md](PRIVACY.md#ai-coach-off-unless-configured).
 
 ## Cost
 

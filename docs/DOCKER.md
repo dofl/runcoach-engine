@@ -76,5 +76,5 @@ git pull && docker compose up -d --build
 
 ## Not included
 
-- The Antigravity (`agy`) CLI used for AI coach chat / AI audit review isn't in the image. Without it, coach chat
-  falls back to the local Dutch parser (`bot/nl_parser.py`).
+- The Antigravity (`agy`) CLI isn't in the image. For an AI coach, link OpenRouter or set up Claude
+  (see [COACH_CLAUDE_SETUP.md](COACH_CLAUDE_SETUP.md)); without one the chat uses the local Dutch parser (`coach/nl_parser.py`).
