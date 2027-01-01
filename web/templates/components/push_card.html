@@ -8,13 +8,16 @@
     {% endif %}
   </div>
   {% if athlete.shadow_mode %}
-  <p class="push-paused"><strong>Horloge gepauzeerd:</strong> je krijgt nu geen berichten over je training. Een test sturen kan wel.{% if can_resume %} Tik bovenaan op <strong>Hervat horloge</strong> om ze weer te krijgen.{% endif %}</p>
+  <p class="push-paused"><strong>Horloge gepauzeerd:</strong> je krijgt nu geen berichten over je training{% if joint %}, behalve over samen hardlopen{% endif %}. Een test sturen kan wel.{% if can_resume %} Tik bovenaan op <strong>Hervat horloge</strong> om ze weer te krijgen.{% endif %}</p>
   {% endif %}
   <p class="muted push-text">Deze berichten krijg je:</p>
   <ul class="muted push-text">
     <li>'s Ochtends je training, als je die dag moet lopen.</li>
     <li>Op maandagochtend je weekoverzicht.</li>
     <li>Na een run hoe het ging.</li>
+    {% if joint %}
+    <li>Als de ander samen hardlopen plant, aanpast of afzegt. Ook als je horloge gepauzeerd is.</li>
+    {% endif %}
   </ul>
   <p class="muted push-text">Je zet push per apparaat aan. Staat het aan, dan komen deze berichten niet meer via Telegram.</p>
   <p class="muted push-hint" data-push-platform="android">
