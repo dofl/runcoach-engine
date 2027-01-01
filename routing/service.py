@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import fcntl
 import gc
 import logging
-from contextlib import nullcontext
-from datetime import date, timedelta
-from typing import Any
+import os
+from contextlib import contextmanager, nullcontext
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Callable, Iterator
 
 from config import Settings
 from db import Database
 from integrations import status
+from integrations.garmin import is_app_course_name
 from models import Athlete, PlannedWorkout
+from routing.area_names import route_area_name
 from routing.elevation import ElevationStore
 from routing.exporters import (
     GarminCourseExporter,
@@ -48,6 +52,22 @@ from routing.map_tiles import DEFAULT_TILE_URL, TileStore
 from routing.osm_area import DEFAULT_OVERPASS_URL, OsmAreaStore
 
 log = logging.getLogger("runcoach.routing")
+
+COURSE_NAME_MAX = 48
+RUNGO_LIST_PAGE = 500
+RUNGO_RECENT_AGE = timedelta(minutes=10)
+
+
+def course_name_prefix(day: date) -> str:
+    """How the app's course names for one day begin, e.g. ``RC 31-12 ``."""
+    return f"RC {day:%d-%m} "
+
+
+def course_name(day: date, distance_m: float, place: str, compass_dir: str) -> str:
+    """Name in the watch's course list: date, distance and the park or neighbourhood (else the direction)."""
+    km = f"{distance_m / 1000.0:.1f}".replace(".", ",")
+    return f"{course_name_prefix(day)}{km} km {place or compass_dir or ''}".strip()[:COURSE_NAME_MAX]
+
 
 class RouteService:
     """Standalone routing domain service (mirrors `coach.service.CoachService`).
@@ -165,22 +185,62 @@ class RouteService:
     def _cleanup_cloud_routes_for_date(self, athlete: Athlete, scheduled_date: date) -> None:
         """Delete previously pushed non-favorite RunGo/Garmin cloud routes for a date."""
         old_routes = self.db.list_workout_routes(athlete.athlete_id, scheduled_date)
+        if athlete.shadow_mode:  # paused: what is on the watch stays
+            return
         rg = self.rungo
         if rg and rg.configured_for(athlete.athlete_id):
             for old in old_routes:
                 if old.get("rungo_route_id") and not old.get("is_favorite"):
                     try:
-                        rg.delete(old["rungo_route_id"], athlete_id=athlete.athlete_id)
-                    except Exception:
-                        pass
+                        if rg.delete(old["rungo_route_id"], athlete_id=athlete.athlete_id):
+                            self.db.forget_rungo_route(old["rungo_route_id"])
+                            self._log_rungo_removed(athlete.athlete_id, old)
+                    except Exception as exc:
+                        log.warning("Old RunGo route not removed: %s", status.clean(exc))
         gm = self.garmin_exporter
         if gm and gm.is_available_for(athlete):
             for old in old_routes:
                 if old.get("garmin_course_id") and not old.get("is_favorite"):
                     try:
-                        gm.delete(old["garmin_course_id"], athlete_id=athlete.athlete_id)
+                        if gm.delete(old["garmin_course_id"], athlete_id=athlete.athlete_id):
+                            self.db.forget_garmin_course(old["garmin_course_id"])
+                            self._log_course_removed(athlete.athlete_id, old)
                     except Exception:
                         pass
+
+    def _log_course_removed(self, athlete_id: str, route: dict[str, Any]) -> None:
+        day = date.fromisoformat(str(route["scheduled_date"]))
+        name = (route.get("metrics") or {}).get("course_name") or course_name(
+            day, route["distance_m"], "", route.get("compass_dir") or ""
+        )
+        self.db.log_sync("garmin_cleanup", "ok", f"Oude koers uit Garmin Connect verwijderd: {name}", athlete_id)
+
+    def _log_rungo_removed(self, athlete_id: str, route: dict[str, Any], name: str = "") -> None:
+        if not name:
+            day = date.fromisoformat(str(route["scheduled_date"]))
+            name = (route.get("metrics") or {}).get("course_name") or course_name(
+                day, route["distance_m"], "", route.get("compass_dir") or ""
+            )
+        self.db.log_sync("rungo_cleanup", "ok", f"Oude route uit RunGo verwijderd: {name}", athlete_id)
+
+    def _remove_stale_courses(self, athlete: Athlete, day: date, new_id: str) -> None:
+        """Courses of this day that the app made but no route uses any more (e.g. an earlier delete failed)."""
+        gm = self.garmin_exporter
+        hands_off = self._course_ids_of_others(
+            athlete.athlete_id, lambda a: a.shadow_mode or not a.preferences.garmin_cleanup_old_courses
+        )
+        try:
+            with self._course_list_lock():
+                removed = gm.delete_stale(
+                    athlete, course_name_prefix(day), self.db.list_garmin_course_ids(), new_id, hands_off
+                )
+        except Exception as exc:
+            log.warning("Old Garmin courses not removed: %s", status.clean(exc))
+            return
+        for name in removed:
+            self.db.log_sync(
+                "garmin_cleanup", "ok", f"Oude koers uit Garmin Connect verwijderd: {name}", athlete.athlete_id
+            )
 
     def clear_routes_for_date(self, athlete_id: str, scheduled_date: date) -> int:
         """Remove stale non-favorite local & cloud routes for `(athlete_id, scheduled_date)`."""
@@ -567,6 +627,7 @@ class RouteService:
         scheduled_date: date,
         exporter_key: str = "rungo",
         route_id: str | None = None,
+        cleanup: bool = True,
     ) -> dict[str, Any]:
         """Push the selected workout route to a configured push-capable exporter (e.g. RunGo)."""
         athlete = self.db.get_athlete(athlete_id)
@@ -577,7 +638,7 @@ class RouteService:
             raise RouteExportError(f"Exporter '{exporter_key}' ondersteunt geen automatische push.")
         if not exp.is_available_for(athlete):
             raise RouteExportError(
-                f"{exp.label} is niet ingeschakeld voor dit profiel (activeer onder Instellingen -> Hardlooproutes)."
+                f"{exp.label} is niet ingeschakeld voor dit profiel (activeer onder Instellingen -> Horloge)."
             )
 
         rt = (
@@ -597,7 +658,45 @@ class RouteService:
             return rt
 
         # Clean up any previously pushed non-favorite cloud route for this date
-        if exporter_key in ("rungo", "garmin"):
+        may_delete = not athlete.shadow_mode  # the clean-up settings only govern the wider clean-up
+
+        w = self.db.get_workout_for_date(athlete_id, scheduled_date)
+        km_txt = f"{rt['distance_m'] / 1000.0:.1f}".replace(".", ",")
+        loc = rt.get("start_name") or athlete.weather_location or "Start"
+        route_name = course_name(scheduled_date, rt["distance_m"], self._area_name(rt), rt.get("compass_dir") or "")
+        joint = (rt.get("metrics") or {}).get("joint") or {}
+        if joint.get("role") == "shared_plus_solo":
+            sh_km = f"{float(joint.get('shared_distance_m') or 0.0) / 1000.0:.1f}".replace(".", ",")
+            so_km = f"{float(joint.get('solo_distance_m') or 0.0) / 1000.0:.1f}".replace(".", ",")
+            p_name = joint.get("partner_name") or "partner"
+            desc = f"RunCoach Samenloop · {sh_km} km met {p_name} + {so_km} km solo ({scheduled_date.isoformat()})"
+        elif joint.get("role") == "shared_only":
+            p_name = joint.get("partner_name") or "partner"
+            desc = f"RunCoach Samenloop met {p_name} ({scheduled_date.isoformat()})"
+        else:
+            desc = f"RunCoach · {w.title} ({scheduled_date.isoformat()})" if w else f"RunCoach · {scheduled_date.isoformat()}"
+
+        with self._course_list_lock() if exporter_key == "garmin" else nullcontext():
+            try:
+                with status.track("rungo", athlete_id, db=self.db) if exporter_key == "rungo" else nullcontext():
+                    res = exp.push(
+                        self._dict_to_generated_route(rt),
+                        name=route_name,
+                        location=loc,
+                        description=desc,
+                        athlete_id=athlete_id,
+                    )
+            except Exception as exc:
+                self.db.log_sync(f"{exporter_key}_push", "error", f"Route push: {exc}"[:500], athlete_id)
+                raise
+            self.select_route(athlete_id, scheduled_date, rt["route_id"])
+            self.db.update_workout_route_metrics(rt["route_id"], {**(rt.get("metrics") or {}), "course_name": route_name})
+            if exporter_key == "rungo":
+                self.db.set_workout_route_rungo(rt["route_id"], res.external_id, res.url)
+            elif exporter_key == "garmin":
+                self.db.set_workout_route_garmin(rt["route_id"], res.external_id, res.url)
+        # A previously pushed route of this date goes only after the new upload succeeded
+        if exporter_key in ("rungo", "garmin") and may_delete:
             id_col = "rungo_route_id" if exporter_key == "rungo" else "garmin_course_id"
             for other in self.db.list_workout_routes(athlete_id, scheduled_date):
                 if other["route_id"] != rt["route_id"] and other.get(id_col) and not other.get("is_favorite"):
@@ -605,96 +704,252 @@ class RouteService:
                         deleted = exp.delete(other[id_col], athlete_id=athlete_id)
                         if deleted:
                             if exporter_key == "rungo":
-                                self.db.set_workout_route_rungo(other["route_id"], "", "")
+                                self.db.forget_rungo_route(other[id_col])  # keeps the selection
+                                self._log_rungo_removed(athlete_id, other)
                             else:
                                 self.db.clear_workout_route_garmin(other["route_id"])
+                                self._log_course_removed(athlete_id, other)
                     except Exception:
                         pass
-
-        w = self.db.get_workout_for_date(athlete_id, scheduled_date)
-        km_txt = f"{rt['distance_m'] / 1000.0:.1f}".replace(".", ",")
-        wd_nl = ["Ma", "Di", "Wo", "Do", "Vr", "Za", "Zo"][scheduled_date.weekday()]
-        loc = rt.get("start_name") or athlete.weather_location or "Start"
-        joint = (rt.get("metrics") or {}).get("joint") or {}
-        if joint.get("role") == "shared_plus_solo":
-            sh_km = f"{float(joint.get('shared_distance_m') or 0.0) / 1000.0:.1f}".replace(".", ",")
-            so_km = f"{float(joint.get('solo_distance_m') or 0.0) / 1000.0:.1f}".replace(".", ",")
-            p_name = joint.get("partner_name") or "partner"
-            route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
-            desc = f"RunCoach Samenloop · {sh_km} km met {p_name} + {so_km} km solo ({scheduled_date.isoformat()})"
-        elif joint.get("role") == "shared_only":
-            p_name = joint.get("partner_name") or "partner"
-            route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
-            desc = f"RunCoach Samenloop met {p_name} ({scheduled_date.isoformat()})"
-        else:
-            route_name = f"RC {wd_nl} {km_txt} km {rt.get('compass_dir') or loc}".strip()
-            desc = f"RunCoach · {w.title} ({scheduled_date.isoformat()})" if w else f"RunCoach · {scheduled_date.isoformat()}"
-
-        try:
-            with status.track("rungo", athlete_id, db=self.db) if exporter_key == "rungo" else nullcontext():
-                res = exp.push(
-                    self._dict_to_generated_route(rt),
-                    name=route_name,
-                    location=loc,
-                    description=desc,
-                    athlete_id=athlete_id,
-                )
-        except Exception as exc:
-            self.db.log_sync(f"{exporter_key}_push", "error", f"Route push: {exc}"[:500], athlete_id)
-            raise
-        self.select_route(athlete_id, scheduled_date, rt["route_id"])
         if exporter_key == "rungo":
-            self.db.set_workout_route_rungo(rt["route_id"], res.external_id, res.url)
+            if cleanup:  # a batch cleans up once, at the end
+                self.cleanup_rungo_routes(athlete, keep_id=res.external_id)
         elif exporter_key == "garmin":
-            self.db.set_workout_route_garmin(rt["route_id"], res.external_id, res.url)
-            # Only clean up older past-day RunCoach courses AFTER the new upload succeeded,
-            # and strictly when the athlete explicitly opted in via `garmin_cleanup_old_courses`.
-            # Tomorrow's course is pushed the evening before: today's course may still be needed.
-            self.cleanup_past_garmin_courses(athlete, before_date=min(scheduled_date, date.today()))
+            # Only after the new upload succeeded
+            if self._cleans_all_courses(athlete):
+                if cleanup:  # a batch cleans up once, at the end
+                    self.cleanup_garmin_courses(athlete, keep_id=res.external_id)
+            elif athlete.preferences.garmin_cleanup_old_courses and not athlete.shadow_mode:
+                # Without automatic push only replaced courses of this day go
+                self._remove_stale_courses(athlete, scheduled_date, res.external_id)
         self.db.log_sync(
             f"{exporter_key}_push",
-            "ok",
-            f"Route van {km_txt} km gestuurd naar {exp.label}.",
+            "warning" if res.warning else "ok",
+            res.warning or f"Route van {km_txt} km gestuurd naar {exp.label}.",
             athlete_id,
         )
-        return self.db.get_workout_route(rt["route_id"]) or rt
+        pushed = self.db.get_workout_route(rt["route_id"]) or rt
+        if res.warning:
+            pushed["watch_warning"] = res.warning
+        return pushed
 
-    def cleanup_past_garmin_courses(self, athlete: Athlete, before_date: date) -> int:
-        """Delete older non-favorite RunCoach-created Garmin courses from past dates.
+    @contextmanager
+    def _course_list_lock(self) -> Iterator[None]:
+        """One Garmin upload or clean-up at a time, over all processes: runners can share an account, and
+        another runner's clean-up doesn't know a new course until its id is stored."""
+        fd = os.open(self.db.db_path.parent / "garmin_courses.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
 
-        SAFETY INVARIANTS (do not weaken!):
-        1. Strictly OPT-IN: returns 0 immediately unless ``athlete.preferences.garmin_cleanup_old_courses``
-           is explicitly ``True`` (defaults to ``False`` for all athletes so upgrading users
-           never unexpectedly lose courses).
-        2. RunCoach-owned IDs ONLY: iterates exclusively over ``garmin_course_id`` values
-           that RunCoach itself recorded in ``workout_routes``; NEVER enumerates or deletes
-           courses created manually in Garmin Connect.
-        3. Past & non-favorite ONLY: strictly ``scheduled_date < before_date`` and
-           ``is_favorite = 0``. Favorites, today's route, and future routes are never deleted.
-        """
-        if not athlete.preferences.garmin_cleanup_old_courses:
-            return 0
-        gm = self.garmin_exporter
-        if not gm or not gm.is_available_for(athlete):
-            return 0
-        removed = 0
-        for old in self.db.list_past_garmin_courses(athlete.athlete_id, before_date):
-            cid = old.get("garmin_course_id") or ""
-            if not cid or old.get("is_favorite"):
-                continue
+    def _area_name(self, route: dict[str, Any]) -> str:
+        """Park or neighbourhood of a stored route, from the map it was made with. "" when unknown."""
+        with _PLAN_LOCK:  # a map takes a lot of memory
             try:
-                if gm.delete(cid, athlete_id=athlete.athlete_id):
-                    self.db.clear_workout_route_garmin(old["route_id"])
-                    removed += 1
-            except Exception:
-                pass
-        if removed:
-            self.db.log_sync(
-                "garmin_cleanup",
-                "ok",
-                f"{removed} oude RunCoach-koers(en) opgeruimd uit Garmin Connect.",
-                athlete.athlete_id,
-            )
+                area = self.planner.store.get_if_cached(route["start_lat"], route["start_lon"], route["distance_m"])
+                return route_area_name(area, route.get("track") or []) if area else ""
+            except Exception as exc:
+                log.warning("No area name for the route: %s", status.clean(exc))
+                return ""
+
+    def _cleans_all_courses(self, athlete: Athlete) -> bool:
+        """The app manages this athlete's course list: automatic push and cleaning up are on, not paused."""
+        prefs = athlete.preferences
+        return bool(
+            prefs.rungo_auto_push
+            and prefs.garmin_cleanup_old_courses
+            and not athlete.shadow_mode
+            and self.is_garmin_enabled_for(athlete)
+        )
+
+    @staticmethod
+    def push_window(athlete: Athlete, today: date) -> list[date]:
+        """The days ahead whose routes belong on Garmin Connect and RunGo."""
+        days = max(1, athlete.preferences.route_push_days)  # 0 = only tomorrow
+        return [today + timedelta(days=i) for i in range(1, days + 1)]
+
+    def _planned_run_days(self, athlete: Athlete, days: list[date]) -> list[date]:
+        planned = self.db.list_planned_workouts(athlete.athlete_id, start_date=days[0], end_date=days[-1])
+        return [w.scheduled_date for w in planned if w.status == "planned"]
+
+    def _needed_course_ids(self, id_col: str = "garmin_course_id") -> set[str]:
+        """Courses to keep: favorites, and the selected route of today and of every later day still planned.
+
+        ``id_col="rungo_route_id"`` gives the same for RunGo.
+        """
+        today = date.today()
+        keep = (
+            self.db.list_favorite_rungo_route_ids() if id_col == "rungo_route_id"
+            else self.db.list_favorite_garmin_course_ids()
+        )
+        for athlete in self.db.list_athletes(active_only=True):  # all: two profiles may share one Garmin account
+            later = self.db.list_planned_workouts(athlete.athlete_id, start_date=today + timedelta(days=1))
+            for day in [today, *(w.scheduled_date for w in later if w.status == "planned")]:
+                route = self.db.get_selected_workout_route(athlete.athlete_id, day)
+                if not route:
+                    continue
+                if route[id_col]:
+                    keep.add(str(route[id_col]))
+                else:
+                    # The selected route is not pushed yet: keep every stored copy for that day
+                    for other in self.db.list_workout_routes(athlete.athlete_id, day):
+                        if other.get(id_col):
+                            keep.add(str(other[id_col]))
+        return keep
+
+    def _course_ids_of_others(self, athlete_id: str, keeps_own: Callable[[Athlete], bool]) -> set[str]:
+        """Stored courses of the other runners for whom ``keeps_own`` holds (inactive runners always)."""
+        ids: set[str] = set()
+        for other in self.db.list_athletes():
+            if other.athlete_id != athlete_id and (not other.active or keeps_own(other)):
+                ids |= self.db.list_garmin_course_ids(other.athlete_id)
+        return ids
+
+    def _course_judge(self, athlete_id: str, keep_id: str, listed: set[str]) -> Callable[[str, str], bool]:
+        """Which of the ``listed`` courses may be deleted for this athlete."""
+        keep = self._needed_course_ids() | {keep_id}
+        others = self._course_ids_of_others(athlete_id, lambda a: not self._cleans_all_courses(a))
+        # Shared with a runner who keeps their courses: a course without a stored route may be theirs
+        shared = bool(listed & others)
+        stored = self.db.list_garmin_course_ids(athlete_id if shared else None)
+
+        def deletable(cid: str, name: str) -> bool:
+            if cid in keep or cid in others:
+                return False
+            return cid in stored or (not shared and is_app_course_name(name))
+
+        return deletable
+
+    def cleanup_garmin_courses(self, athlete: Athlete, keep_id: str = "") -> int:
+        """Delete the app's courses on Garmin Connect that are no longer needed. Never raises.
+
+        ``keep_id``: the course just uploaded, also when its day has no planned run.
+        """
+        gm = self.garmin_exporter
+        if not gm:
+            return 0
+
+        def record(cid: str, name: str) -> None:
+            self.db.forget_garmin_course(cid)
+            self.db.log_sync("garmin_cleanup", "ok", f"Oude koers uit Garmin Connect verwijderd: {name}", aid)
+
+        aid = athlete.athlete_id
+        try:
+            athlete = self.db.get_athlete(aid)  # the settings may have changed since the job started
+            if not athlete or not athlete.active or not self._cleans_all_courses(athlete):
+                return 0
+            if status.paused_until("garmin_push", aid, db=self.db):
+                return 0
+            with self._course_list_lock():
+                removed = gm.delete_unneeded(athlete, lambda listed: self._course_judge(aid, keep_id, listed), record)
+            if removed:
+                word = "oude koers" if removed == 1 else "oude koersen"
+                self.db.log_sync("garmin_cleanup", "ok", f"{removed} {word} opgeruimd", aid)
+        except Exception as exc:
+            log.warning("Old Garmin courses not removed: %s", status.clean(exc))
+            self.db.log_sync("garmin_cleanup", "error", f"Koersen opruimen: {exc}"[:500], aid)
+            return 0
+        return removed
+
+    def _cleans_all_rungo(self, athlete: Athlete) -> bool:
+        """The app manages this athlete's RunGo list: automatic push and cleaning up are on, not paused."""
+        prefs = athlete.preferences
+        return bool(
+            prefs.rungo_auto_push
+            and prefs.rungo_cleanup_old_routes
+            and not athlete.shadow_mode
+            and self.is_rungo_enabled_for(athlete)
+        )
+
+    @staticmethod
+    def _created_recently(value: object, now: datetime) -> bool:
+        """True when a RunGo createdAt is so new that its id may not be stored yet."""
+        if not value:
+            return False
+        try:
+            created = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        return now - created < RUNGO_RECENT_AGE
+
+    def cleanup_rungo_routes(self, athlete: Athlete, keep_id: str = "") -> int:
+        """Delete the app's routes in RunGo that are no longer needed. Never raises.
+
+        ``keep_id``: the route just uploaded, also when its day has no planned run.
+        """
+        rg = self.rungo
+        aid = athlete.athlete_id
+        removed = failed = 0
+        try:
+            athlete = self.db.get_athlete(aid)  # the settings may have changed since the job started
+            if not rg or not athlete or not athlete.active or not self._cleans_all_rungo(athlete):
+                return 0
+            if status.paused_until("rungo", aid, db=self.db):
+                return 0
+            listed: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            skip = 0
+            while True:
+                with status.track("rungo", aid, db=self.db):
+                    page = rg.list_routes(limit=RUNGO_LIST_PAGE, skip=skip, athlete_id=aid)
+                fresh = [r for r in page if str(r.get("objectId") or "") not in seen]
+                listed.extend(fresh)
+                seen.update(str(r.get("objectId") or "") for r in fresh)
+                if len(page) < RUNGO_LIST_PAGE or not fresh:
+                    break
+                skip += RUNGO_LIST_PAGE
+            # Judge only after the list was read, so a route pushed in the meantime is kept
+            keep = self._needed_course_ids("rungo_route_id") | {keep_id}
+            account = rg.credentials_for(aid)[0].lower()
+            others: set[str] = set()  # stored routes of runners who keep theirs
+            shared = False
+            for other in self.db.list_athletes():
+                if other.athlete_id == aid:
+                    continue
+                ids = self.db.list_rungo_route_ids(other.athlete_id)
+                if not other.active or not self._cleans_all_rungo(other):
+                    others |= ids
+                if rg.credentials_for(other.athlete_id)[0].lower() == account:
+                    shared = shared or bool(ids) or other.preferences.rungo_enabled
+            # Shared account: a route without a stored id of this runner may be someone else's
+            stored = self.db.list_rungo_route_ids(aid if shared else None)
+            now = datetime.now(timezone.utc)
+            for route in listed:
+                rid, name = str(route.get("objectId") or ""), str(route.get("name") or "")
+                if not rid or rid in keep or rid in others:
+                    continue
+                if self._created_recently(route.get("createdAt"), now):
+                    continue
+                if rid not in stored and (shared or not is_app_course_name(name)):
+                    continue
+                try:
+                    with status.track("rungo", aid, db=self.db):
+                        deleted = rg.delete(rid, athlete_id=aid)
+                except Exception as exc:
+                    log.warning("RunGo delete %s failed: %s", rid, status.clean(exc))
+                    failed += 1
+                    if status.is_rate_limit(exc) or failed >= 2:
+                        break
+                    continue
+                if not deleted:
+                    failed += 1
+                    if failed >= 2:
+                        break
+                    continue
+                failed = 0
+                self.db.forget_rungo_route(rid)
+                self._log_rungo_removed(aid, {}, name or rid)
+                removed += 1
+            if removed:
+                word = "oude route" if removed == 1 else "oude routes"
+                self.db.log_sync("rungo_cleanup", "ok", f"{removed} {word} in RunGo opgeruimd", aid)
+        except Exception as exc:
+            log.warning("Old RunGo routes not removed: %s", status.clean(exc))
+            self.db.log_sync("rungo_cleanup", "error", f"Routes in RunGo opruimen mislukt: {status.clean(exc)}"[:500], aid)
         return removed
 
     @staticmethod
@@ -716,14 +971,23 @@ class RouteService:
             if self.route_fits(existing, w):
                 continue
             try:
-                if self.ensure_route_for_date(athlete_id, d):
+                if self.ensure_route_for_date(athlete_id, d, cleanup=False):
                     refreshed += 1
             except Exception as exc:
                 log.warning("Auto-regenerate route failed for %s on %s: %s", athlete_id, d, exc)
+        athlete = self.db.get_athlete(athlete_id)
+        if refreshed and athlete:
+            self.cleanup_garmin_courses(athlete)
+            self.cleanup_rungo_routes(athlete)
         return refreshed
 
-    def ensure_route_for_date(self, athlete_id: str, scheduled_date: date) -> dict[str, Any] | None:
-        """Ensure a planned run has a route and auto-push to RunGo and/or Garmin Connect."""
+    def ensure_route_for_date(
+        self, athlete_id: str, scheduled_date: date, *, rungo: bool = True, garmin: bool = True, cleanup: bool = True
+    ) -> dict[str, Any] | None:
+        """Ensure a planned run has a route and auto-push to RunGo and/or Garmin Connect.
+
+        Garmin and RunGo only get days up to the end of the athlete's window. Nothing is sent while paused.
+        """
         athlete = self.db.get_athlete(athlete_id)
         if not athlete:
             return None
@@ -754,48 +1018,95 @@ class RouteService:
                 start["dark"] = (existing.get("metrics") or {}).get("dark")
             routes = self.generate_for_workout(athlete_id, scheduled_date, count=3, **start)
             existing = routes[0] if routes else None
-        if existing and athlete.preferences.rungo_auto_push:
-            if self.is_rungo_enabled_for(athlete) and not existing.get("rungo_url"):
-                existing = self.push_route(athlete_id, scheduled_date, exporter_key="rungo", route_id=existing["route_id"])
-            if self.is_garmin_enabled_for(athlete) and not existing.get("garmin_course_url"):
+        if existing and athlete.preferences.rungo_auto_push and not athlete.shadow_mode:
+            in_window = scheduled_date <= self.push_window(athlete, date.today())[-1]
+            if rungo and in_window and self.is_rungo_enabled_for(athlete) and not existing.get("rungo_url"):
                 try:
-                    existing = self.push_route(athlete_id, scheduled_date, exporter_key="garmin", route_id=existing["route_id"])
+                    existing = self.push_route(
+                        athlete_id, scheduled_date, exporter_key="rungo", route_id=existing["route_id"], cleanup=cleanup
+                    )
+                except Exception as exc:
+                    log.warning("Route push failed: %s", status.clean(exc))  # already in the action log
+            if garmin and in_window and self.is_garmin_enabled_for(athlete) and not existing.get("garmin_course_url"):
+                try:
+                    existing = self.push_route(
+                        athlete_id, scheduled_date, exporter_key="garmin", route_id=existing["route_id"], cleanup=cleanup
+                    )
                 except Exception as exc:
                     log.warning("Route push failed: %s", status.clean(exc))  # already in the action log
         return existing
 
+    def pushed_exporters(self, athlete: Athlete, scheduled_date: date) -> list[str]:
+        """Push targets that already hold a route of this date, with automatic push on and not paused."""
+        if athlete.shadow_mode or not athlete.preferences.rungo_auto_push:
+            return []
+        routes = self.db.list_workout_routes(athlete.athlete_id, scheduled_date)
+        keys: list[str] = []
+        if self.is_garmin_enabled_for(athlete) and any(r.get("garmin_course_id") for r in routes):
+            keys.append("garmin")
+        if self.is_rungo_enabled_for(athlete) and any(r.get("rungo_route_id") for r in routes):
+            keys.append("rungo")
+        return keys
+
     def is_auto_pushed(self, athlete: Athlete, scheduled_date: date) -> bool:
-        """True when automatic push is on and a route for this date is already on Garmin Connect."""
-        return bool(
-            athlete.preferences.rungo_auto_push
-            and self.is_garmin_enabled_for(athlete)
-            and any(r.get("garmin_course_id") for r in self.db.list_workout_routes(athlete.athlete_id, scheduled_date))
-        )
+        """True when automatic push is on and a route for this date is already on Garmin Connect or RunGo."""
+        return bool(self.pushed_exporters(athlete, scheduled_date))
 
-    def replace_pushed_route(self, athlete_id: str, scheduled_date: date) -> None:
-        """Replace the course on Garmin Connect after the athlete picked another route (best effort)."""
-        try:
-            self.push_route(athlete_id, scheduled_date, exporter_key="garmin")
-        except Exception as exc:
-            log.warning("Route not replaced: %s", status.clean(exc))  # already in the action log
+    def replace_pushed_route(self, athlete_id: str, scheduled_date: date, keys: list[str] | None = None) -> None:
+        """Replace the course or route after the athlete picked another one (best effort).
 
-    def push_routes_for_date(self, scheduled_date: date) -> dict[str, str]:
-        """Prepare and push the route of every athlete who enabled automatic route push.
-
-        Returns ``{athlete_id: route label}`` for the routes that are ready on Garmin Connect / RunGo.
-        Safe to repeat: a route that was already pushed is left as it is.
+        Give ``keys`` (from ``pushed_exporters``) when the stored routes that were sent are already gone.
         """
-        ready: dict[str, str] = {}
-        for athlete in self.db.list_athletes(active_only=True):
-            if athlete.shadow_mode or not athlete.preferences.rungo_auto_push:
-                continue
-            if not (self.is_garmin_enabled_for(athlete) or self.is_rungo_enabled_for(athlete)):
-                continue
+        athlete = self.db.get_athlete(athlete_id)
+        if not athlete:
+            return
+        for exporter_key in self.pushed_exporters(athlete, scheduled_date) if keys is None else keys:
             try:
-                rt = self.ensure_route_for_date(athlete.athlete_id, scheduled_date)
+                self.push_route(athlete_id, scheduled_date, exporter_key=exporter_key)
             except Exception as exc:
-                self.db.log_sync("route_push", "error", str(exc)[:500], athlete.athlete_id)
-                continue
-            if rt and (rt.get("garmin_course_url") or rt.get("rungo_url")):
-                ready[athlete.athlete_id] = str(rt["label"])
+                log.warning("Route not replaced: %s", status.clean(exc))  # already in the action log
+
+    def push_route_window(self) -> dict[str, list[date]]:
+        """Evening job: routes for the planned runs in each athlete's window, then clean up.
+
+        Only athletes with automatic route push on and not paused.
+        Returns ``{athlete_id: days whose route is ready}``. Safe to repeat: pushed routes are left as they are.
+        """
+        today = date.today()
+        ready: dict[str, list[date]] = {}
+        athletes = [
+            a for a in self.db.list_athletes(active_only=True)
+            if not a.shadow_mode and a.preferences.rungo_auto_push
+            and (self.is_garmin_enabled_for(a) or self.is_rungo_enabled_for(a))
+        ]
+        for athlete in athletes:
+            aid = athlete.athlete_id
+            failed = rungo_failed = 0  # per service: a day without a route says nothing about the other
+            for day in self._planned_run_days(athlete, self.push_window(athlete, today)):
+                # Stop instead of hammering a service when it limits us or keeps refusing
+                garmin = self.is_garmin_enabled_for(athlete) and not (
+                    failed >= 2 or status.paused_until("garmin_push", aid, db=self.db)
+                )
+                rungo = self.is_rungo_enabled_for(athlete) and not (
+                    rungo_failed >= 2 or status.paused_until("rungo", aid, db=self.db)
+                )
+                if not garmin and not rungo:
+                    break
+                try:
+                    rt = self.ensure_route_for_date(aid, day, rungo=rungo, garmin=garmin, cleanup=False)
+                except Exception as exc:
+                    self.db.log_sync("route_push", "error", f"{day:%d-%m}: {exc}"[:500], aid)
+                    continue
+                if not rt:
+                    continue
+                if garmin:
+                    failed = 0 if rt.get("garmin_course_url") else failed + 1
+                if rungo:
+                    rungo_failed = 0 if rt.get("rungo_url") else rungo_failed + 1
+                if rt.get("garmin_course_url") or rt.get("rungo_url"):
+                    ready.setdefault(aid, []).append(day)
+        # After all pushes: a joint run can remake the partner's route
+        for athlete in athletes:
+            self.cleanup_garmin_courses(athlete)
+            self.cleanup_rungo_routes(athlete)
         return ready

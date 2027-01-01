@@ -136,7 +136,7 @@ def fail(
             secs = _retry_seconds(retry_after)
             fields["limited_since"] = row.get("limited_since") or utc(now)
             fields["limited_until"] = utc(now + timedelta(seconds=secs)) if secs else None
-            if service.startswith("garmin"):
+            if service.startswith("garmin") or service.startswith("rungo"):
                 fields["paused_until"] = utc(now + timedelta(seconds=secs or PAUSE_MINUTES * 60))
         db.set_service_status(service, athlete_id, **fields)
     except Exception as exc:

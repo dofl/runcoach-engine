@@ -413,6 +413,9 @@ class RouteServiceAndApiTests(unittest.TestCase):
             today = date.today()
             planned = svc.db.list_planned_workouts("runner_b", start_date=today + timedelta(days=1))
             w = next(x for x in planned if x.status == "planned")
+            for other in planned:
+                if other.scheduled_date != w.scheduled_date:
+                    svc.db.update_workout_status("runner_b", other.scheduled_date, "skipped")
             routes = [self._sample_route("Zuid · 8,2 km", 180.0), self._sample_route("West · 8,3 km", 270.0)]
             for r in routes:
                 r.target_distance_m = float(w.estimated_distance_m)
@@ -426,14 +429,14 @@ class RouteServiceAndApiTests(unittest.TestCase):
                 patch.object(svc.garmin, "upload_course", side_effect=lambda *a, **k: (str(n := next(ids)), f"https://x/{n}")) as up,
                 patch.object(svc.garmin, "delete_course", return_value=True) as delete,
             ):
-                self.assertEqual(svc.routing.push_routes_for_date(w.scheduled_date), {})  # off by default
+                self.assertEqual(svc.routing.push_route_window(), {})  # off by default
                 up.assert_not_called()
 
                 ath = svc.db.get_athlete("runner_b")
-                ath.preferences.rungo_auto_push = ath.preferences.garmin_cleanup_old_courses = True
+                ath.preferences.rungo_auto_push = True
                 svc.db.upsert_athlete(ath)
-                self.assertEqual(svc.routing.push_routes_for_date(w.scheduled_date), {"runner_b": "Zuid · 8,2 km"})
-                svc.routing.push_routes_for_date(w.scheduled_date)
+                self.assertEqual(svc.routing.push_route_window(), {"runner_b": [w.scheduled_date]})
+                svc.routing.push_route_window()
                 self.assertEqual(up.call_count, 1)
                 delete.assert_not_called()  # today's course is still in use the evening before
 
@@ -447,11 +450,13 @@ class RouteServiceAndApiTests(unittest.TestCase):
                 # A Garmin failure is logged and does not stop the job
                 svc.db.clear_workout_route_garmin(saved[1]["route_id"])
                 up.side_effect = RuntimeError("offline")
-                self.assertEqual(svc.routing.push_routes_for_date(w.scheduled_date), {})
+                self.assertEqual(svc.routing.push_route_window(), {})
                 self.assertEqual(svc.db.last_sync_log("runner_b", "garmin_push")["status"], "error")
 
     def test_garmin_past_course_cleanup_is_strictly_opt_in_and_preserves_favorites(self) -> None:
         from datetime import timedelta
+
+        from models import PlannedWorkout
 
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "garmin_cleanup.db"
@@ -489,9 +494,26 @@ class RouteServiceAndApiTests(unittest.TestCase):
                 mock_del.assert_not_called()
 
                 # 2. Opt in: cleanup deletes ONLY past non-favorite 7001; preserves favorite 7002 & future 7003
-                ath.preferences.garmin_cleanup_old_courses = True
+                ath = svc.db.get_athlete("runner_b")
+                ath.preferences.garmin_cleanup_old_courses = ath.preferences.rungo_auto_push = True
                 svc.db.upsert_athlete(ath)
-                removed = svc.routing.cleanup_past_garmin_courses(ath, before_date=today)
+                svc.db.upsert_planned_workout(PlannedWorkout(
+                    workout_id="w-next", athlete_id="runner_b", scheduled_date=tomorrow, workout_type="EASY_RUN",
+                    title="Duurloop", total_duration_sec=2700, estimated_distance_m=8000.0, estimated_load=40.0,
+                    estimated_mech_load=40.0, intensity_bucket="easy", phase="base", steps=[], reasoning="",
+                ))
+
+                def delete_unneeded(athlete, judge, on_deleted) -> int:
+                    listed = {"7001", "7002", "7003", "7004"}
+                    deletable = judge(listed)
+                    gone = [cid for cid in sorted(listed) if deletable(cid, "Koers")]
+                    for cid in gone:
+                        svc.garmin.delete_course(athlete, cid)
+                        on_deleted(cid, "Koers")
+                    return len(gone)
+
+                with patch.object(svc.garmin, "delete_unneeded_courses", side_effect=delete_unneeded):
+                    removed = svc.routing.cleanup_garmin_courses(ath)
                 self.assertEqual(removed, 1)
                 mock_del.assert_called_once()
                 self.assertEqual(mock_del.call_args[0][1], "7001")

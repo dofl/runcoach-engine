@@ -78,7 +78,7 @@ _JOBS = (
     ("Gegevens ophalen en schema bijwerken", "sync", "", "", None),
     ("Ochtendbericht", "daily-briefing", "RUNCOACH_DAILY_BRIEFING_AT", "07:00", None),
     ("Weekoverzicht", "briefing", "RUNCOACH_WEEKLY_BRIEFING_AT", "07:30", 0),
-    ("Route voor morgen klaarzetten", "route-push", "RUNCOACH_ROUTE_PUSH_AT", "20:00", None),
+    ("Routes vooruit klaarzetten", "route-push", "RUNCOACH_ROUTE_PUSH_AT", "20:00", None),
     ("Controle van het algoritme", "audit", "RUNCOACH_AUDIT_AT", "20:00", 6),
     ("Nieuw weekschema", "weekly-plan", "RUNCOACH_WEEKLY_PLAN_AT", "21:00", 6),
 )
@@ -96,6 +96,7 @@ _WORDS = {
     "route_push": "Route klaarzetten",
     "rungo_auto": "Route klaarzetten",
     "garmin_cleanup": "Oude routes opruimen",
+    "rungo_cleanup": "Oude routes opruimen (RunGo)",
     "push_notify": "Pushmelding sturen",
     "coach_ai": "Vraag aan de AI-coach",
     "coach_claude": "Vraag aan de AI-coach",
@@ -113,6 +114,7 @@ _RESULT = {
     "partial": ("Gelukt", OK),
     "error": ("Mislukt", BAD),
     "fallback": ("Mislukt", BAD),
+    "warning": ("Let op", WARN),
     "skipped": ("Overgeslagen", IDLE),
     "busy": ("Bezig", IDLE),
 }

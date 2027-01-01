@@ -87,6 +87,7 @@ def build_query(south: float, west: float, north: float, east: float, detailed: 
         f'({land}way["waterway"~"^(river|canal|stream)$"];way["highway"~"^(motorway|trunk)$"];);out geom;'
         'rel["route"~"^(foot|hiking|walking|running|fitness_trail)$"];out body;'
         'node["highway"="traffic_signals"];out skel qt;'
+        'node["place"~"^(suburb|neighbourhood|quarter|village|hamlet)$"]["name"];out body;'
     )
 
 
@@ -102,10 +103,13 @@ def compact(payload: dict[str, Any]) -> dict[str, Any]:
     lines: list[dict[str, Any]] = []
     hiking: set[int] = set()
     signals: set[int] = set()
+    places: list[dict[str, Any]] = []
     for e in payload.get("elements", []):
         t = e.get("tags") or {}
         if e["type"] == "node":
-            if e["id"] in nodes:
+            if "place" in t and "name" in t:  # only used to name routes
+                places.append({"kind": t["place"], "name": t["name"], "lat": e["lat"], "lon": e["lon"]})
+            elif e["id"] in nodes:
                 # Second occurrence from the traffic_signals query (skeleton node)
                 signals.add(e["id"])
             else:
@@ -127,7 +131,7 @@ def compact(payload: dict[str, Any]) -> dict[str, Any]:
             else:
                 kind = t.get("leisure") or t.get("landuse") or t.get("natural")
                 if kind in NATURE_WEIGHT or kind in BUILT:
-                    land.append({"kind": kind, "rings": rings})
+                    land.append({"kind": kind, "rings": rings, **({"name": t["name"]} if t.get("name") else {})})
         elif e["type"] == "way" and "highway" in t and "nodes" in e:
             ways.append({"id": e["id"], "tags": {k: t[k] for k in _KEEP_TAGS if k in t}, "nodes": e["nodes"]})
     for w in ways:
@@ -138,6 +142,7 @@ def compact(payload: dict[str, Any]) -> dict[str, Any]:
         "land": land,
         "lines": lines,
         "signals": sorted(signals),
+        "places": places,
     }
 
 
@@ -158,21 +163,30 @@ class OsmAreaStore:
         with gzip.open(path, "rt", encoding="utf-8") as fh:
             return json.load(fh)
 
+    def _path(self, lat: float, lon: float, size: tuple[float, float, float, int]) -> tuple[float, float, Path]:
+        c_lat, c_lon = round(round(lat / GRID_DEG) * GRID_DEG, 2), round(round(lon / GRID_DEG) * GRID_DEG, 2)
+        return c_lat, c_lon, self.cache_dir / f"area_{c_lat:.2f}_{c_lon:.2f}_{int(size[1] * 100)}.json.gz"
+
+    def get_if_cached(self, lat: float, lon: float, target_m: float) -> dict[str, Any] | None:
+        """The stored map of an area downloaded before (of either size), however old. Never downloads."""
+        wanted = sorted(AREA_SIZES, key=lambda s: target_m > s[0])
+        size = next((s for s in wanted if self._path(lat, lon, s)[2].is_file()), None)
+        return self._read(self._path(lat, lon, size)[2]) if size else None
+
     def get(self, lat: float, lon: float, target_m: float) -> dict[str, Any]:
         size = next((s for s in AREA_SIZES if target_m <= s[0]), None)
         if size is None:
             raise AreaUnavailable(f"Routes kunnen maximaal {MAX_TARGET_M / 1000:.0f} km lang zijn.")
-        c_lat, c_lon = round(round(lat / GRID_DEG) * GRID_DEG, 2), round(round(lon / GRID_DEG) * GRID_DEG, 2)
-        path = self.cache_dir / f"area_{c_lat:.2f}_{c_lon:.2f}_{int(size[1] * 100)}.json.gz"
+        c_lat, c_lon, path = self._path(lat, lon, size)
         with _locks_guard:
             lock = _locks.setdefault(str(path), threading.Lock())
         with lock:
             cached = path.is_file()
             if cached and time.time() - path.stat().st_mtime < MAX_AGE_DAYS * 86400:
                 data = self._read(path)
-                if "signals" in data:
+                if "places" in data:
                     return data
-                del data  # saved before traffic lights were included: download again
+                del data  # saved before traffic lights and names were included: download again
             if not cached or time.time() >= self._retry_at.get(path, 0.0):
                 try:
                     data = self._download(c_lat, c_lon, *size[1:])
@@ -190,7 +204,7 @@ class OsmAreaStore:
 
     def _download(self, lat: float, lon: float, half_h: float, half_w: float, parts: int) -> dict[str, Any]:
         """Fetch the box, in parts for a large area so memory use and server load stay low."""
-        area: dict[str, Any] = {"nodes": {}, "ways": [], "land": [], "lines": [], "signals": []}
+        area: dict[str, Any] = {"nodes": {}, "ways": [], "land": [], "lines": [], "signals": [], "places": []}
         seen: set[int] = set()
         sig_seen: set[int] = set()
         dh, dw = 2 * half_h / parts, 2 * half_w / parts
@@ -204,6 +218,7 @@ class OsmAreaStore:
                 area["land"] += part["land"]
                 area["lines"] += part["lines"]
                 sig_seen.update(part.get("signals") or ())
+                area["places"] += [x for x in part["places"] if x not in area["places"]]
         area["signals"] = sorted(sig_seen)
         if not area["ways"]:
             raise RuntimeError("geen wegen in dit gebied")

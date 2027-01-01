@@ -27,7 +27,9 @@ from integrations.strava import StravaClient
 from integrations.strava_archive import import_strava_upload
 from integrations.watch_providers import WATCH_PLATFORMS
 from integrations.weather import resolve_location
+from models import ROUTE_PUSH_DAY_CHOICES
 from routing.local_planner import LIGHTING_LABELS, ROUTE_STYLES, VARIETIES
+from web.components.settings import route_push_on_watch_page
 from web.state import (
     can_access_athlete,
     current_user,
@@ -336,16 +338,43 @@ def route_settings():
     athlete.preferences.route_start_lat = round(lat, 6)
     athlete.preferences.route_start_lon = round(lon, 6)
     athlete.preferences.route_auto_regen = request.form.get("route_auto_regen") == "1"
-    if svc.routing.rungo_configured_for(athlete):
+    # What is on the watch page is not sent by this form
+    if svc.routing.rungo_configured_for(athlete) and not route_push_on_watch_page(svc, athlete):
         athlete.preferences.rungo_enabled = request.form.get("rungo_enabled") == "1"
-    if svc.routing.rungo_configured_for(athlete) or svc.routing.is_garmin_enabled_for(athlete):
         athlete.preferences.rungo_auto_push = request.form.get("rungo_auto_push") == "1"
-    if svc.routing.is_garmin_enabled_for(athlete):
-        athlete.preferences.garmin_cleanup_old_courses = request.form.get("garmin_cleanup_old_courses") == "1"
     svc.db.upsert_athlete(athlete)
     return see_other(
         f"/?athlete={aid}&tab=settings&msg=Startlocatie+ingesteld+op+{quote_plus(athlete.preferences.route_start_name)}!"
     )
+
+
+@integrations_bp.post("/actions/route_push_settings")
+def route_push_settings():
+    """Automatic route push preferences from the watch page (Garmin, RunGo); the start location is left alone."""
+    _user, aid, _tab, err = _auth_action()
+    if err is not None:
+        return err
+    svc = get_service()
+
+    def done(text: str) -> Response:
+        return see_other(f"/?athlete={aid}&tab=settings&section=watch&msg={quote_plus(text)}")
+
+    athlete = svc.db.get_athlete(aid)
+    if not athlete or not route_push_on_watch_page(svc, athlete):
+        return done("Koppel eerst je horloge.")
+    days = {str(c): c for c in ROUTE_PUSH_DAY_CHOICES}.get(request.form.get("route_push_days", ""))
+    if days is None:
+        return done("Niet opgeslagen. Kies hoeveel dagen vooruit.")
+    athlete.preferences.route_push_days = days
+    athlete.preferences.rungo_auto_push = request.form.get("rungo_auto_push") == "1"
+    garmin = svc.routing.is_garmin_enabled_for(athlete)
+    if garmin:
+        athlete.preferences.garmin_cleanup_old_courses = request.form.get("garmin_cleanup_old_courses") == "1"
+    if svc.routing.rungo_configured_for(athlete):
+        athlete.preferences.rungo_enabled = request.form.get("rungo_enabled") == "1"
+        athlete.preferences.rungo_cleanup_old_routes = request.form.get("rungo_cleanup_old_routes") == "1"
+    svc.db.upsert_athlete(athlete)
+    return done("Route-instellingen opgeslagen.")
 
 
 @integrations_bp.post("/actions/weather_location")

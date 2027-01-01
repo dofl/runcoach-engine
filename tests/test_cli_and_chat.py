@@ -110,9 +110,9 @@ class CliTests(ChatTestCase):
              patch("cli.TelegramCoachBot.notify_new_runs", side_effect=RuntimeError("no bot")):
             self.assertIn("1 nieuwe runs, 2 wellness", self.cli("sync"))
             self.assertEqual(sync.call_count, 2)
-        with patch.object(self.service.routing, "push_routes_for_date", return_value={"runner_a": "Oost"}) as push:
-            self.assertIn("runner_a (Oost)", self.cli("route-push"))
-            push.assert_called_once_with(TODAY + timedelta(days=1))
+        with patch.object(self.service.routing, "push_route_window", return_value={"runner_a": [date(2027, 1, 2)]}) as push:
+            self.assertIn("runner_a (02-01)", self.cli("route-push"))
+            push.assert_called_once_with()
         self.assertIn("verzonden: 0", self.cli("briefing"))
         self.assertIn("verzonden: 0", self.cli("daily-briefing"))
         with patch.object(self.service, "recalculate_plan", return_value=([], snap, [])) as plan:

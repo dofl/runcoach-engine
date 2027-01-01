@@ -25,13 +25,14 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import time
 from datetime import date, datetime, timedelta
 from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -47,6 +48,12 @@ PERSONAL_API_BASE = os.environ.get("GARMIN_PERSONAL_API_BASE_URL", "https://pers
 TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
 PUSH_HORIZON_DAYS = 7  # Garmin calendar window we keep in sync (matches Garmin's own "upcoming workouts")
 WORKOUT_NAME_PREFIX = "RunCoach"
+# The two name formats the app has given its courses (date, or weekday before that, then the distance)
+_APP_COURSE_NAME = re.compile(r"RC ([0-9]{2}-[0-9]{2}|Ma|Di|Wo|Do|Vr|Za|Zo) [0-9]+,[0-9] km( |$)")
+
+
+def is_app_course_name(name: str) -> bool:
+    return bool(_APP_COURSE_NAME.match(name))
 
 _RUN_TYPES = {"running", "trail_running", "treadmill_running", "track_running", "street_running",
               "indoor_running", "virtual_run", "ultra_run", "obstacle_run"}
@@ -69,6 +76,28 @@ _SPORT_MAP = {
     "open_water_swimming": "Swim",
     "strength_training": "WeightTraining",
 }
+
+
+# Short plain Dutch: shown in a toast and in the action log (which cuts a text off at 160 characters)
+WATCH_NOT_SENT = (
+    "Route staat in Garmin Connect, maar is niet naar je horloge gestuurd. "
+    "Open daar de koers, kies Verzenden naar toestel en synchroniseer."
+)
+WATCH_UNCHECKED = (
+    "Route staat in Garmin Connect. Versturen naar je horloge is niet te controleren. "
+    "Zie je hem niet: verstuur de koers vanuit Garmin Connect."
+)
+
+
+class CourseUpload(tuple):
+    """``(course_id, course_url)`` plus a ``warning`` when the watch delivery is not confirmed."""
+
+    warning: str
+
+    def __new__(cls, course_id: str, url: str, warning: str = "") -> "CourseUpload":
+        obj = super().__new__(cls, (course_id, url))
+        obj.warning = warning
+        return obj
 
 
 class GarminError(RuntimeError):
@@ -807,38 +836,161 @@ class GarminClient:
                 raise GarminError(f"Garmin koers opslaan gaf geen courseId terug: {str(created)[:200]}")
 
         cid_str = str(cid)
-        # Best-effort: queue the new FIT course directly onto the athlete's last-used Garmin watch.
+        warning = self._send_course_to_watch(api, athlete, cid_str, clean_name)
+
+        self._save_tokens(athlete.athlete_id, api)
+        url = f"https://connect.garmin.com/modern/course/{cid_str}"
+        return CourseUpload(cid_str, url, warning)
+
+    def _send_course_to_watch(self, api: Any, athlete: Athlete, cid: str, name: str) -> str:
+        """Queue one course on the last-used device and check that it is listed there.
+
+        Returns "" when confirmed, else a warning for the athlete. Never raises: the course is saved.
+        garminconnect has no method for courses (``push_workout_to_device`` is workouts only).
+        """
         # IMPORTANT: pass the real `dev_id` in the FIT URL path (`/course/fit/{cid}/{dev_id}`)
         # instead of `/0`! With `/0`, Garmin's FIT compiler omits all turn-by-turn `course_point`
         # records (0 arrows/prompts on non-map watches like Forerunner 165); with the real
         # `dev_id`, Garmin automatically compiles native left/right turn-by-turn cues into FIT.
         try:
-            dev_info = api.get_device_last_used() or {}
-            dev_id = dev_info.get("userDeviceId")
-            if dev_id:
-                api.client.post(
-                    "connectapi",
-                    api.garmin_connect_devicemessage_url,
-                    json=[
-                        {
-                            "deviceId": int(dev_id),
-                            "messageUrl": f"course-service/course/fit/{cid_str}/{int(dev_id)}?elevation=true",
-                            "messageType": "courses",
-                            "groupName": None,
-                            "messageName": clean_name,
-                            "priority": 1,
-                            "fileType": "FIT",
-                            "metaDataId": int(cid_str),
-                        }
-                    ],
-                    api=True,
-                )
+            dev_id = int((api.get_device_last_used() or {}).get("userDeviceId") or 0)
         except Exception as exc:
-            logger.info("Garmin send course %s to device failed (best effort): %s", cid_str, exc)
+            logger.warning("Garmin course %s: no device: %s", cid, status.clean(exc))
+            return WATCH_NOT_SENT
+        if not dev_id:
+            return WATCH_NOT_SENT
+        message = {
+            "deviceId": dev_id,
+            "messageUrl": f"course-service/course/fit/{cid}/{dev_id}?elevation=true",
+            "messageType": "courses",
+            "groupName": None,
+            "messageName": name,
+            "priority": 1,
+            "fileType": "FIT",
+            "metaDataId": int(cid),
+        }
+        started_ms = time.time() * 1000
+        for _attempt in range(2):
+            sent = False
+            try:
+                api.client.post("connectapi", api.garmin_connect_devicemessage_url, json=[message], api=True)
+                sent = True
+            except Exception as exc:
+                logger.warning("Garmin send course %s to device failed: %s", cid, status.clean(exc))
+                if status.classify(exc) == "rate":
+                    status.fail("garmin_push", athlete.athlete_id, exc, db=self.db)
+                    return WATCH_NOT_SENT
+            queued = self._course_queued(api, cid)
+            if queued:
+                return ""
+            if queued is None:  # list unreadable: do not send again blindly
+                return WATCH_UNCHECKED if sent else WATCH_NOT_SENT
+            # Gone from the list can also mean the watch fetched it: it did when it synced since we sent
+            if sent and self._device_synced_since(api, dev_id, started_ms):
+                return ""
+        return WATCH_NOT_SENT
 
+    @staticmethod
+    def _course_queued(api: Any, cid: str) -> bool | None:
+        """Is the course in the pending device messages? None when the list cannot be read."""
+        try:
+            data = api.get_device_messages()
+        except Exception as exc:
+            logger.warning("Garmin device messages unreadable: %s", status.clean(exc))
+            return None
+        rows = data.get("messages") if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            return None
+        return any(
+            isinstance(m, dict) and m.get("messageType") == "courses" and str(m.get("metaDataId")) == cid for m in rows
+        )
+
+    @staticmethod
+    def _device_synced_since(api: Any, dev_id: int, since_ms: float) -> bool:
+        try:
+            info = api.get_device_last_used() or {}
+            return int(info.get("userDeviceId") or 0) == dev_id and float(info.get("lastUsedDeviceUploadTime") or 0) > since_ms
+        except Exception:
+            return False
+
+    @_token_locked
+    def delete_stale_courses(
+        self, athlete: Athlete, name_prefix: str, keep_ids: set[str], before_id: str, hands_off: set[str] = frozenset()
+    ) -> list[str]:
+        """Delete courses whose name starts with ``name_prefix`` (the app's own, for one date) that no
+        route uses any more. Returns the deleted names.
+
+        Only courses older than ``before_id`` (the one just uploaded), never a Garmin favourite.
+        Nothing when the account holds a course of ``hands_off``: it is shared with a runner who keeps theirs.
+        """
+        if not name_prefix.startswith("RC ") or not self._token_file(athlete.athlete_id).is_file():
+            return []
+        api = self._push_api(athlete)
+        data = api.get_courses()
+        rows = data.get("coursesForUser") if isinstance(data, dict) else data
+        rows = rows if isinstance(rows, list) else []
+        if any(str(c.get("courseId")) in hands_off for c in rows):
+            return []
+        removed: list[str] = []
+        for c in rows:
+            cid, name = str(c.get("courseId") or ""), str(c.get("courseName") or "")
+            if not name.startswith(name_prefix) or not is_app_course_name(name) or cid in keep_ids or c.get("favorite"):
+                continue
+            if not (cid.isdigit() and before_id.isdigit() and int(cid) < int(before_id)):
+                continue
+            try:
+                api.delete_course(cid)
+                removed.append(name)
+            except Exception as exc:
+                logger.warning("Garmin delete_course %s failed: %s", cid, status.clean(exc))
         self._save_tokens(athlete.athlete_id, api)
-        url = f"https://connect.garmin.com/modern/course/{cid_str}"
-        return cid_str, url
+        return removed
+
+    @_token_locked
+    def delete_unneeded_courses(
+        self,
+        athlete: Athlete,
+        judge: Callable[[set[str]], Callable[[str, str], bool]],
+        on_deleted: Callable[[str, str], None],
+    ) -> int:
+        """Delete the courses that ``judge(listed ids)(course_id, name)`` says may go. Returns how many.
+
+        ``judge`` is asked after the list was read, so a route stored in the meantime is not lost.
+        Never a Garmin favourite. ``on_deleted`` runs right after each delete. Stops at a rate limit
+        or after two failed deletes in a row.
+        """
+        if not self._token_file(athlete.athlete_id).is_file():
+            return 0
+        api = self._push_api(athlete)
+        with status.track("garmin_push", athlete.athlete_id, db=self.db):
+            data = api.get_courses()
+        rows = data.get("coursesForUser") if isinstance(data, dict) else data
+        rows = rows if isinstance(rows, list) else []
+        deletable = judge({str(c.get("courseId")) for c in rows})
+        removed = failed = 0
+        for c in rows:
+            cid, name = str(c.get("courseId") or ""), str(c.get("courseName") or "")
+            if not cid or c.get("favorite") or not deletable(cid, name):
+                continue
+            try:
+                api.delete_course(cid)
+            except Exception as exc:
+                logger.warning("Garmin delete_course %s failed: %s", cid, status.clean(exc))
+                failed += 1
+                if status.is_rate_limit(exc):
+                    status.fail("garmin_push", athlete.athlete_id, exc, db=self.db)
+                    break
+                if failed >= 2:
+                    break
+                continue
+            failed = 0
+            removed += 1
+            try:
+                on_deleted(cid, name)
+            except Exception as exc:
+                logger.warning("Garmin course %s deleted but not recorded: %s", cid, status.clean(exc))
+        self._save_tokens(athlete.athlete_id, api)
+        return removed
 
     @_token_locked
     def delete_course(self, athlete: Athlete, course_id: str) -> bool:

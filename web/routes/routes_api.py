@@ -160,7 +160,10 @@ def api_generate_routes():
     start_name = str(body.get("start_name") or "").strip()[:80]
     svc = get_service()
     athlete = svc.db.get_athlete(aid)
-    was_pushed = bool(athlete and svc.routing.is_auto_pushed(athlete, d))
+    # Generating removes the sent routes (on a joint day the partner's too): note first where they were
+    partner_id = svc.db.get_joint_partner_for_date(aid, d)
+    runners = [athlete, svc.db.get_athlete(partner_id) if partner_id else None]
+    pushed = {a.athlete_id: svc.routing.pushed_exporters(a, d) for a in runners if a}
     try:
         routes = svc.routing.generate_for_workout(
             aid,
@@ -187,8 +190,9 @@ def api_generate_routes():
             others + [{"name": start_name, "lat": round(start_lat, 6), "lon": round(start_lon, 6)}]
         )[-8:]
         svc.db.upsert_athlete(athlete)
-    if was_pushed and routes:
-        svc.routing.replace_pushed_route(aid, d)
+    if routes and any(pushed.values()):
+        for runner_id, keys in pushed.items():
+            svc.routing.replace_pushed_route(runner_id, d, keys)
         routes = svc.db.list_workout_routes(aid, d)
     return _json_response({
         "ok": True,
@@ -282,6 +286,7 @@ def api_push_route():
     return _json_response({
         "ok": True,
         "exporter": exporter,
+        "warning": pushed.get("watch_warning") or "",
         "rungo_url": pushed.get("rungo_url") or "",
         "rungo_route_id": pushed.get("rungo_route_id") or "",
         "garmin_course_url": pushed.get("garmin_course_url") or "",

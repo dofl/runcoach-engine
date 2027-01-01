@@ -526,6 +526,8 @@ class TelegramCoachBot:
                                 links.append(f"Garmin Connect: {rt['garmin_course_url']}")
                             if rt.get("rungo_url"):
                                 links.append(f"RunGo: {rt['rungo_url']}")
+                            if rt.get("watch_warning"):
+                                links.append(rt["watch_warning"])
                             if links:
                                 route_line_md = f"\n\n🗺️ **Route staat klaar ({r_km:.1f} km · {rt.get('compass_dir', '')}):**\n" + "\n".join(links)
                                 route_line_plain = f"\nRoute ({r_km:.1f} km) staat klaar: open RunCoach om direct te starten."

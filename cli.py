@@ -130,9 +130,10 @@ def cmd_daily_briefing(_args: argparse.Namespace) -> None:
 
 
 def cmd_route_push(_args: argparse.Namespace) -> None:
-    """Evening before a run: put tomorrow's route on Garmin Connect / RunGo (opt-in per athlete)."""
-    ready = RunCoachService().routing.push_routes_for_date(date.today() + timedelta(days=1))
-    print(f"Routes klaargezet voor morgen: {', '.join(f'{a} ({r})' for a, r in ready.items()) or 'geen'}")
+    """Evening job: put the coming routes on Garmin Connect / RunGo (opt-in per athlete)."""
+    ready = RunCoachService().routing.push_route_window()
+    found = ", ".join(f"{a} ({', '.join(f'{d:%d-%m}' for d in days)})" for a, days in ready.items())
+    print(f"Routes klaargezet: {found or 'geen'}")
 
 
 def cmd_weekly_plan(_args: argparse.Namespace) -> None:
@@ -408,7 +409,7 @@ def main() -> None:
 
     sub.add_parser("briefing", help="Send weekly Monday morning briefings (web push or Telegram)")
     sub.add_parser("daily-briefing", help="Send daily morning workout reminders for today's planned runs")
-    sub.add_parser("route-push", help="Put tomorrow's route on Garmin Connect / RunGo for athletes who enabled it")
+    sub.add_parser("route-push", help="Put the coming routes on Garmin Connect / RunGo for athletes who enabled it")
     p_audit = sub.add_parser("audit", help="Run algorithm sanity & optional AI coach audit")
     p_audit.add_argument("--ai", action="store_true", help="Include Antigravity AI coach review")
     p_audit.add_argument("--notify", action="store_true", help="Send summary via tg-notify")
