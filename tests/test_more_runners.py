@@ -136,6 +136,7 @@ class MoreRunnersTests(MoreRunnersCase):
             self.assertEqual(self.service.pick_joint_partner(self.kim, DAY, text, False)[0].athlete_id, "runner_b")
 
     def test_a_failed_switch_still_leaves_a_complete_new_pair(self) -> None:
+        self.save_day(self.kim_web, self.kim, max_minutes="50")  # own choice, not joint
         self.joint(self.kim, self.sam)
         recalculate = self.service.recalculate_plan
 
@@ -150,6 +151,9 @@ class MoreRunnersTests(MoreRunnersCase):
         for aid, other in ((self.kim, "Runner B"), ("runner_b", "Kim")):
             self.assertEqual(self.override(aid).reason, f"Samenlopen met {other}")
         self.assertIsNone(self.override(self.sam))
+        self.service.cancel_joint_run(self.kim, DAY)
+        own = self.override(self.kim)
+        self.assertEqual((own.source, own.max_minutes), ("user", 50))
 
     def test_command_line_takes_the_partner(self) -> None:
         argv = ["cli.py", "joint", self.kim, DAY.isoformat()]

@@ -102,7 +102,8 @@ class DeleteUserTests(RunCoachTestCase):
         self.db.upsert_planned_workout(old)
         self.db.add_coach_message("runner_b", "coach", "Samenloop met Kim Zeldzaam ingeschakeld")
         self.db.add_notification("runner_b", title="Samen", body="Morgen samen met Kim Zeldzaam")
-        self.db.set_joint_run_day(later, "runner_a", self.sam)
+        for day in (DAY, later):
+            self.db.set_joint_run_day(day, "runner_a", self.sam)
         folder = self.fill_everything()
 
         self.assertEqual(self.delete(self.kim), "Kim Zeldzaam is verwijderd, met alle gegevens.")
@@ -120,9 +121,12 @@ class DeleteUserTests(RunCoachTestCase):
         self.assertEqual((folder / "config" / "env").read_text(), "KEEP=1\n")
         self.assertFalse(self.logged_in(self.kim_web))
         self.assertIsNone(self.partner("runner_b"))
-        self.assertEqual(self.partner("runner_a", later), self.sam)  # other joint runs stay
+        for day in (DAY, later):
+            self.assertEqual(self.partner("runner_a", day), self.sam)  # other joint runs stay
         self.assertEqual(self.db.get_workout_for_date("runner_b", past).title, "Samenloop met je loopmaatje: rustig")
         self.assertNotIn("Samenloop", getattr(self.db.get_workout_for_date("runner_b", DAY), "title", ""))  # rest day is fine
+        titles = [n["title"] for n in self.db.list_notifications("runner_b")]
+        self.assertTrue(titles[0].startswith("Je loopmaatje zegt samen hardlopen"), titles)
 
     def test_no_login_button_for_a_deleted_user(self) -> None:
         object.__setattr__(self.settings, "login_quick_users", (("runner_b", "Etiket B"),))
@@ -163,6 +167,7 @@ class DeleteUserTests(RunCoachTestCase):
         self.delete(self.kim)
         self.db.upsert_athlete(stale)  # a job that was still running saves late
         self.assertIsNone(self.db.get_athlete(self.kim))
+        self.assertNotEqual(self.service.add_runner("Kim Zeldzaam").athlete_id, self.kim)
 
     def test_who_cannot_be_deleted(self) -> None:
         self.assertEqual(self.delete("runner_a"), "Jezelf kun je niet verwijderen.")
