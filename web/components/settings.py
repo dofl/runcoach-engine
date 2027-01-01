@@ -124,7 +124,7 @@ def _coach_card(service: RunCoachService, aid: str, conn) -> str:
           </div>
           <ul class="muted" style="font-size:12.5px;margin:8px 0 0;padding-left:18px;line-height:1.5">{about}</ul>
           <p class="muted" style="font-size:12.5px;margin:8px 0 0">Maak een sleutel op <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. Je betaalt per bericht, meestal minder dan een cent.</p>
-          <p class="muted" style="font-size:12.5px;margin:6px 0 0">Naar de AI-dienst gaan namen, chatberichten, het trainingsschema, recente runs en herstelcijfers, maar geen GPS-locaties, e-mailadressen of sleutels.</p>
+          <p class="muted" style="font-size:12.5px;margin:6px 0 0">Naar de AI-dienst gaan namen, chatberichten, het trainingsschema en gezondheidscijfers uit runs en herstel (zoals hartslag, slaap en HRV), maar geen GPS-locaties, e-mailadressen of sleutels.</p>
           <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
             <button class="btn btn-primary btn-sm" type="submit" name="op" value="save">Koppelen</button>
             {'<button class="btn btn-subtle btn-sm" type="submit" name="op" value="remove">Ontkoppelen</button>' if in_app else ''}
