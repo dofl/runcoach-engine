@@ -722,10 +722,13 @@ class RouteService:
             elif athlete.preferences.garmin_cleanup_old_courses and not athlete.shadow_mode:
                 # Without automatic push only replaced courses of this day go
                 self._remove_stale_courses(athlete, scheduled_date, res.external_id)
+        done = f"Route van {km_txt} km gestuurd naar {exp.label}."
+        if exporter_key == "garmin":
+            done = "Route klaargezet; komt na synchroniseren op je horloge."
         self.db.log_sync(
             f"{exporter_key}_push",
             "warning" if res.warning else "ok",
-            res.warning or f"Route van {km_txt} km gestuurd naar {exp.label}.",
+            res.warning or done,
             athlete_id,
         )
         pushed = self.db.get_workout_route(rt["route_id"]) or rt

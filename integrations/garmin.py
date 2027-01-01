@@ -80,17 +80,13 @@ _SPORT_MAP = {
 
 # Short plain Dutch: shown in a toast and in the action log (which cuts a text off at 160 characters)
 WATCH_NOT_SENT = (
-    "Route staat in Garmin Connect, maar is niet naar je horloge gestuurd. "
-    "Open daar de koers, kies Verzenden naar toestel en synchroniseer."
-)
-WATCH_UNCHECKED = (
-    "Route staat in Garmin Connect. Versturen naar je horloge is niet te controleren. "
-    "Zie je hem niet: verstuur de koers vanuit Garmin Connect."
+    "Versturen naar je horloge is mislukt. De route staat wel in Garmin Connect: "
+    "open daar de koers en kies Verzenden naar toestel."
 )
 
 
 class CourseUpload(tuple):
-    """``(course_id, course_url)`` plus a ``warning`` when the watch delivery is not confirmed."""
+    """``(course_id, course_url)`` plus a ``warning`` when sending it to the watch failed."""
 
     warning: str
 
@@ -843,9 +839,10 @@ class GarminClient:
         return CourseUpload(cid_str, url, warning)
 
     def _send_course_to_watch(self, api: Any, athlete: Athlete, cid: str, name: str) -> str:
-        """Queue one course on the last-used device and check that it is listed there.
+        """Queue one course on the last-used device, with one request.
 
-        Returns "" when confirmed, else a warning for the athlete. Never raises: the course is saved.
+        Returns "" when Garmin accepted it, else a warning for the athlete. Never raises: the course is saved.
+        Whether the watch has fetched it is not checked: a fetched message and a lost one look the same.
         garminconnect has no method for courses (``push_workout_to_device`` is workouts only).
         """
         # IMPORTANT: pass the real `dev_id` in the FIT URL path (`/course/fit/{cid}/{dev_id}`)
@@ -869,48 +866,27 @@ class GarminClient:
             "fileType": "FIT",
             "metaDataId": int(cid),
         }
-        started_ms = time.time() * 1000
-        for _attempt in range(2):
-            sent = False
-            try:
-                api.client.post("connectapi", api.garmin_connect_devicemessage_url, json=[message], api=True)
-                sent = True
-            except Exception as exc:
-                logger.warning("Garmin send course %s to device failed: %s", cid, status.clean(exc))
-                if status.classify(exc) == "rate":
-                    status.fail("garmin_push", athlete.athlete_id, exc, db=self.db)
-                    return WATCH_NOT_SENT
-            queued = self._course_queued(api, cid)
-            if queued:
-                return ""
-            if queued is None:  # list unreadable: do not send again blindly
-                return WATCH_UNCHECKED if sent else WATCH_NOT_SENT
-            # Gone from the list can also mean the watch fetched it: it did when it synced since we sent
-            if sent and self._device_synced_since(api, dev_id, started_ms):
-                return ""
-        return WATCH_NOT_SENT
+        try:
+            # Without api=True: an accepted request with an unexpected body is no failure
+            api.client.post("connectapi", api.garmin_connect_devicemessage_url, json=[message])
+        except Exception as exc:
+            logger.warning("Garmin send course %s to device failed: %s", cid, status.clean(exc))
+            if status.classify(exc) == "rate":
+                status.fail("garmin_push", athlete.athlete_id, exc, db=self.db)
+                return WATCH_NOT_SENT
+            # After a timeout Garmin can still have queued it
+            return "" if self._course_queued(api, cid) else WATCH_NOT_SENT
+        return ""
 
     @staticmethod
-    def _course_queued(api: Any, cid: str) -> bool | None:
-        """Is the course in the pending device messages? None when the list cannot be read."""
+    def _course_queued(api: Any, cid: str) -> bool:
+        """Is the course in the pending device messages? False says little: the watch may have fetched it."""
         try:
-            data = api.get_device_messages()
+            rows = api.get_device_messages()["messages"]
+            # The list holds the id in "metaData", unlike the message that is sent
+            return any(m["messageType"] == "courses" and str(m["metaData"]["metaDataId"]) == cid for m in rows)
         except Exception as exc:
             logger.warning("Garmin device messages unreadable: %s", status.clean(exc))
-            return None
-        rows = data.get("messages") if isinstance(data, dict) else data
-        if not isinstance(rows, list):
-            return None
-        return any(
-            isinstance(m, dict) and m.get("messageType") == "courses" and str(m.get("metaDataId")) == cid for m in rows
-        )
-
-    @staticmethod
-    def _device_synced_since(api: Any, dev_id: int, since_ms: float) -> bool:
-        try:
-            info = api.get_device_last_used() or {}
-            return int(info.get("userDeviceId") or 0) == dev_id and float(info.get("lastUsedDeviceUploadTime") or 0) > since_ms
-        except Exception:
             return False
 
     @_token_locked
