@@ -88,6 +88,17 @@ class PaceZones:
         }
 
 
+MIN_RACE_KM, MAX_RACE_KM = 3, 100
+
+
+def _race_km(value: Any) -> float | None:
+    try:
+        km = float(value)
+    except (TypeError, ValueError):
+        return None
+    return km if MIN_RACE_KM <= km <= MAX_RACE_KM else None
+
+
 @dataclass
 class Goal:
     goal_type: str = "general_fitness"  # general_fitness, 5k, 10k, half_marathon, marathon
@@ -95,6 +106,26 @@ class Goal:
     target_time_sec: int | None = None
     race_name: str = ""
     priority: str = ""  # main, side or "" = automatic (engine/season.py)
+    distance_km: float | None = None  # own distance; goal_type is then the nearest standard class
+
+    @property
+    def custom(self) -> bool:
+        """An own distance: the long runs then follow from the expected time on feet (engine/season.py)."""
+        return bool(self.distance_km)
+
+    @property
+    def km(self) -> float:
+        return self.distance_km or {"5k": 5.0, "10k": 10.0, "half_marathon": 21.0975, "marathon": 42.195}.get(self.goal_type, 0.0)
+
+    def set_distance(self, km: float) -> None:
+        """An own distance in km. A standard distance is stored as such. Raises ValueError with a Dutch message."""
+        if not MIN_RACE_KM <= km <= MAX_RACE_KM:
+            raise ValueError(f"De afstand moet tussen {MIN_RACE_KM} en {MAX_RACE_KM} km liggen.")
+        # The class sets taper and recovery
+        self.goal_type = "5k" if km <= 7.5 else "10k" if km <= 15 else "half_marathon" if km <= 30 else "marathon"
+        self.distance_km = None
+        if abs(km - self.km) > 0.2:
+            self.distance_km = round(km, 1)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -103,6 +134,7 @@ class Goal:
             "target_time_sec": self.target_time_sec,
             "race_name": self.race_name,
             **({"priority": self.priority} if self.priority else {}),
+            **({"distance_km": self.distance_km} if self.distance_km else {}),
         }
 
     @classmethod
@@ -116,6 +148,7 @@ class Goal:
             target_time_sec=data.get("target_time_sec"),
             race_name=data.get("race_name", ""),
             priority=data.get("priority", ""),
+            distance_km=_race_km(data.get("distance_km")),
         )
 
 

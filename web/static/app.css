@@ -1762,6 +1762,8 @@ p { margin: 0; }
 .race-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin-bottom: 12px; }
 .race-grid .fld { margin-top: 0; }
 .race-wide { grid-column: 1 / -1; }
+.race-km { display: none; }
+.race-block:has(select[name="races_type"] option[value="custom"]:checked) .race-km { display: block; }
 @media (max-width: 430px) { .race-grid { grid-template-columns: minmax(0, 1fr); } }
 .season { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .season h3 { margin: 0 0 6px; font-size: 15px; font-weight: 700; }

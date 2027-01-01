@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from config import Settings
 from db import Database
 from engine.adherence import match_activities_to_planned
-from engine.season import race_label
+from engine.season import distance_label, race_label
 from service import RunCoachService
 from web.analytics import compute_fitness_timeseries, compute_weekly_duration_bars
 from web.components import PAUSE_STOPS, esc, pause_goes_on, pause_help
@@ -243,7 +243,7 @@ def render_dashboard(
         "half_marathon": "Halve marathon",
         "marathon": "Marathon",
     }
-    goal_title = goal.race_name or goal_labels.get(goal.goal_type, goal.goal_type)
+    goal_title = goal.race_name or (distance_label(goal).capitalize() if goal.custom else goal_labels.get(goal.goal_type, goal.goal_type))
     if goal.race_date and goal.race_date >= today:
         goal_sub = f"Over {(goal.race_date - today).days} dagen ({goal.race_date.strftime('%d-%m-%Y')})"
         later = [r for r in athlete.preferences.races if r.race_date and r.race_date > goal.race_date]

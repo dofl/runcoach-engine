@@ -11,6 +11,7 @@ from db.auth import name_key
 from engine.audit import load_latest_audit
 from integrations.garmin_archive import MAX_UPLOAD_BYTES, MB
 from integrations.watch_hr import SOURCE_LABELS
+from engine.season import distance_label
 from models import ROUTE_PUSH_DAY_CHOICES, Athlete, FitnessSnapshot
 from service import MAX_NAME_LENGTH, RunCoachService
 from web.components import esc
@@ -773,7 +774,7 @@ def render_settings_view(
 """
 
     goal_names = {"general_fitness": "Conditie", "5k": "5 km", "10k": "10 km", "half_marathon": "Halve marathon", "marathon": "Marathon"}
-    goal_state = f"{len(prefs.races)} wedstrijden" if prefs.races else goal_names.get(prefs.goal.goal_type, prefs.goal.goal_type)
+    goal_state = f"{len(prefs.races)} wedstrijden" if prefs.races else distance_label(prefs.goal).capitalize() if prefs.goal.custom else goal_names.get(prefs.goal.goal_type, prefs.goal.goal_type)
     services_on = [n for n, on in (("AI-coach", coach_conn), ("Intervals.icu", intervals_ok), ("Telegram", athlete.telegram_chat_id), ("Strava", service.strava.configured)) if on]
     if athlete.shadow_mode:
         push_state = "Gepauzeerd"

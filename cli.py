@@ -15,7 +15,7 @@ from config import coach_link, configure_logging, get_settings
 from db import Database
 from engine.audit import run_full_audit
 from engine.calibration import compute_hr_zones, pace_zones_from_vdot
-from engine.season import races_text
+from engine.season import goal_text, races_text
 from engine.workouts import format_workout_human
 from integrations import status
 from models import WEEKDAY_CODES, WEEKDAY_NL, WEEKDAY_SHORT_NL, Activity, format_duration, format_pace
@@ -68,7 +68,7 @@ def cmd_context(args: argparse.Namespace) -> None:
     print(f"Vandaag: {today.isoformat()} ({WEEKDAY_NL[WEEKDAY_CODES[today.weekday()]]})")
     lr_lbl = WEEKDAY_NL[p.long_run_day] if p.long_run_day in WEEKDAY_NL else "geen voorkeur"
     print(f"Voorkeuren: {p.runs_per_week}x/week (dagen: {pref_days}, lange duurloop: {lr_lbl}, gevoeligheid: {p.injury_sensitivity})")
-    print(f"Doel: {p.goal.goal_type} (wedstrijddatum: {p.goal.race_date.isoformat() if p.goal.race_date else 'geen'})")
+    print(f"Doel: {goal_text(p.goal)} (wedstrijddatum: {p.goal.race_date.isoformat() if p.goal.race_date else 'geen'})")
     if p.races:
         print(f"Wedstrijden: {races_text(p)}")
     print(
@@ -311,13 +311,18 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None
         )
         print(f"OK: readiness gelogd (risico={snap.risk_band}, {int(snap.injury_risk*100)}%).{svc.unplanned_note(args.athlete)}")
     elif args.cmd == "goal":
+        if not args.goal_type and args.km is None:
+            sys.exit("Fout: geef een doel of --km.")
         svc = RunCoachService()
         rd = date.fromisoformat(args.race_date) if args.race_date else None
         try:
-            svc.set_goal(args.athlete, args.goal_type, race_date=rd, race_name=args.race_name, extra=args.extra)
+            svc.set_goal(args.athlete, args.goal_type or "general_fitness", race_date=rd, race_name=args.race_name, extra=args.extra,
+                         distance_km=args.km)
         except ValueError as exc:
             sys.exit(f"Fout: {exc}")
-        print(f"OK: doel {args.goal_type} ingesteld (race_date={args.race_date or 'geen'})")
+        prefs = svc.db.get_athlete(args.athlete).preferences
+        stored = next((r for r in prefs.all_races() if r.race_date == rd), prefs.goal)
+        print(f"OK: doel {goal_text(stored)} ingesteld (race_date={args.race_date or 'geen'})")
     elif args.cmd == "set-password":
         svc = RunCoachService()
         runners = {u["athlete_id"] for u in svc.db.login_accounts(args.username)}
@@ -461,7 +466,8 @@ def main() -> None:
 
     p_goal = sub.add_parser("goal", help="Set race/training goal")
     p_goal.add_argument("athlete")
-    p_goal.add_argument("goal_type", choices=["general_fitness", "5k", "10k", "half_marathon", "marathon"])
+    p_goal.add_argument("goal_type", nargs="?", choices=["general_fitness", "5k", "10k", "half_marathon", "marathon"])
+    p_goal.add_argument("--km", type=float, help="Own distance (3-100 km), instead of goal_type")
     p_goal.add_argument("--race-date", default="")
     p_goal.add_argument("--race-name", default="")
     p_goal.add_argument("--extra", action="store_true", help="Add this race next to the ones already set")
