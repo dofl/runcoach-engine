@@ -103,6 +103,7 @@ _WORDS = {
     "weekly_briefing": "Weekoverzicht sturen",
     "daily_briefing": "Ochtendbericht sturen",
     "route_history": "Loopgeschiedenis ophalen",
+    "watch_hr": "Hartslagwaarden van horloge",
     "garmin_archive": "Garmin-archief importeren",
     "strava_archive": "Strava-archief importeren",
 }

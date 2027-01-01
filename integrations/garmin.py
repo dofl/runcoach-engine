@@ -586,6 +586,28 @@ class GarminClient:
         self._save_tokens(athlete.athlete_id, api)
         self.db.log_sync("garmin", "ok", "Garmin Connect gekoppeld voor workout-push (MFA).", athlete.athlete_id)
 
+    @_token_locked
+    def heart_rate_settings(self, athlete: Athlete) -> dict[str, Any]:
+        """Max and threshold heart rate as set in Garmin Connect (read-only, with the stored push session).
+        Running settings go before the default ones."""
+        api = self._push_api(athlete)
+        try:
+            rows = _rows(api.connectapi("/biometric-service/heartRateZones"))
+        except Exception as exc:
+            if status.is_rate_limit(exc):
+                status.fail("garmin_push", athlete.athlete_id, exc, db=self.db)
+            raise
+        finally:
+            self._save_tokens(athlete.athlete_id, api)  # the login may have refreshed them
+        by_sport = {str(r.get("sport") or "").upper(): r for r in rows}
+        out: dict[str, Any] = {}
+        for sport in ("RUNNING", "DEFAULT"):
+            row = by_sport.get(sport) or {}
+            for key, name in (("max_hr", "maxHeartRateUsed"), ("lthr", "lactateThresholdHeartRateUsed")):
+                if out.get(key) is None:
+                    out[key] = row.get(name)
+        return out
+
     def disconnect_push(self, athlete_id: str) -> None:
         path = self._token_file(athlete_id)
         if path.exists():

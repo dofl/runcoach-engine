@@ -28,6 +28,7 @@ from integrations.garmin import GarminClient
 from integrations.watch_providers import WatchSync, garmin_connect_provider, intervals_provider
 from integrations.intervals_icu import IntervalsClient
 from integrations.strava import StravaClient
+from integrations.watch_hr import refresh_watch_hr
 from integrations.weather import fetch_weather_forecast
 from joint_notice import JointNoticeMixin
 from routing import RouteService
@@ -771,6 +772,9 @@ class RunCoachService(DeletionMixin, JointNoticeMixin):
             except Exception as exc:
                 self.db.log_sync("strava", "error", str(exc), athlete_id)
 
+        # Max and threshold heart rate first, so new activities are scored with them
+        hr_changed = refresh_watch_hr(self.db, self.garmin, self.intervals, athlete)
+
         # Activities + wellness from every linked watch connection (Garmin Connect, Intervals.icu, ...)
         today = as_of or date.today()
         wellness_before = self.db.list_wellness(athlete_id, since=today - timedelta(days=90), until=today)
@@ -790,7 +794,10 @@ class RunCoachService(DeletionMixin, JointNoticeMixin):
             as_of=as_of,
             fetch_weather=True,
             sync_external_calendar=True,
-            preserve_current_week=not self._sleep_correction_changes_advice(athlete_id, wellness_before, today),
+            # New heart rates change the zones of this week too
+            preserve_current_week=not (
+                hr_changed or self._sleep_correction_changes_advice(athlete_id, wellness_before, today)
+            ),
         )
         return {
             "athlete_id": athlete_id,

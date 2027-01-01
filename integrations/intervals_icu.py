@@ -871,6 +871,24 @@ class IntervalsClient:
             added += 1
         return added, len(todo) - added
 
+    def heart_rate_settings(self, athlete: Athlete) -> dict[str, Any]:
+        """Max and threshold heart rate of the Run sport settings (read-only)."""
+        if not self.is_configured(athlete):
+            return {}
+        resp = self.session.get(
+            f"{INTERVALS_API_BASE}/athlete/{athlete.intervals_athlete_id}",
+            auth=self._auth(athlete),
+            timeout=15,
+        )
+        if resp.status_code == 429:
+            status.fail("intervals", athlete.athlete_id, "HTTP 429", db=self.db)
+        resp.raise_for_status()
+        data = resp.json()
+        for sport in (data.get("sportSettings") or []) if isinstance(data, dict) else []:
+            if isinstance(sport, dict) and "Run" in (sport.get("types") or []):
+                return {"max_hr": sport.get("max_hr"), "lthr": sport.get("lthr")}
+        return {}
+
     @_tracked
     def pull_wellness(self, athlete: Athlete, days: int | None = None) -> int:
         """Pull resting HR, HRV (rMSSD + Apple Watch SDNN), sleep, respiration, SpO2, steps & weight."""
