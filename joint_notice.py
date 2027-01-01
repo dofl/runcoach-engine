@@ -176,12 +176,12 @@ class JointNoticeMixin:
             if changed:
                 self.db.save_joint_prior(day, athlete_id, prior)
 
-    def _end_joint(self, day: date, athlete_id: str, partner_id: str) -> None:
-        """Remove the joint run of these two and give each runner back the choice it replaced."""
-        self.db.delete_joint_run_day(day, athlete_id)
+    def _end_joint(self, day: date, athlete_ids: tuple[str, ...]) -> None:
+        """Remove the joint run of these runners and give each of them back the choice it replaced."""
+        for aid in athlete_ids:
+            self.db.delete_joint_run_day(day, aid)
         iso = day.isoformat()
-        pair = (athlete_id, partner_id)
-        for aid in pair:
+        for aid in athlete_ids:
             prior = self.db.get_joint_prior(day, aid)
             ov = self.db.list_day_overrides(aid, day, day).get(day)
             # Only while the joint run's override is still there: a later own choice or an erased day wins
@@ -199,7 +199,7 @@ class JointNoticeMixin:
                     else:
                         settings[iso] = prior["match"]
                     self.db.upsert_athlete(athlete)
-        self.db.delete_joint_priors(day, pair)
+        self.db.delete_joint_priors(day, athlete_ids)
 
     # --- The message ---
 

@@ -677,11 +677,11 @@ class RunCoachService(DeletionMixin, JointNoticeMixin):
         if enabled:
             if refusal := self.joint_refusal(athlete_id, partner_id, target_date):
                 raise ValueError(refusal)
-            if current and current != partner_id:
-                previous = current
-                self._end_joint(target_date, athlete_id, previous)
             if current != partner_id:
-                self.db.delete_joint_priors(target_date, (athlete_id, partner_id))
+                if current:  # another partner before: cancel for that one, this runner keeps what is remembered
+                    previous = current
+                    self._end_joint(target_date, (current,))
+                self.db.delete_joint_priors(target_date, (partner_id,) if current else (athlete_id, partner_id))
             self.db.set_joint_run_day(target_date, athlete_id, partner_id)
             for ath, other in ((a_obj, p_obj), (p_obj, a_obj)):
                 # If this date had a recurring football match, clear match override so joint run is scheduled
@@ -707,7 +707,7 @@ class RunCoachService(DeletionMixin, JointNoticeMixin):
                     )
                 )
         elif current == partner_id:  # never touch a joint run with somebody else
-            self._end_joint(target_date, athlete_id, partner_id)
+            self._end_joint(target_date, (athlete_id, partner_id))
 
         # Recalculate partner first (so partner's fresh plan exists in DB), then athlete (which aligns both!)
         # When disabling, push partner directly too since athlete recalc won't see target_date as a joint day anymore.
@@ -824,7 +824,7 @@ class RunCoachService(DeletionMixin, JointNoticeMixin):
         partner_id = self.db.get_joint_partner_for_date(athlete_id, target_date)
         if not partner_id:
             return None
-        self._end_joint(target_date, athlete_id, partner_id)
+        self._end_joint(target_date, (athlete_id, partner_id))
         for aid in (athlete_id, partner_id):
             try:
                 self.routing.clear_routes_for_date(aid, target_date)
