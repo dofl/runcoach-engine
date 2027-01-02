@@ -78,7 +78,7 @@ EASY_TIME_FRACTION: dict[str, float] = {
 
 # Fast physiological load coefficients per workout type (aligned 1-to-1 with workouts.py & metrics.py v7.0)
 # (intensity_factor, speed_ratio_vs_easy_mid, is_quality_hard, is_easy_bucket, min_dur, max_dur)
-LONG_RUN_MISS_PER_MIN, LONG_RUN_MISS_MAX = 0.5, 10.0  # lean weeks: total score per minute the long run falls short
+LONG_RUN_MISS_PER_MIN, LONG_RUN_MISS_MAX = 0.5, 10.0  # small weeks: total score per minute a long run falls short
 
 TYPE_SPECS: dict[str, tuple[float, float, bool, bool, int, int]] = {
     "RECOVERY_RUN": (0.64, 0.92, False, True, 15, 32),
@@ -863,7 +863,8 @@ class TrajectoryOptimizer:
         cap = self.day_cap_min.get(d)
         wi_d = self.day_to_week.get(d, 0)
         if self.season and wtype in LONG_RUN_TYPES and self.week_target_lr_mins[wi_d] and not self._chosen_type(d):
-            t_max = max(t_min, self.week_target_lr_mins[wi_d] + 4)  # the milestone, also above 130 min for a marathon
+            slack = 0 if self.snap.risk_band == "yellow" else 4  # on yellow the long run is held, not stretched
+            t_max = max(t_min, self.week_target_lr_mins[wi_d] + slack)  # the milestone, also above 130 min for a marathon
         phase_d, _ = self.week_phases[wi_d]
         # On healthy uncapped open days at <=3x/wk, keep STRIDES_EASY & PROGRESSION_RUN >= 28m (no unrequested micro-runs).
         # Allow shorter 20-25m sessions on open days during deload/taper/recovery, yellow+ caution, post-break, or >=4x/wk.
@@ -1513,8 +1514,7 @@ class TrajectoryOptimizer:
             total -= hard_violations * 12.0
         # Outside the 0..100 scores: at their floor a missing long run would cost nothing any more. Per week less than
         # one broken safety rule costs, so it is never bought with one.
-        for wi in self.lean_weeks:
-            tgt_lr = self.week_target_lr_mins[wi]
+        for wi, tgt_lr in enumerate(self.week_target_lr_mins if self.lean_weeks else []):
             if tgt_lr and week_runs[wi]:
                 total -= min(LONG_RUN_MISS_MAX, max(0, tgt_lr - week_lr_dur[wi] - 2) * LONG_RUN_MISS_PER_MIN)
 
