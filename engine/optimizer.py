@@ -78,7 +78,7 @@ EASY_TIME_FRACTION: dict[str, float] = {
 
 # Fast physiological load coefficients per workout type (aligned 1-to-1 with workouts.py & metrics.py v7.0)
 # (intensity_factor, speed_ratio_vs_easy_mid, is_quality_hard, is_easy_bucket, min_dur, max_dur)
-LONG_RUN_MISS_PER_MIN, LONG_RUN_MISS_MAX = 0.5, 10.0  # small weeks: total score per minute a long run falls short
+SHORT_RUN_MIN = 20  # the other runs in a week that is short of minutes
 
 TYPE_SPECS: dict[str, tuple[float, float, bool, bool, int, int]] = {
     "RECOVERY_RUN": (0.64, 0.92, False, True, 15, 32),
@@ -230,6 +230,7 @@ class TrajectoryOptimizer:
         season: Season | None = None,
         rest_days: set[date] | None = None,
         no_run_days: set[date] | None = None,
+        week_cap_mins: list[float] | None = None,
     ):
         self.athlete = athlete
         self.prefs = athlete.preferences
@@ -240,6 +241,7 @@ class TrajectoryOptimizer:
         self.weeks = weeks
         self.week_phases = week_phases
         self.week_target_mins = list(week_target_mins)
+        self.week_cap_mins = list(week_cap_mins or week_target_mins)
         self.week_target_runs = list(week_target_runs)
         self.completed_dates = completed_dates
         self.overrides = overrides
@@ -465,7 +467,8 @@ class TrajectoryOptimizer:
                     self.week_target_lr_mins.append(lr_tgt)
                     sim_lr_anchor = max(sim_lr_anchor, float(lr_tgt))
 
-        self.lean_weeks: set[int] = set()  # no room for every run next to the long run: the others stay easy
+        self.lean_weeks: dict[int, int] = {}  # week laid out by rule -> its longest run; the other runs are short and easy
+        self.short_long_runs: dict[int, int] = {}  # week -> minutes the long run would have had with more room
         if season:
             self._season_long_runs(season)
         self.eval_count = 0
@@ -494,7 +497,7 @@ class TrajectoryOptimizer:
                 step = min(step, longest)
             ran = [m for d, m in runs if d in wdays and d in self.completed_dates]
             left = min(len(self.open_days_by_week[wi]), max(0, self.week_target_runs[wi] - len(ran)))
-            target = int(min(season.long_run(wdays[0], longest), step))
+            target = int(min(season.wanted_long_run(wdays[0], longest), step))
             if (
                 target < 33
                 or not left
@@ -503,35 +506,150 @@ class TrajectoryOptimizer:
                 or max(ran, default=0.0) >= 0.85 * target
             ):
                 target = 0
-            elif left >= 2:
-                if (kind := season.week(wdays[0]).kind) in ("build", "easier"):
-                    self._make_room(wi, target, left - 1, grow=kind == "build")
-                    left = min(left, self.week_target_runs[wi] - len(ran))
-                target = int(min(target, max(31.0, self.week_target_mins[wi] - 28.0 * (left - 1))))
+                # After a break the step is below a long run: still the set number of runs, short ones
+                if limit < math.inf and step < 33 and left >= 2 and not ran and self.prefs.runs_per_week <= 3:
+                    if self.snap.risk_band not in ("orange", "red") and season.week(wdays[0]).kind in ("build", "easier"):
+                        done = sum(1 for d in wdays if d in self.completed_dates)
+                        self._small_week(wi, int(step), left, done, grow=False)
             else:
-                target = int(min(target, max(31.0, self.week_target_mins[wi])))
-            if target < 33:
-                target = 0
+                wanted = target
+                done = sum(1 for d in wdays if d in self.completed_dates)
+                kind = season.week(wdays[0]).kind
+                room = self.week_target_mins[wi] - 28.0 * (left - 1)
+                if left >= 2 and kind in ("build", "easier") and room < target:
+                    target = self._small_week(wi, target, left, done, grow=kind == "build")
+                else:
+                    target = int(min(target, room))
+                if target < 33:
+                    target = 0
+                if target < wanted - 2:
+                    self.short_long_runs[wi] = wanted
             self.week_target_lr_mins[wi] = target
-            if target:
-                planned.append((wdays[-1], float(target)))
+            if target or self.lean_weeks.get(wi):
+                planned.append((wdays[-1], float(target or self.lean_weeks[wi])))
             elif limit < math.inf:  # the shorter runs after a break still count for the weeks after
                 planned.append((wdays[-1], min(31.0, step)))
 
-    def _make_room(self, wi: int, long_run: int, others: int, grow: bool) -> None:
-        """The long run goes before the other runs: fewer and easy runs when the week's minutes don't hold them all.
+    def _short_run(self) -> int:
+        return max(SHORT_RUN_MIN, self.prefs.min_run_minutes)
 
-        The week only grows to the long run plus the runs that stay, so one other run is the least. In an easier week,
-        after a week or more off and next to matches the week's minutes are not raised.
+    def _small_week(self, wi: int, long_run: int, left: int, done: int, grow: bool) -> int:
+        """A week that can't hold long runs next to normal runs. Returns the long run that fits.
+
+        The number of runs stays; the others become short and easy. Only when that many don't fit even short, there are
+        fewer (two at least; chosen days and the minimum runs per week stay). The week grows only as far as
+        `week_cap_mins` allows.
         """
-        spare = self.week_target_mins[wi] - long_run
-        if spare >= 28.0 * others:
+        short = self._short_run()
+        stays = sum(1 for d in self.open_days_by_week[wi] if self._stays(d))
+        least = min(left, max(stays, self.prefs.min_runs_per_week - done, 2 - done, 1))
+        if grow:
+            wish = long_run + short * (left - 1)
+            self.week_target_mins[wi] = max(self.week_target_mins[wi], min(self.week_cap_mins[wi], wish))
+        budget = self.week_target_mins[wi]
+        runs = max(least, min(left, int(budget // short)))
+        self.week_target_runs[wi] = done + runs
+        room = int(budget - short * (runs - 1))
+        self.lean_weeks[wi] = max(short, min(long_run, room))
+        return min(long_run, room)
+
+    def _add_held_back_weeks(self, schedule: dict[date, tuple[str, int]]) -> None:
+        """Also lay out a season week whose long run the search left well short of its target.
+
+        With up to 3 runs a week: other runs that are longer or harder can fill the load limits, which holds the long run
+        back. Only taken when the laid-out week gets a longer one.
+        """
+        if not self.season or self.prefs.runs_per_week > 3:
             return
-        keep = max(1, min(others, int(spare // 24)))
-        self.week_target_runs[wi] -= others - keep
-        self.lean_weeks.add(wi)
-        if grow and self.week_match_mins[wi] < 40 and (wi > 0 or self.snap.days_since_last_run < 7):
-            self.week_target_mins[wi] = max(self.week_target_mins[wi], long_run + 28.0 * keep)
+        for wi, target in enumerate(self.week_target_lr_mins):
+            week = [(d, v) for d, v in schedule.items() if self.day_to_week[d] == wi and v[0] != "RACE"]
+            done = any(d in self.completed_dates for d in self.weeks[wi])
+            longest = max((m for _, (_, m) in week), default=0)
+            kind = self.season.week(self.weeks[wi][0])
+            if done or wi in self.lean_weeks or not target or len(week) < 2 or longest >= target - 5:
+                continue
+            if kind and kind.kind in ("build", "easier") and not any(self._chosen_type(d) for d, _ in week):
+                self.lean_weeks[wi] = target
+                tried = self._shape_small_weeks(schedule, [wi])
+                if max(m for d, (_, m) in tried.items() if self.day_to_week[d] == wi) <= longest:
+                    del self.lean_weeks[wi]
+
+    def _shape_small_weeks(
+        self, schedule: dict[date, tuple[str, int]], only: list[int] | None = None
+    ) -> dict[date, tuple[str, int]]:
+        """Lay out the weeks short of minutes by rule: one longest run and short easy runs around it."""
+        sched = dict(schedule)
+        rng = random.Random(0)
+        for wi, longest in sorted(self.lean_weeks.items()):
+            if only is not None and wi not in only:
+                continue
+            before = self.simulate_and_score(sched).hard_violations
+            rest = {d: v for d, v in sched.items() if self.day_to_week[d] != wi}
+            asked = {d: v for d, v in sched.items() if self.day_to_week[d] == wi and (d in self.race_dates or self._chosen_type(d))}
+            days = sorted(set(self._pick_week_days(wi, rng, prior_chosen=set(rest))) | set(asked))
+            free = [d for d in days if d not in asked]
+            if not free:
+                continue
+            lead = max(
+                free,
+                key=lambda d: (
+                    _wd(d) == self.prefs.long_run_day,
+                    self.match_map.get(d - timedelta(days=1), 0) < 40 and self.match_map.get(d + timedelta(days=1), 0) < 40,
+                    self.day_cap_min[d] or 999,
+                    d,
+                ),
+            )
+            others = [d for d in free if d != lead]
+            floors = {d: max(self._short_run(), self.requested_min(d)) for d in others}
+            spare = self.week_target_mins[wi] - sum(m for _, m in asked.values()) - sum(floors.values())
+
+            def lay_out(minutes: int, most: int) -> dict[date, tuple[str, int]]:
+                week = dict(asked)
+                share = (self.week_target_mins[wi] - sum(m for _, m in asked.values()) - minutes) // max(1, len(others))
+                for d in sorted(free):
+                    prior = [(x, m) for x, (t, m) in sorted({**rest, **week}.items()) if x < d and t != "RACE"]
+                    cap = self._safe_session_cap_for_day(d, prior)
+                    long = d == lead and bool(self.week_target_lr_mins[wi]) and minutes >= 33
+                    allowed = self._allowed_types_for_day(d, wi, long, 0)
+                    usual = "LONG_RUN" if long else "EASY_RUN"
+                    kind = usual if usual in allowed else allowed[0]
+                    wish = minutes if d == lead else max(floors[d], min(most, int(share)))
+                    week[d] = (kind, self._clamp_dur(kind, wish, d, max_30d_cap=cap))
+                return week
+
+            minutes = max(self._short_run(), int(min(longest, spare)))
+            most = 30  # the other runs: easy, and shorter still when that makes room under the load limits
+            week = lay_out(minutes, most)
+            # The load limits go first: shorter other runs, then a shorter longest run, until no extra safety rule breaks
+            while self.simulate_and_score({**rest, **week}).hard_violations > before:
+                if most > self._short_run():
+                    most -= 1
+                elif minutes > self._short_run():
+                    minutes -= 1
+                else:
+                    break
+                week = lay_out(minutes, most)
+            sched = {**rest, **week}
+        return sched
+
+    def long_run_note(self, d: date, schedule: dict[date, tuple[str, int]]) -> str:
+        """What to tell about the long run on the longest run of a week that is short of minutes."""
+        wi = self.day_to_week[d]
+        wanted = self.short_long_runs.get(wi, 0)
+        if wi not in self.lean_weeks and not wanted:
+            return ""
+        week = {x: v for x, v in schedule.items() if self.day_to_week[x] == wi and v[0] != "RACE"}
+        if not week or d != max(week, key=lambda x: (week[x][0] in LONG_RUN_TYPES, week[x][1])):
+            return ""
+        kind, mins = week[d]
+        if self.season.week(self.weeks[wi][0]).kind == "easier":
+            return " Dit is een lichte week: de langste loop is korter, daarna bouwt de app weer op."
+        if kind in LONG_RUN_TYPES:
+            note = " Deze week zijn de andere runs kort en rustig, zodat de lange duurloop past." if wi in self.lean_weeks else ""
+            if mins < wanted - 2:
+                note += f" De lange duurloop is wel korter ({mins} in plaats van {wanted} minuten): meer past deze week niet veilig."
+            return note
+        return " Een lange duurloop past deze week niet in wat je veilig kunt lopen. Daarom is dit een kortere, rustige loop."
 
     def _safe_session_cap_for_day(
         self, d: date, prior_sim_runs: list[tuple[date, int]]
@@ -862,8 +980,15 @@ class TrajectoryOptimizer:
         _, _, _, _, t_min, t_max = TYPE_SPECS[wtype]
         cap = self.day_cap_min.get(d)
         wi_d = self.day_to_week.get(d, 0)
+        if wi_d in self.lean_weeks:
+            t_min = min(t_min, self._short_run())
+        elif self.season and self.prefs.runs_per_week <= 3 and self.week_target_lr_mins[wi_d] and not self._chosen_type(d):
+            week = self.season.week(self.weeks[wi_d][0])
+            if week and week.kind == "easier":  # a lighter week: no run longer than its shorter longest run
+                t_max = min(t_max, max(t_min, self.week_target_lr_mins[wi_d] + 4))
         if self.season and wtype in LONG_RUN_TYPES and self.week_target_lr_mins[wi_d] and not self._chosen_type(d):
-            slack = 0 if self.snap.risk_band == "yellow" else 4  # on yellow the long run is held, not stretched
+            # on yellow the long run is held, and in a small week there are no minutes to stretch it
+            slack = 0 if self.snap.risk_band == "yellow" or wi_d in self.lean_weeks else 4
             t_max = max(t_min, self.week_target_lr_mins[wi_d] + slack)  # the milestone, also above 130 min for a marathon
         phase_d, _ = self.week_phases[wi_d]
         # On healthy uncapped open days at <=3x/wk, keep STRIDES_EASY & PROGRESSION_RUN >= 28m (no unrequested micro-runs).
@@ -1208,7 +1333,7 @@ class TrajectoryOptimizer:
             exp_rem = min(len(self.open_days_by_week[wi]), max(0, self.week_target_runs[wi] - done_w))
             scale_w0 = (
                 (exp_rem / max(1, self.prefs.runs_per_week))
-                if (wi == 0 and done_w == 0 and exp_rem < self.prefs.runs_per_week)
+                if (wi == 0 and done_w == 0 and exp_rem < self.prefs.runs_per_week and wi not in self.lean_weeks)
                 else 1.0
             )
             eff_tgt = max(20.0, tgt * scale_w0)
@@ -1512,11 +1637,6 @@ class TrajectoryOptimizer:
         )
         if hard_violations > 0:
             total -= hard_violations * 12.0
-        # Outside the 0..100 scores: at their floor a missing long run would cost nothing any more. Per week less than
-        # one broken safety rule costs, so it is never bought with one.
-        for wi, tgt_lr in enumerate(self.week_target_lr_mins if self.lean_weeks else []):
-            if tgt_lr and week_runs[wi]:
-                total -= min(LONG_RUN_MISS_MAX, max(0, tgt_lr - week_lr_dur[wi] - 2) * LONG_RUN_MISS_PER_MIN)
 
         return ScoreBreakdown(
             fitness_gain=fitness_score,
@@ -1554,6 +1674,8 @@ class TrajectoryOptimizer:
             d for d in open_d
             if d in self.race_dates or (d in self.overrides and self.overrides[d].preferred)
         ]
+        if wi in self.lean_weeks:  # few runs here: every chosen or joint day keeps its place
+            forced = [d for d in open_d if self._stays(d)]
         forced.sort(key=lambda d: d not in agreed)
         if len(open_d) <= needed and not self.spaced:
             return sorted(open_d)
@@ -1632,7 +1754,7 @@ class TrajectoryOptimizer:
             exp_rem = len(days)
             scale_w0 = (
                 (exp_rem / max(1, self.prefs.runs_per_week))
-                if (wi == 0 and done_w == 0 and exp_rem < self.prefs.runs_per_week)
+                if (wi == 0 and done_w == 0 and exp_rem < self.prefs.runs_per_week and wi not in self.lean_weeks)
                 else 1.0
             )
             tgt_min = self.week_target_mins[wi] * scale_w0 * dur_scale
@@ -1792,7 +1914,7 @@ class TrajectoryOptimizer:
                 d in self.race_dates
                 or lock_lr
                 or (d in self.overrides and self.overrides[d].preferred)
-                or (self.spaced and self._stays(d))
+                or ((self.spaced or self.day_to_week[d] in self.lean_weeks) and self._stays(d))
             ):
                 return cand
             wi = self.day_to_week[d]
@@ -1823,7 +1945,9 @@ class TrajectoryOptimizer:
         for i in range(1, len(days)):
             d = days[i]
             kind, mins = sched[d]
-            if sched[d] != sched[days[i - 1]] or kind not in VARIETY_GROUPS or self._stays(d) or self._chosen_type(d):
+            if sched[d] != sched[days[i - 1]] or kind not in VARIETY_GROUPS or self._stays(d) or self._chosen_type(d) or (
+                self.day_to_week[d] in self.lean_weeks
+            ):
                 continue
             group = VARIETY_GROUPS[kind]
             allowed = self._allowed_types_for_day(d, self.day_to_week[d], False, i)
@@ -1916,6 +2040,10 @@ class TrajectoryOptimizer:
                         runner_up_sb, runner_up_sched = cur_sb, cur_sched
                 temp *= cooling
 
+        self._add_held_back_weeks(best_sched)
+        if self.lean_weeks:
+            best_sched = self._shape_small_weeks(best_sched)
+            best_sb = self.simulate_and_score(best_sched)
         runtime_ms = int(round((time.perf_counter() - t0) * 1000))
 
         # Clamp display total cleanly to [0, 100] only after optimization has ranked all candidates

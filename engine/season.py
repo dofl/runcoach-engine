@@ -37,6 +37,7 @@ _AFTER = {
 _AFTER_SHORT = (("deload", 0.80),)
 _REST_DAYS = {"half_marathon": 2, "marathon": 4}  # days without running right after the race, others 1
 _WEEKLY_GROWTH = 1.06  # counting back; slower than the +10% safety rule, so a missed week does no harm
+_LIGHT_SHARE = 0.75  # longest run of a lighter week, as a share of the longest recent one
 _TIME_ON_FEET = 0.8  # share of the expected race time to reach in the longest training run
 _USUAL_LONG = ((5.0, 60), (10.0, 75), (21.0975, 105), (42.195, 150))
 _FALLBACK_PACE = 390  # sec/km when the app has no estimate yet
@@ -119,11 +120,13 @@ class Season:
             self._fixed.setdefault(monday(r.race_date) - WEEK, SeasonWeek("taper", "taper", 0.72, r))
         for week, info in after:
             self._fixed.setdefault(week, info)
-        # Every fourth week a little easier, counted back from each main race until the main race before it
+        # A lighter week counted back from each main race until the main race before it: after every two build weeks up
+        # to 3 runs a week (then the 2 taper weeks follow two build weeks), else every fourth week. Convention, not proven.
         easier = 0.85 if prefs.runs_per_week <= 3 else 0.80
+        first, every = (4, 3) if prefs.runs_per_week <= 3 else (6, 4)
         for i, r in enumerate(self.main):
             start = monday(self.main[i - 1].race_date) if i else date.min
-            for n in range(6, 80, 4):
+            for n in range(first, 80, every):
                 week = monday(r.race_date) - n * WEEK
                 if week <= start:
                     break
@@ -200,6 +203,21 @@ class Season:
         if week.kind == "after":  # already coming down from a race: keep some of what was built
             need = max(need, min(recent_longest, 75.0))
         return round(need * (0.8 if week.kind in ("easier", "after") else 1.0))
+
+    def wanted_long_run(self, d: date, recent_longest: float) -> int:
+        """`long_run` with the pattern for up to 3 runs a week, before the +10% rule for a single run.
+
+        A build week goes straight for the longest run of the race (the +10% rule sets the pace), a lighter week
+        holds a clearly shorter one.
+        """
+        minutes, week = self.long_run(d, recent_longest), self.week(d)
+        if not minutes or self._runs > 3:
+            return minutes
+        if week.kind == "build" and monday(d) <= self.last_long_run_week(week.race):
+            return max(minutes, self.peak_long_run(week.race))
+        if week.kind == "easier":
+            return min(minutes, max(33, round(_LIGHT_SHARE * recent_longest)))  # 33 min: still a long run
+        return minutes
 
 
 # ---------- What the athlete reads ----------
@@ -310,7 +328,7 @@ def expected_long_runs(
     week = monday(today) + WEEK
     while week < season.races[-1].race_date:
         best = max(recent[-4:])
-        run = min(float(season.long_run(week, best)), next_step(best, cautious))
+        run = min(float(season.wanted_long_run(week, best)), next_step(best, cautious))
         if not found and band != "green":
             run = min(run, best) if band == "yellow" else 0.0
         found[week] = run

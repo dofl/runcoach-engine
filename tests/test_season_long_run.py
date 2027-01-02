@@ -1,4 +1,4 @@
-"""A season with little weekly volume: the long run goes before the other runs, and the texts stay honest."""
+"""A season with little weekly volume: short easy runs around a longest run, safe limits and honest texts."""
 
 from __future__ import annotations
 
@@ -7,13 +7,14 @@ from dataclasses import replace
 from datetime import date, timedelta
 
 from coach.run_data import coming_plan
-from engine.optimizer import TYPE_SPECS
-from engine.season import Season, expected_long_runs, hold_note, season_overview, time_notes
-from models import Goal, Preferences
+from engine.planner import generate_adaptive_plan
+from engine.season import Season, expected_long_runs, hold_note, next_step, season_overview, time_notes
+from models import DayOverride, Goal, Preferences
 from tests.base import RunCoachTestCase
 from tests.test_multi_race import MON, athlete, optimizer_for, prefs, run
 
 AS_OF = MON - timedelta(days=2)  # a Saturday
+WEEK = timedelta(weeks=1)
 LONGEST = 64
 
 
@@ -40,23 +41,88 @@ class SparseSeasonTests(unittest.TestCase):
         start = MON + timedelta(weeks=index)
         return [w for w in self.plan if start <= w.scheduled_date < start + timedelta(weeks=1)]
 
-    def test_both_coming_weeks_have_their_long_run_and_nothing_hard(self) -> None:
-        for index in (0, 1):
-            week = self.week(index)
-            minutes = {w.workout_type: w.total_duration_sec // 60 for w in week}
-            self.assertGreaterEqual(minutes.get("LONG_RUN", 0), LONGEST - 4, minutes)
-            self.assertLessEqual(max(minutes.values()), LONGEST, minutes)  # yellow: no growth
-            self.assertFalse([w.workout_type for w in week if TYPE_SPECS[w.workout_type][2]])
-            self.assertEqual(len(week), 2, minutes)
-            self.assertIn("zodat de lange duurloop past", next(w for w in week if w.workout_type == "LONG_RUN").reasoning)
+    def minutes(self, workouts: list, index: int) -> list[int]:
+        start = MON + index * WEEK
+        return sorted(w.total_duration_sec // 60 for w in workouts if start <= w.scheduled_date < start + WEEK)
 
-    def test_the_week_grows_no_further_than_the_long_run_and_one_other(self) -> None:
+    def test_on_yellow_the_week_is_not_raised_and_holds_two_runs_when_three_do_not_fit(self) -> None:
         for index in (1, 2):
-            self.assertLessEqual(self.optimizer.week_target_mins[index], self.optimizer.week_target_lr_mins[index] + 28)
+            budget = self.optimizer.week_target_mins[index + 1]  # the optimizer's week 0 is this week
+            self.assertEqual(budget, self.optimizer.week_cap_mins[index + 1])
+            self.assertLess(budget, 60)  # three runs of 20 minutes don't fit
+            short, longest = self.minutes(self.plan, index)
+            self.assertEqual(short, 20)
+            self.assertTrue(short < longest <= min(LONGEST, budget - short), (short, longest, budget))
+        reasons = next(w.reasoning for w in self.week(1) if w.workout_type == "LONG_RUN")
+        self.assertIn("andere runs kort en rustig", reasons)
+        self.assertIn(f"in plaats van {LONGEST} minuten", reasons)
+
+    def test_no_raise_after_a_week_off_also_not_in_later_weeks(self) -> None:
+        optimizer, _ = optimizer_for(sparse_prefs(), AS_OF, sparse_runs(AS_OF - WEEK))
+        self.assertEqual(optimizer.week_target_mins[1:], optimizer.week_cap_mins[1:])
+        self.assertLess(optimizer.week_target_mins[1], 60)
+
+    def test_chosen_days_and_the_minimum_runs_are_never_dropped(self) -> None:
+        days = [MON + timedelta(days=7 + n) for n in (0, 2, 4)]
+        chosen = {d: DayOverride("synth", d, preferred=True) for d in days}
+        _, workouts = optimizer_for(sparse_prefs(), AS_OF, sparse_runs(), risk_band="yellow", overrides=chosen)
+        self.assertLessEqual(set(days), {w.scheduled_date for w in workouts})
+        p = sparse_prefs()
+        p.min_runs_per_week = 3
+        optimizer, workouts = optimizer_for(p, AS_OF, sparse_runs(), risk_band="yellow")
+        self.assertEqual(optimizer.week_target_runs[1], 3)
+        self.assertEqual(len([w for w in workouts if MON + WEEK <= w.scheduled_date < MON + 2 * WEEK]), 3)
+
+    def test_fewer_open_days_than_runs_still_gives_one_longest_run(self) -> None:
+        p = sparse_prefs()
+        p.runs_per_week = 4
+        p.unavailable_weekdays = ["mon", "tue", "thu", "fri"]
+        optimizer, workouts = optimizer_for(p, AS_OF, sparse_runs(), risk_band="yellow")
+        short, longest = self.minutes(workouts, 1)
+        self.assertTrue(20 <= short < longest, (short, longest))
+        self.assertLessEqual(short + longest, optimizer.week_target_mins[2])
+
+    def test_a_week_too_small_for_a_long_run_keeps_a_short_run_and_says_so(self) -> None:
+        monday = MON + WEEK
+        done = run(monday, 35)  # of the about 52 minutes
+        _, workouts = optimizer_for(sparse_prefs(), monday + timedelta(days=1), [*sparse_runs(), done], risk_band="yellow")
+        week = [w for w in workouts if w.scheduled_date < monday + WEEK]
+        self.assertEqual(len(week), 1)
+        self.assertIn("lange duurloop past deze week niet", week[0].reasoning)
 
     def test_no_build_up_on_orange(self) -> None:
         _, workouts = optimizer_for(sparse_prefs(), AS_OF, sparse_runs(), risk_band="orange")
         self.assertLess(max(w.total_duration_sec // 60 for w in workouts), LONGEST - 20)
+
+
+class PatternTests(unittest.TestCase):
+    def test_two_build_weeks_then_a_lighter_one_and_two_taper_weeks(self) -> None:
+        season = Season(sparse_prefs())
+        race_week = MON + 13 * WEEK
+        kinds = [season.week(race_week - n * WEEK).kind for n in range(11)]
+        self.assertEqual(kinds, ["race", "taper", "build", "build", "easier", "build", "build", "easier", "build", "build", "easier"])
+        light = season.wanted_long_run(race_week - 4 * WEEK, 80)
+        self.assertEqual(light, 60)
+        self.assertEqual(season.wanted_long_run(race_week - 3 * WEEK, 80), season.peak_long_run(season.races[0]))
+        often = sparse_prefs()
+        often.runs_per_week = 4  # unchanged: every fourth week
+        self.assertEqual([Season(often).week(race_week - n * WEEK).kind for n in (4, 6, 10)], ["build", "easier", "easier"])
+
+    def test_followed_for_weeks_it_keeps_three_runs_and_grows_safely(self) -> None:
+        p, acts, longest = sparse_prefs(), sparse_runs(), {}
+        a = athlete(p)
+        for index in range(9):
+            as_of = MON + index * WEEK
+            planned = generate_adaptive_plan(a, acts, as_of, horizon_days=21)[0]
+            week = [w for w in planned if w.scheduled_date < as_of + WEEK]
+            for w in week:
+                before = max((x.moving_time_sec / 60 for x in acts if 1 <= (w.scheduled_date - x.run_date).days <= 30), default=28)
+                self.assertLessEqual(w.total_duration_sec / 60, max(30, next_step(before, False) + 3), w.scheduled_date)
+            acts += [run(w.scheduled_date, w.total_duration_sec / 60) for w in week]
+            longest[index] = max(w.total_duration_sec // 60 for w in week)
+            if index >= 2:
+                self.assertEqual(len(week), 3, as_of)
+        self.assertGreaterEqual(max(longest.values()), longest[1] + 10, longest)  # it keeps growing
 
 
 class HonestTextTests(unittest.TestCase):
@@ -70,7 +136,8 @@ class HonestTextTests(unittest.TestCase):
         self.assertIn(f"niet langer dan {LONGEST} minuten", time_notes(sparse_prefs(), AS_OF, yellow)[-1])
         self.assertIn("duurloop niet op", time_notes(sparse_prefs(), AS_OF, red)[-1])
         season = Season(sparse_prefs(), green)
-        first = [next(iter(expected_long_runs(season, AS_OF, LONGEST, False, s).values())) for s in (green, yellow, red)]
+        build_week = AS_OF + WEEK  # the week after it is a build week
+        first = [next(iter(expected_long_runs(season, build_week, LONGEST, False, s).values())) for s in (green, yellow, red)]
         self.assertGreater(first[0], LONGEST)
         self.assertEqual(first[1:], [LONGEST, 0.0])
 
@@ -83,7 +150,7 @@ class HonestTextTests(unittest.TestCase):
     def test_overview_has_the_weeks_and_no_race_names(self) -> None:
         text = "\n".join(season_overview(sparse_prefs("Plaatsnaamloop"), AS_OF, LONGEST, self.snap("yellow")))
         self.assertIn("opbouwen naar je 27 km", text)
-        self.assertIn(f"4 jan {LONGEST}, 11 jan", text)
+        self.assertIn("4 jan 48, 11 jan", text)  # a lighter week first
         self.assertNotIn("Plaatsnaamloop", text)
         self.assertEqual(season_overview(Preferences(), AS_OF, LONGEST), [])
 
