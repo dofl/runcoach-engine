@@ -38,6 +38,8 @@ from engine.external_sport import (
     get_match_intensity_scale,
 )
 from models import (
+    LONG_RUN_WEEKEND,
+    long_run_days,
     WEEKDAY_CODES,
     WEEKDAY_NL,
     Activity,
@@ -590,15 +592,7 @@ class TrajectoryOptimizer:
             free = [d for d in days if d not in asked]
             if not free:
                 continue
-            lead = max(
-                free,
-                key=lambda d: (
-                    _wd(d) == self.prefs.long_run_day,
-                    self.match_map.get(d - timedelta(days=1), 0) < 40 and self.match_map.get(d + timedelta(days=1), 0) < 40,
-                    self.day_cap_min[d] or 999,
-                    d,
-                ),
-            )
+            lead = max(free, key=lambda d: (self._on_long_day(d), *self._fit_for_long_run(d)))
             others = [d for d in free if d != lead]
             floors = {d: max(self._short_run(), self.requested_min(d)) for d in others}
             spare = self.week_target_mins[wi] - sum(m for _, m in asked.values()) - sum(floors.values())
@@ -678,6 +672,14 @@ class TrajectoryOptimizer:
         elif wi == 0 and len(prior_sim_runs) == 1 and self.snap.days_since_last_run >= 21:
             safe_cap = min(safe_cap, 34)
         return max(28, safe_cap)
+
+    def _on_long_day(self, d: date) -> bool:
+        return _wd(d) in long_run_days(self.prefs.long_run_day)
+
+    def _fit_for_long_run(self, d: date) -> tuple:
+        """Sorts the days of one week: no match around it, most room, a preferred day, then the later one."""
+        near = max(self.match_map.get(d - timedelta(days=1), 0), self.match_map.get(d + timedelta(days=1), 0))
+        return (near < 40, self.day_cap_min.get(d) or 999, _wd(d) in self.prefs.preferred_days, d)
 
     def _stays(self, d: date) -> bool:
         """A race, a joint run or a day the athlete chose: planned even next to another run."""
@@ -1546,9 +1548,15 @@ class TrajectoryOptimizer:
                 long_run_dates.append(d)
                 wi = self.day_to_week[d]
                 if self.prefs.long_run_day:
-                    if wd != self.prefs.long_run_day:
-                        lr_day_open = any(_wd(x) == self.prefs.long_run_day for x in self.open_days_by_week[wi])
+                    if not self._on_long_day(d):
+                        lr_day_open = any(self._on_long_day(x) for x in self.open_days_by_week[wi])
                         pref_score -= 32.0 if lr_day_open else 4.0
+                    elif self.prefs.long_run_day == LONG_RUN_WEEKEND:
+                        cap_d = self.day_cap_min.get(d)
+                        if cap_d is not None and cap_d < 40 and any(
+                            self._on_long_day(x) and (self.day_cap_min.get(x) or 120) >= 45 for x in self.open_days_by_week[wi]
+                        ):
+                            pref_score -= 16.0
                 else:
                     # No fixed long-run day preference: reward physiologically optimal placement
                     cap_d = self.day_cap_min.get(d)
@@ -1683,14 +1691,16 @@ class TrajectoryOptimizer:
         picked = list(forced[:needed])
         occ = set(picked) | self.completed_dates | set(self.match_map.keys()) | (prior_chosen or set())
         pref_set = set(self.prefs.preferred_days)
+        # One day gets the long-run bonus, also with the choice between Saturday and Sunday
+        long_pick = max((d for d in open_d if self._on_long_day(d)), key=self._fit_for_long_run, default=None)
 
         def score(d: date) -> float:
             wd = _wd(d)
             sc = 0.0
             if wd in pref_set:
                 sc += 35.0
-            if self.prefs.long_run_day and wd == self.prefs.long_run_day:
-                sc += 18.0
+            if d == long_pick:
+                sc += 60.0 if wi in self.lean_weeks else 18.0  # a week laid out by rule keeps that day
             if (d - timedelta(days=1)) in occ or (d + timedelta(days=1)) in occ:
                 sc -= 24.0
             # Extra avoidance for MD+1 (24h post-match) and MD-1 (24h pre-match)
@@ -1783,36 +1793,34 @@ class TrajectoryOptimizer:
                 ]
                 lr_pool = safe_lr_days if safe_lr_days else eligible_lr
                 if lr_pool:
-                    if self.prefs.long_run_day:
-                        for d in lr_pool:
-                            if _wd(d) == self.prefs.long_run_day:
-                                long_day = d
-                                break
-                    if long_day is None and (len(lr_pool) >= 2 or (len(lr_pool) == 1 and len(non_race) >= 1)):
-                        def _lr_candidate_score(cand: date) -> float:
-                            cap_c = self.day_cap_min.get(cand)
-                            sc = min(120.0, float(cap_c if cap_c is not None else 120))
-                            if cap_c is not None and cap_c < 40:
-                                sc -= 60.0
-                            # Prefer later slot in week 0 when building from cold-start/micro history so session 1 steps up anchor first
-                            if wi == 0 and self.hist_30d_max_on_day.get(cand, 0.0) < 31.0:
-                                sc += (cand - days[0]).days * 3.0
-                            # Prefer days not adjacent to football matches
-                            if self.match_map.get(cand - timedelta(days=1), 0) >= 45:
-                                sc -= 35.0
-                            if self.match_map.get(cand + timedelta(days=1), 0) >= 45:
-                                sc -= 35.0
-                            # Ideal ~6-8 day spacing from previous long run
-                            if prev_long_day is not None:
-                                gap = (cand - prev_long_day).days
-                                if gap < 5:
-                                    sc -= (5 - gap) * 35.0
-                                else:
-                                    sc -= abs(gap - 7) * 4.0
-                            if jitter_days:
-                                sc += rng.uniform(-18.0, 18.0)
-                            return sc
+                    def _lr_candidate_score(cand: date) -> float:
+                        cap_c = self.day_cap_min.get(cand)
+                        sc = min(120.0, float(cap_c if cap_c is not None else 120))
+                        if cap_c is not None and cap_c < 40:
+                            sc -= 60.0
+                        # Prefer later slot in week 0 when building from cold-start/micro history so session 1 steps up anchor first
+                        if wi == 0 and self.hist_30d_max_on_day.get(cand, 0.0) < 31.0:
+                            sc += (cand - days[0]).days * 3.0
+                        # Prefer days not adjacent to football matches
+                        if self.match_map.get(cand - timedelta(days=1), 0) >= 45:
+                            sc -= 35.0
+                        if self.match_map.get(cand + timedelta(days=1), 0) >= 45:
+                            sc -= 35.0
+                        # Ideal ~6-8 day spacing from previous long run
+                        if prev_long_day is not None:
+                            gap = (cand - prev_long_day).days
+                            if gap < 5:
+                                sc -= (5 - gap) * 35.0
+                            else:
+                                sc -= abs(gap - 7) * 4.0
+                        if jitter_days:
+                            sc += rng.uniform(-18.0, 18.0)
+                        return sc
 
+                    on_day = [d for d in lr_pool if self._on_long_day(d)]
+                    if on_day:
+                        long_day = on_day[0] if len(on_day) == 1 else max(on_day, key=_lr_candidate_score)
+                    if long_day is None and (len(lr_pool) >= 2 or (len(lr_pool) == 1 and len(non_race) >= 1)):
                         long_day = max(lr_pool, key=_lr_candidate_score)
             if long_day is not None:
                 prev_long_day = long_day
@@ -1890,7 +1898,7 @@ class TrajectoryOptimizer:
             is_lr = (cur_type in LONG_RUN_TYPES or (
                 self.prefs.allow_long_runs
                 and not week_has_lr
-                and (not self.prefs.long_run_day or _wd(d) == self.prefs.long_run_day)
+                and (not self.prefs.long_run_day or self._on_long_day(d))
             )) and safe_30d_d >= 33
             allowed = self._allowed_types_for_day(d, wi, is_lr, idx)
             if len(allowed) > 1:
@@ -1909,7 +1917,8 @@ class TrajectoryOptimizer:
             # Swap a workout onto another open day in the same week (including LONG_RUN when no fixed day!)
             d = rng.choice(sorted_days)
             cur_type, cur_min = cand[d]
-            lock_lr = cur_type in LONG_RUN_TYPES and bool(self.prefs.long_run_day)
+            weekend = self.prefs.long_run_day == LONG_RUN_WEEKEND
+            lock_lr = cur_type in LONG_RUN_TYPES and bool(self.prefs.long_run_day) and not weekend
             if (
                 d in self.race_dates
                 or lock_lr
@@ -1921,6 +1930,8 @@ class TrajectoryOptimizer:
             free_days = [x for x in self.open_days_by_week[wi] if x not in cand]
             if self.spaced:
                 free_days = [x for x in free_days if self._stays(x) or not beside(x, cand.keys() - {d})]
+            if weekend and cur_type in LONG_RUN_TYPES and self._on_long_day(d):
+                free_days = [x for x in free_days if self._on_long_day(x)]  # only between Saturday and Sunday
             if free_days:
                 dst = rng.choice(free_days)
                 cand.pop(d)
