@@ -78,7 +78,7 @@ EASY_TIME_FRACTION: dict[str, float] = {
 
 # Fast physiological load coefficients per workout type (aligned 1-to-1 with workouts.py & metrics.py v7.0)
 # (intensity_factor, speed_ratio_vs_easy_mid, is_quality_hard, is_easy_bucket, min_dur, max_dur)
-LONG_RUN_MISS_PER_MIN, LONG_RUN_MISS_MAX = 0.5, 15.0  # season plans: total score per minute a long run falls short
+LONG_RUN_MISS_PER_MIN, LONG_RUN_MISS_MAX = 0.5, 10.0  # lean weeks: total score per minute the long run falls short
 
 TYPE_SPECS: dict[str, tuple[float, float, bool, bool, int, int]] = {
     "RECOVERY_RUN": (0.64, 0.92, False, True, 15, 32),
@@ -1511,12 +1511,12 @@ class TrajectoryOptimizer:
         )
         if hard_violations > 0:
             total -= hard_violations * 12.0
-        if self.season:
-            # Outside the 0..100 scores: at their floor a missing long run would cost nothing any more. Per week less
-            # than one broken safety rule costs, so it is never bought with one.
-            for wi, tgt_lr in enumerate(self.week_target_lr_mins):
-                if tgt_lr and week_runs[wi]:
-                    total -= min(LONG_RUN_MISS_MAX, max(0, tgt_lr - week_lr_dur[wi] - 2) * LONG_RUN_MISS_PER_MIN)
+        # Outside the 0..100 scores: at their floor a missing long run would cost nothing any more. Per week less than
+        # one broken safety rule costs, so it is never bought with one.
+        for wi in self.lean_weeks:
+            tgt_lr = self.week_target_lr_mins[wi]
+            if tgt_lr and week_runs[wi]:
+                total -= min(LONG_RUN_MISS_MAX, max(0, tgt_lr - week_lr_dur[wi] - 2) * LONG_RUN_MISS_PER_MIN)
 
         return ScoreBreakdown(
             fitness_gain=fitness_score,
