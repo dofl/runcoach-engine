@@ -607,7 +607,7 @@ class TrajectoryOptimizer:
                     allowed = self._allowed_types_for_day(d, wi, long, 0)
                     usual = "LONG_RUN" if long else "EASY_RUN"
                     kind = usual if usual in allowed else allowed[0]
-                    wish = minutes if d == lead else max(floors[d], min(most, int(share)))
+                    wish = max(minutes, self.requested_min(d)) if d == lead else max(floors[d], min(most, int(share)))
                     week[d] = (kind, self._clamp_dur(kind, wish, d, max_30d_cap=cap))
                 return week
 
@@ -623,7 +623,9 @@ class TrajectoryOptimizer:
                 else:
                     break
                 week = lay_out(minutes, most)
-            sched = {**rest, **week}
+            # Still unsafe at the shortest runs: the search's own week stands
+            if self.simulate_and_score({**rest, **week}).hard_violations <= before:
+                sched = {**rest, **week}
         return sched
 
     def long_run_note(self, d: date, schedule: dict[date, tuple[str, int]]) -> str:
