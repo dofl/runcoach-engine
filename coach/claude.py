@@ -87,7 +87,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "get_plan_reasons",
-        "description": "Lees het schema van de komende 14 dagen met waarom elke training er staat, de waarschuwingen en waarom een dag rust is.",
+        "description": "Lees het schema van de komende 14 dagen met waarom elke training er staat, de waarschuwingen en waarom een dag rust is, plus de seizoensopbouw met de verwachte lange duurloop per week tot de laatste wedstrijd.",
         "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {

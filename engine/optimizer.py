@@ -78,6 +78,8 @@ EASY_TIME_FRACTION: dict[str, float] = {
 
 # Fast physiological load coefficients per workout type (aligned 1-to-1 with workouts.py & metrics.py v7.0)
 # (intensity_factor, speed_ratio_vs_easy_mid, is_quality_hard, is_easy_bucket, min_dur, max_dur)
+LONG_RUN_MISS_PER_MIN, LONG_RUN_MISS_MAX = 0.5, 15.0  # season plans: total score per minute a long run falls short
+
 TYPE_SPECS: dict[str, tuple[float, float, bool, bool, int, int]] = {
     "RECOVERY_RUN": (0.64, 0.92, False, True, 15, 32),
     "ECONOMY_RUN": (0.69, 0.96, False, True, 15, 32),
@@ -237,7 +239,7 @@ class TrajectoryOptimizer:
         self.end_date = end_date
         self.weeks = weeks
         self.week_phases = week_phases
-        self.week_target_mins = week_target_mins
+        self.week_target_mins = list(week_target_mins)
         self.week_target_runs = list(week_target_runs)
         self.completed_dates = completed_dates
         self.overrides = overrides
@@ -463,6 +465,7 @@ class TrajectoryOptimizer:
                     self.week_target_lr_mins.append(lr_tgt)
                     sim_lr_anchor = max(sim_lr_anchor, float(lr_tgt))
 
+        self.lean_weeks: set[int] = set()  # no room for every run next to the long run: the others stay easy
         if season:
             self._season_long_runs(season)
         self.eval_count = 0
@@ -491,8 +494,7 @@ class TrajectoryOptimizer:
                 step = min(step, longest)
             ran = [m for d, m in runs if d in wdays and d in self.completed_dates]
             left = min(len(self.open_days_by_week[wi]), max(0, self.week_target_runs[wi] - len(ran)))
-            room = self.week_target_mins[wi] - 28.0 * max(0, left - 1)
-            target = int(min(season.long_run(wdays[0], longest), step, max(31.0, room)))
+            target = int(min(season.long_run(wdays[0], longest), step))
             if (
                 target < 33
                 or not left
@@ -501,11 +503,35 @@ class TrajectoryOptimizer:
                 or max(ran, default=0.0) >= 0.85 * target
             ):
                 target = 0
+            elif left >= 2:
+                if (kind := season.week(wdays[0]).kind) in ("build", "easier"):
+                    self._make_room(wi, target, left - 1, grow=kind == "build")
+                    left = min(left, self.week_target_runs[wi] - len(ran))
+                target = int(min(target, max(31.0, self.week_target_mins[wi] - 28.0 * (left - 1))))
+            else:
+                target = int(min(target, max(31.0, self.week_target_mins[wi])))
+            if target < 33:
+                target = 0
             self.week_target_lr_mins[wi] = target
             if target:
                 planned.append((wdays[-1], float(target)))
             elif limit < math.inf:  # the shorter runs after a break still count for the weeks after
                 planned.append((wdays[-1], min(31.0, step)))
+
+    def _make_room(self, wi: int, long_run: int, others: int, grow: bool) -> None:
+        """The long run goes before the other runs: fewer and easy runs when the week's minutes don't hold them all.
+
+        The week only grows to the long run plus the runs that stay, so one other run is the least. In an easier week,
+        after a week or more off and next to matches the week's minutes are not raised.
+        """
+        spare = self.week_target_mins[wi] - long_run
+        if spare >= 28.0 * others:
+            return
+        keep = max(1, min(others, int(spare // 24)))
+        self.week_target_runs[wi] -= others - keep
+        self.lean_weeks.add(wi)
+        if grow and self.week_match_mins[wi] < 40 and (wi > 0 or self.snap.days_since_last_run < 7):
+            self.week_target_mins[wi] = max(self.week_target_mins[wi], long_run + 28.0 * keep)
 
     def _safe_session_cap_for_day(
         self, d: date, prior_sim_runs: list[tuple[date, int]]
@@ -584,6 +610,8 @@ class TrajectoryOptimizer:
     ) -> list[str]:
         types = self._base_types_for_day(d, wi, is_long_slot, run_index_from_start)
         if d not in self.race_dates and not self._chosen_type(d):
+            if wi in self.lean_weeks:
+                types = [t for t in types if not TYPE_SPECS[t][2]] or ["EASY_RUN"]
             if self._after_jump(d):
                 types = ["RECOVERY_RUN"]
             elif self._before_jump(d):
@@ -1483,6 +1511,12 @@ class TrajectoryOptimizer:
         )
         if hard_violations > 0:
             total -= hard_violations * 12.0
+        if self.season:
+            # Outside the 0..100 scores: at their floor a missing long run would cost nothing any more. Per week less
+            # than one broken safety rule costs, so it is never bought with one.
+            for wi, tgt_lr in enumerate(self.week_target_lr_mins):
+                if tgt_lr and week_runs[wi]:
+                    total -= min(LONG_RUN_MISS_MAX, max(0, tgt_lr - week_lr_dur[wi] - 2) * LONG_RUN_MISS_PER_MIN)
 
         return ScoreBreakdown(
             fitness_gain=fitness_score,

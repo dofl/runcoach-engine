@@ -27,7 +27,7 @@ from engine.external_sport import (
 )
 from engine.jump import big_jumps, jump_level, planned_references, rest_days
 from engine.metrics import compute_activity_loads, compute_fitness_snapshot
-from engine.optimizer import OptimizationReport, TrajectoryOptimizer
+from engine.optimizer import LONG_RUN_TYPES, OptimizationReport, TrajectoryOptimizer
 from engine.season import Season
 from engine.wellness import WellnessSummary, analyze_wellness
 from engine.workouts import build_workout
@@ -788,6 +788,8 @@ def generate_adaptive_plan(
             athlete, d, wtype, mins, phase, snap, twin, report, ov, weather, wi,
             jump=jump_level(mins, references.get(d, 0.0)),
         )
+        if wtype in LONG_RUN_TYPES and wi in optimizer.lean_weeks:
+            reasoning += " Deze week staan de andere runs op een laag pitje (minder en rustig), zodat de lange duurloop past."
         eff_cap = (
             ov.max_minutes
             if (ov and ov.max_minutes is not None)
